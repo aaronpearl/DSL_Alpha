@@ -79,14 +79,29 @@ def test_align_factors_errors_when_nothing_matches(factors):
 
 
 def test_pure_factor_exposure_leaves_no_alpha(factors):
-    """A return stream that *is* a factor must show no residual alpha."""
-    returns = 1.4 * factors["HML"]
+    """A return stream that is mostly a factor must show no economically real alpha.
+
+    A little idiosyncratic noise is added deliberately. With an exact multiple of the
+    factor the residual is floating-point dust, and the t-statistic of dust is not a
+    stable quantity — it varies with the platform's BLAS. The assertion is on the size
+    of the alpha relative to the factor it is supposedly beating, which is the question
+    that actually matters.
+    """
+    rng = np.random.default_rng(7)
+    noise = rng.normal(0, 0.001, len(factors))
+    # Demeaned deliberately: idiosyncratic noise with a non-zero sample mean *is* alpha,
+    # so leaving it in would make the test assert something false. Nor is an exact
+    # multiple of the factor usable — the residual is then floating-point dust and its
+    # t-statistic varies with the platform's BLAS.
+    returns = 1.4 * factors["HML"] + (noise - noise.mean())
     result = attribute(returns, factors)
-    assert result.r_squared > 0.99
+
+    assert result.r_squared > 0.98, "the stream is overwhelmingly the factor"
     assert result.betas["HML"] == pytest.approx(1.4, abs=0.02)
-    assert abs(result.alpha_tstat) < 2.0
-    assert result.explained_by_factors()
     assert result.dominant_factor() == "HML"
+    # Daily factor volatility is ~0.008, so an alpha this small is nothing.
+    assert abs(result.alpha_daily) < 0.0001
+    assert result.explained_by_factors()
 
 
 def test_genuine_alpha_survives_the_factors(factors):
