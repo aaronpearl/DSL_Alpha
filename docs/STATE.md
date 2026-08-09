@@ -7,7 +7,36 @@ _Last updated: 2026-08-09_
   VIX comes from CBOE; static type system and `where` adopted in Phase 1; timing is
   close *t* → enter close *t+1*; 5-day primary horizon; history starts 2004-01-01;
   `min_names_per_sector = 5`; `delay` included.
-- **Phase 0 toolchain:** `.venv`, `requirements.txt` (pandas, lxml, requests, pytest).
+- **Phase 0 toolchain:** `.venv`, `requirements.txt` (pandas, lxml, requests, pytest, ruff).
+- **Phase 1a — DSL representation** (`dsl/`, 135 tests). **47 operators, 6 features.**
+  Operators renamed to consistent axis prefixes (`ts_mean`, `ts_std`, `ts_delay`,
+  `ts_returns`); BLUEPRINT updated with the full operator table, the boolean-shape split
+  and the `SectorNeutralPanel` sequencing — all four previously-pending decisions signed
+  off 2026-08-09. Immutable data-only nodes
+  (`Const`, `Feature`, `Op`) with no evaluation behaviour; a static type system checked
+  at construction; declarative operator signatures; canonical text form with a parser
+  that round-trips it; sha256 identity for dedup and as the alpha library key;
+  `max_lookback` for warm-up trimming and `size` for the GA's complexity penalty.
+  Ill-typed trees cannot be constructed — `cs_rank(vix)`, `ts_mean(close, close)`,
+  `add(gt(close, 0), close)` and `ts_mean(close, 0)` all raise at build time, and
+  `Feature("fwd_ret_5d")` is unresolvable because the feature namespace is a whitelist.
+  Operator set follows Kakushadze, "101 Formulaic Alphas" (arXiv:1601.00991) plus the
+  group-operator conventions of WorldQuant BRAIN and Qlib, filtered by three admission
+  rules — causal only, non-redundant (no operator that is a short composition of
+  others, since aliases would give one computation two hashes and defeat dedup), and
+  meaningful in a sector-neutral cross-section. Validated by translating real Alpha101
+  formulas (#1, #3, #4, #6, #12, #54, #101) into the DSL and parsing them.
+- **Phase 1b — DSL evaluation** (`dsl/context.py`, `operators.py`, `evaluate.py`).
+  All 47 operators implemented; `min_periods == window` throughout, warm-up stays NaN,
+  division by zero yields NaN not infinity, and comparing against a missing value yields
+  unknown rather than False. `Context` validates index/column alignment once at the
+  boundary. `evaluate_alpha` applies the sector-neutral root contract: demean then
+  L1-normalise within `(date, sector)`, so every alpha nets to zero per sector per date
+  regardless of what the expression does — verified to ~1e-16.
+  **The causality property test is in place**: 40 random typed trees plus every operator
+  individually, each evaluated before and after rewriting all data past a cut date, with
+  the output up to the cut required to be bit-identical. It includes a test that the
+  check can actually detect a deliberately leaky expression.
 - **Point-in-time universe + sector reference data** — `data/universe.py`,
   `data/sic_gics.py`, 26 passing tests in `tests/test_universe.py` (network-free).
   Generated into `data/reference/`:
@@ -61,6 +90,13 @@ _Last updated: 2026-08-09_
   date (AET, ATVI, XLNX, ALXN, TWTR all end correctly). Q1(a) is viable. Subscription
   handled 857 tickers without hitting limits.
 
+### Data gaps the operator set exposes
+- **`vwap` is not available from Tiingo EOD**, and 43 of the 101 reference alphas use it.
+  With `cap` (1 alpha) that leaves **56/100 expressible in principle, 44 blocked**.
+  `adv{d}` is *not* a gap — it is `ts_mean(mul(close, volume), d)`. Options: source vwap
+  elsewhere, or accept the loss. A typical-price proxy `(high+low+close)/3` is
+  derivable in-language but is not vwap and should not be named as such.
+
 ### New, must be built into Phase 2 ingest
 - **Zero-volume zombies.** Tiingo carries the last close forward forever after a name
   stops trading (SIVB frozen at 106.04 from 2023-03-09 through 2026-07-31). 86 of 857
@@ -73,10 +109,18 @@ _Last updated: 2026-08-09_
 - Genuinely absent: NCR, Lehman (LEH/LEHMQ).
 
 ## Next up
-- Phase 1: DSL core — node representation, type system, evaluator, the operator set in
-  BLUEPRINT, sector-neutral root contract, canonical serialization + hashing. Built
-  against synthetic fixtures, so it is not blocked by any of the above.
-- Then Phase 2 (Tiingo ingest), which *is* blocked on the delisted-coverage check.
+- Phase 2: Tiingo ingest and local storage. Design agreed: per-ticker parquet raw store
+  under `data/cache/tiingo/`, plus built wide panels with an as-of stamp. Full universe
+  is only ~0.2 GB in parquet and ~10 minutes to download. The substance is the zombie
+  filter and the symbol map, not the download loop.
+
+## Known performance issue (Phase 4 will care)
+- Four operators go through `_rolling_apply`, a per-column Python loop:
+  `ts_product`, `ts_argmin`, `ts_argmax`, `ts_slope`, `ts_decay_linear`. On the test
+  fixture (80 names x 120 dates) `ts_slope` takes ~0.04s; extrapolated to the real panel
+  (~900 names x ~5,700 dates) that is on the order of 20s for a single call. Fine for
+  correctness work now, far too slow once the GA evaluates thousands of expressions.
+  Fix when it bites: stride tricks or numba, not before.
 
 ## Notes
 - The 16 skills under `.claude/skills/` come from `JoelLewis/finance_skills`, mostly from

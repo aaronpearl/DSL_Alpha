@@ -1,0 +1,164 @@
+"""Expression trees: representation, type checking, canonical form, identity.
+
+Nodes are immutable and carry no behaviour. Evaluation lives elsewhere (Phase 1b),
+which is what lets the genetic algorithm perform structural surgery on trees and lets
+the alpha library persist them without dragging an evaluator along.
+
+Every expression is type-checked at construction, so an ill-typed tree cannot exist.
+Window sizes are `params` rather than children: that keeps `ts_mean(close, close)`
+unconstructable, separates window mutation from structural mutation in the GA, and
+makes a tree's maximum lookback statically computable for warm-up trimming.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+
+from .registry import FEATURES, OPERATORS, WINDOW_PARAM
+from .types import ReturnRule, Type, broadcast
+
+
+class TypeError_(Exception):
+    """An expression violates the DSL's typing or arity rules."""
+
+
+@dataclass(frozen=True)
+class Const:
+    value: float
+
+    def __post_init__(self) -> None:
+        if isinstance(self.value, bool) or not isinstance(self.value, int | float):
+            raise TypeError_(f"Const takes a real number, got {self.value!r}")
+        object.__setattr__(self, "value", float(self.value))
+
+    @property
+    def type(self) -> Type:
+        return Type.SCALAR
+
+
+@dataclass(frozen=True)
+class Feature:
+    name: str
+
+    def __post_init__(self) -> None:
+        if self.name not in FEATURES:
+            raise TypeError_(
+                f"unknown feature {self.name!r}; known features: {sorted(FEATURES)}. "
+                "Forward returns are deliberately absent — they belong to the "
+                "evaluation harness, not the DSL."
+            )
+
+    @property
+    def type(self) -> Type:
+        return FEATURES[self.name]
+
+
+@dataclass(frozen=True)
+class Op:
+    name: str
+    children: tuple[Expr, ...]
+    params: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        sig = OPERATORS.get(self.name)
+        if sig is None:
+            raise TypeError_(f"unknown operator {self.name!r}; known: {sorted(OPERATORS)}")
+        if len(self.children) != sig.arity:
+            raise TypeError_(f"{self.name} takes {sig.arity} argument(s), got {len(self.children)}")
+        if len(self.params) != len(sig.params):
+            raise TypeError_(
+                f"{self.name} takes params {sig.params}, got {len(self.params)} value(s)"
+            )
+        for pname, pvalue in zip(sig.params, self.params, strict=True):
+            if isinstance(pvalue, bool) or not isinstance(pvalue, int):
+                raise TypeError_(f"{self.name}: {pname} must be an int, got {pvalue!r}")
+            if pvalue < 1:
+                raise TypeError_(f"{self.name}: {pname} must be >= 1, got {pvalue}")
+
+        arg_types = tuple(c.type for c in self.children)
+        for i, (got, allowed) in enumerate(zip(arg_types, sig.arg_types, strict=True)):
+            if got not in allowed:
+                names = ", ".join(sorted(str(t) for t in allowed))
+                raise TypeError_(f"{self.name} argument {i} must be one of ({names}), got {got}")
+        if sig.require_non_scalar and all(t == Type.SCALAR for t in arg_types):
+            raise TypeError_(
+                f"{self.name} needs at least one non-scalar argument; "
+                "an all-scalar expression folds to a constant and carries no signal"
+            )
+
+        if sig.returns is ReturnRule.SAME_AS_FIRST:
+            rtype = arg_types[0]
+        elif sig.returns is ReturnRule.BROADCAST:
+            rtype = broadcast(arg_types)
+        elif sig.returns is ReturnRule.BROADCAST_BOOL:
+            rtype = broadcast(arg_types, as_bool=True)
+        else:
+            rtype = sig.returns
+        object.__setattr__(self, "_type", rtype)
+
+    @property
+    def type(self) -> Type:
+        return self._type  # type: ignore[attr-defined]
+
+
+Expr = Const | Feature | Op
+
+
+def _render_number(v: float) -> str:
+    """Canonical numeric text. Integral values lose the redundant '.0'."""
+    if v == int(v) and abs(v) < 1e15:
+        return str(int(v))
+    return repr(v)
+
+
+def canonical(expr: Expr) -> str:
+    """Deterministic textual form. Round-trips through `parse` and backs the hash."""
+    if isinstance(expr, Const):
+        return _render_number(expr.value)
+    if isinstance(expr, Feature):
+        return expr.name
+    args = [canonical(c) for c in expr.children] + [str(p) for p in expr.params]
+    return f"{expr.name}({', '.join(args)})"
+
+
+def expr_hash(expr: Expr) -> str:
+    """Stable identity for deduplication and as the alpha library's key.
+
+    Derived from the canonical form, so two structurally identical trees built by
+    different means share a hash. It does not detect *semantic* equivalence:
+    `add(a, b)` and `add(b, a)` hash differently.
+    """
+    return hashlib.sha256(canonical(expr).encode()).hexdigest()
+
+
+def max_lookback(expr: Expr) -> int:
+    """Bars of history the expression consumes before it can produce a value.
+
+    Used to trim the warm-up region, where operators would otherwise emit values
+    computed from partial windows.
+    """
+    if isinstance(expr, Const | Feature):
+        return 0
+    sig = OPERATORS[expr.name]
+    # Only window params consume history. An exponent or a winsorising threshold
+    # is a number, not a span of days.
+    own = sum(
+        value + sig.lookback_offset
+        for name, value in zip(sig.params, expr.params, strict=True)
+        if name == WINDOW_PARAM
+    )
+    return own + max((max_lookback(c) for c in expr.children), default=0)
+
+
+def walk(expr: Expr):
+    """Yield every node, parents before children."""
+    yield expr
+    if isinstance(expr, Op):
+        for child in expr.children:
+            yield from walk(child)
+
+
+def size(expr: Expr) -> int:
+    """Node count — the complexity measure the GA penalises."""
+    return sum(1 for _ in walk(expr))
