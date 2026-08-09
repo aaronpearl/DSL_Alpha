@@ -148,6 +148,14 @@ Sector-neutrality holds on real data to ~6e-16. An alpha evaluates in 1-5s.
 - **Membership start dates are floored at 2004-01-01** for anyone already in the index
   then; true join dates are unknowable without pre-2004 index changes.
 
+## Performance
+- Cross-sectional operators were 97% of evaluation time: masking a DataFrame per sector
+  churned pandas' block manager (56k block calls per expression). Rewritten to run on
+  raw arrays, reducing only each sector's own columns rather than the full cross-section
+  with the rest blanked out. **2.2x overall** (2.93s -> 1.33s per alpha on the real
+  panel), bringing a 5,000-evaluation GA run from ~4.3h to ~2.4h before caching.
+- Remaining cost is dominated by `cs_rank`; time-series operators are only ~0.1s of it.
+
 ## Known performance issue (Phase 4 will care)
 - Four operators go through `_rolling_apply`, a per-column Python loop:
   `ts_product`, `ts_argmin`, `ts_argmax`, `ts_slope`, `ts_decay_linear`. On the test

@@ -16,6 +16,7 @@ roughly eleven vectorised passes over the frame, rather than a groupby per date.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 
 import numpy as np
@@ -153,40 +154,75 @@ def _slope(a: np.ndarray) -> float:
 # --------------------------------------------------------------------------
 
 
-def _by_sector(x: pd.DataFrame, ctx: Context, reduce_group: Callable[[pd.DataFrame], pd.DataFrame]):
-    out = ctx.empty_panel()
-    for mask in ctx.sector_masks.values():
-        group = x.where(mask)
-        # A group too thin to rank carries no cross-sectional information.
-        thin = group.count(axis=1) < ctx.min_names_per_sector
-        result = reduce_group(group).mask(thin, other=np.nan)
-        out = out.where(~mask, result)
-    return out
+def _row_rank_pct(group: np.ndarray) -> np.ndarray:
+    """Average-rank percentile within each row, NaN preserved.
+
+    pandas' ranking is Cython and handles ties and missing values directly; scipy's
+    `nan_policy="omit"` path costs several times more for the same result.
+    """
+    return pd.DataFrame(group).rank(axis=1, pct=True).to_numpy()
+
+
+def _nan_mean(group):
+    return np.nanmean(group, axis=1, keepdims=True)
+
+
+def _nan_std(group):
+    return np.nanstd(group, axis=1, keepdims=True, ddof=1)
+
+
+def _by_sector(x: pd.DataFrame, ctx: Context, reduce_group) -> pd.DataFrame:
+    """Apply a row-wise reduction independently within each (date, sector) group.
+
+    Runs on raw arrays rather than masked DataFrames. Masking a frame per sector
+    churns pandas' block manager badly enough that this function was 97% of total
+    evaluation time when written that way, which the genetic algorithm could not afford.
+    """
+    values = x.to_numpy(dtype=float)
+    out = np.full(values.shape, np.nan)
+    with warnings.catch_warnings():
+        # All-NaN rows are expected; the count guard discards them.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        for mask in ctx.sector_mask_arrays:
+            group = np.where(mask, values, np.nan)
+            counts = np.count_nonzero(np.isfinite(group), axis=1)
+            result = reduce_group(group)
+            # A group too thin to rank carries no cross-sectional information.
+            result = np.where((counts >= ctx.min_names_per_sector)[:, None], result, np.nan)
+            np.copyto(out, result, where=mask & np.isfinite(result))
+    return pd.DataFrame(out, index=x.index, columns=x.columns)
 
 
 def cs_rank(x, ctx: Context, **_):
-    return _by_sector(x, ctx, lambda g: g.rank(axis=1, pct=True))
+    return _by_sector(x, ctx, _row_rank_pct)
 
 
 def cs_demean(x, ctx: Context, **_):
-    return _by_sector(x, ctx, lambda g: g.sub(g.mean(axis=1), axis=0))
+    return _by_sector(x, ctx, lambda g: g - _nan_mean(g))
 
 
 def cs_zscore(x, ctx: Context, **_):
-    return _by_sector(x, ctx, lambda g: _safe_div(g.sub(g.mean(axis=1), axis=0), g.std(axis=1)))
+    return _by_sector(x, ctx, lambda g: _nan_safe_div(g - _nan_mean(g), _nan_std(g)))
 
 
 def cs_scale(x, ctx: Context, **_):
-    return _by_sector(x, ctx, lambda g: _safe_div(g, g.abs().sum(axis=1)))
+    return _by_sector(
+        x, ctx, lambda g: _nan_safe_div(g, np.nansum(np.abs(g), axis=1, keepdims=True))
+    )
 
 
 def cs_winsorize(x, ctx: Context, max_std: int, **_):
-    def clip(g: pd.DataFrame) -> pd.DataFrame:
-        mean, std = g.mean(axis=1), g.std(axis=1)
-        lower, upper = mean - max_std * std, mean + max_std * std
-        return g.clip(lower=lower, upper=upper, axis=0)
+    def clip(g):
+        mean, std = _nan_mean(g), _nan_std(g)
+        return np.clip(g, mean - max_std * std, mean + max_std * std)
 
     return _by_sector(x, ctx, clip)
+
+
+def _nan_safe_div(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = a / b
+    return np.where(np.isfinite(out), out, np.nan)
 
 
 def normalize_sector_neutral(x: pd.DataFrame, ctx: Context) -> pd.DataFrame:
@@ -197,9 +233,9 @@ def normalize_sector_neutral(x: pd.DataFrame, ctx: Context) -> pd.DataFrame:
     sector is not represented in proportion to how dispersed it happens to be.
     """
 
-    def reduce_group(g: pd.DataFrame) -> pd.DataFrame:
-        centred = g.sub(g.mean(axis=1), axis=0)
-        return _safe_div(centred, centred.abs().sum(axis=1))
+    def reduce_group(g):
+        centred = g - _nan_mean(g)
+        return _nan_safe_div(centred, np.nansum(np.abs(centred), axis=1, keepdims=True))
 
     return _by_sector(x, ctx, reduce_group)
 
