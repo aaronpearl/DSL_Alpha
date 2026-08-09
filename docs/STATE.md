@@ -114,6 +114,16 @@ _Last updated: 2026-08-09_
   is only ~0.2 GB in parquet and ~10 minutes to download. The substance is the zombie
   filter and the symbol map, not the download loop.
 
+- **Phase 3 — evaluation harness** (`backtesting/`, 36 tests). Forward returns under the
+  timing contract (signal close *t* -> enter close *t+1*), rank IC / ICIR / Newey-West
+  t-stat / hit rate, decay profile and IC half-life, quantile returns with monotonicity,
+  long-short spread Sharpe and drawdown on non-overlapping samples, rank autocorrelation
+  and quantile turnover, signal half-life, Grinold's implied IR, pairwise alpha
+  correlation, and the deflated Sharpe ratio. Significance rests on **Monte Carlo**, not
+  asymptotics: a cross-sectional permutation test and a block bootstrap, plus
+  **walk-forward** IS/OOS folds. Calibrated by a null-alpha test — pure noise must not
+  come out significant, or nothing the system reports means anything.
+
 ## Data coverage limits found when the real panels were built
 Panels: **5,685 dates x 824 tickers**, 2004-01-02 to 2026-08-07, 2.65M live cells.
 Sector-neutrality holds on real data to ~6e-16. An alpha evaluates in 1-5s.

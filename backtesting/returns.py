@@ -1,0 +1,44 @@
+"""Forward returns, and the one-day gap that makes them tradeable.
+
+This module is the leakage firewall. Forward returns are owned here and never appear
+in the DSL's feature namespace, so no expression can reference its own target.
+
+BLUEPRINT's timing contract: a signal is computed from data through the close of day
+*t*, the position is entered at the close of *t+1*, and the return runs from there. So
+the return aligned to a signal on date *t* over horizon *h* is::
+
+    fwd_h[t] = close[t + 1 + h] / close[t + 1] - 1
+
+The `+1` is the whole point. Without it the signal would be paired with a return that
+begins at a close it was itself computed from — the single most expensive off-by-one in
+quantitative research, because it inflates every downstream number silently and the
+backtest still looks plausible.
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+
+#: Sessions between observing the signal and being positioned. See BLUEPRINT.
+EXECUTION_GAP = 1
+
+
+def forward_returns(close: pd.DataFrame, horizon: int, gap: int = EXECUTION_GAP) -> pd.DataFrame:
+    """Return over `horizon` sessions, beginning `gap` sessions after the signal date.
+
+    The result is indexed by *signal* date, so it lines up directly with an alpha.
+    The final `gap + horizon` rows are NaN: those returns have not happened yet.
+    """
+    if horizon < 1:
+        raise ValueError(f"horizon must be >= 1, got {horizon}")
+    if gap < 0:
+        raise ValueError(f"gap must be >= 0, got {gap}")
+    entry = close.shift(-gap)
+    exit_ = close.shift(-(gap + horizon))
+    return (exit_ / entry - 1.0).replace([float("inf"), float("-inf")], pd.NA).astype(float)
+
+
+def align(signal: pd.DataFrame, fwd: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Restrict both frames to cells where each has a value."""
+    both = signal.notna() & fwd.notna()
+    return signal.where(both), fwd.where(both)
