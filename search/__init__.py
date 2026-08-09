@@ -21,8 +21,10 @@ from .operators import (
     nodes,
     replace_at,
 )
+from .parallel import ParallelEvaluator
 
 __all__ = [
+    "ParallelEvaluator",
     "DEFAULT_SPLIT",
     "EvolutionResult",
     "Fitness",

@@ -197,6 +197,24 @@ class FitnessCache:
         """Distinct expressions ever scored."""
         return len(self._store)
 
+    def peek(self, key: str) -> Fitness | None:
+        result = self._store.get(key)
+        if result is not None:
+            self.hits += 1
+        return result
+
+    def put(self, key: str, fitness: Fitness) -> None:
+        if key not in self._store:
+            self.misses += 1
+        self._store[key] = fitness
+
+    def snapshot(self) -> dict[str, Fitness]:
+        return dict(self._store)
+
+    def restore(self, store: dict[str, Fitness]) -> None:
+        """Reload a previous run's scores, so a resumed run does not re-pay for them."""
+        self._store.update(store)
+
     def get(self, expr: Expr, compute) -> Fitness:
         key = canonical(expr)
         cached = self._store.get(key)

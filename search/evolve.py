@@ -160,12 +160,21 @@ def evolve(
     crowding_penalty: float = 0.25,
     verbose: bool = False,
     fitness_kwargs: dict | None = None,
+    evaluator=None,
+    seed_population: list[Expr] | None = None,
+    on_generation=None,
 ) -> EvolutionResult:
     """Search expression space for alphas, scoring only on `ctx`.
 
     `ctx` must already be the training segment — see `split_context`. The remainder of
     each generation after elites is filled by crossover, mutation, and a share of fresh
     random trees, which keeps diversity from collapsing onto one lineage.
+
+    `evaluator` scores a whole generation at once, which is what makes a process pool
+    worth having. `seed_population` starts the search from known-good expressions rather
+    than from noise, so successive runs compound instead of each beginning again.
+    `on_generation` is called after every generation with the result so far, for
+    checkpointing a run that may last hours.
     """
     rng = np.random.default_rng(seed)
     fwd = forward_returns(ctx.panels["close"], horizon)
@@ -175,9 +184,32 @@ def evolve(
     def score(expr: Expr) -> Fitness:
         return cache.get(expr, lambda e: evaluate_fitness(e, ctx, fwd, **kwargs))
 
-    population = [
-        Individual(e, score(e)) for e in initial_population(rng, population_size, max_depth)
-    ]
+    def score_batch(exprs: list[Expr]) -> list[Individual]:
+        """Score a generation, using the cache first and the evaluator for the rest."""
+        pending, known = [], {}
+        for expr in exprs:
+            key = canonical(expr)
+            cached = cache.peek(key)
+            if cached is None:
+                pending.append(expr)
+            else:
+                known[key] = cached
+        if pending:
+            if evaluator is not None:
+                fresh = evaluator.score(pending)
+                for key, fitness in fresh.items():
+                    cache.put(key, fitness)
+                known.update(fresh)
+            else:
+                for expr in pending:
+                    known[canonical(expr)] = score(expr)
+        return [Individual(e, known[canonical(e)]) for e in exprs]
+
+    seeded = list(seed_population or [])
+    starting = seeded[:population_size]
+    if len(starting) < population_size:
+        starting += [e for e in initial_population(rng, population_size - len(starting), max_depth)]
+    population = score_batch(starting)
     hall: dict[str, Individual] = {}
     rows = []
 
@@ -205,8 +237,9 @@ def evolve(
             )
 
         selection = shared_fitness(population, crowding_penalty)
-        offspring = list(population[:elite])
-        while len(offspring) < population_size:
+        elites = list(population[:elite])
+        offspring_exprs: list[Expr] = []
+        while len(elites) + len(offspring_exprs) < population_size:
             draw = rng.random()
             if draw < crossover_rate:
                 child = crossover(
@@ -218,18 +251,24 @@ def evolve(
                 child = mutate(tournament(population, rng, tournament_k, selection).expr, rng)
             else:
                 child = random_alpha(rng, max_depth=max_depth)
-            offspring.append(Individual(child, score(child)))
-        population = offspring
+            offspring_exprs.append(child)
+        population = elites + score_batch(offspring_exprs)
+
+        if on_generation is not None:
+            on_generation(generation, _result(hall, rows, cache))
 
     population.sort(key=lambda ind: ind.value, reverse=True)
     for ind in population[:keep_best]:
         if ind.fitness.viable:
             hall[canonical(ind.expr)] = ind
 
-    best = sorted(hall.values(), key=lambda ind: ind.value, reverse=True)
+    return _result(hall, rows, cache)
+
+
+def _result(hall: dict, rows: list, cache: FitnessCache) -> EvolutionResult:
     return EvolutionResult(
-        best=best,
-        history=pd.DataFrame(rows).set_index("generation"),
+        best=sorted(hall.values(), key=lambda ind: ind.value, reverse=True),
+        history=pd.DataFrame(rows).set_index("generation") if rows else pd.DataFrame(),
         trials=cache.trials,
         cache_hits=cache.hits,
     )
