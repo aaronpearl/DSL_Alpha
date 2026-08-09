@@ -1,0 +1,276 @@
+"""Operator implementations.
+
+Every time-series operator uses `min_periods == window`. Partial windows are never
+filled: a 20-day mean computed from 6 observations is not a 20-day mean, and letting
+one through makes early-history signals quietly different in distribution from the
+rest. Warm-up is NaN and stays NaN — nothing is forward-filled across the start of
+history, and nothing is `fillna(0)`.
+
+Division by zero yields NaN rather than infinity, so a degenerate value is dropped by
+the cross-sectional operators downstream instead of dominating them.
+
+Cross-sectional operators run within `(date, sector)` using the precomputed masks on
+the Context: for each sector, mask the panel and reduce along the column axis. That is
+roughly eleven vectorised passes over the frame, rather than a groupby per date.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+import pandas as pd
+
+from .context import Context
+
+Series = pd.DataFrame | pd.Series
+
+
+# --------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------
+
+
+def _roll(x: Series, window: int):
+    return x.rolling(window, min_periods=window)
+
+
+def _safe_div(a, b):
+    """Division with 0 -> NaN rather than +/-inf, aligned on the date axis.
+
+    `DataFrame / Series` aligns the series index against the frame's *columns*, so
+    dividing a panel by a per-date statistic silently yields all-NaN unless the axis
+    is stated. Every per-date reduction in this module goes through here, so the axis
+    is fixed in one place rather than at each call site.
+    """
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if isinstance(a, pd.DataFrame) and isinstance(b, pd.Series):
+            out = a.div(b, axis=0)
+        else:
+            out = a / b
+    return _drop_inf(out)
+
+
+def _drop_inf(x):
+    if isinstance(x, pd.DataFrame | pd.Series):
+        return x.replace([np.inf, -np.inf], np.nan)
+    return np.nan if np.isinf(x) else x
+
+
+def broadcast_pair(a, b):
+    """Align a panel with a market series or scalar so pandas cannot mis-reindex."""
+    if isinstance(a, pd.DataFrame) and isinstance(b, pd.Series):
+        b = pd.DataFrame({c: b for c in a.columns}, index=a.index)
+    elif isinstance(b, pd.DataFrame) and isinstance(a, pd.Series):
+        a = pd.DataFrame({c: a for c in b.columns}, index=b.index)
+    return a, b
+
+
+def _binary(fn: Callable):
+    def apply(a, b, **_):
+        a, b = broadcast_pair(a, b)
+        return fn(a, b)
+
+    return apply
+
+
+def _valid(x):
+    """Where `x` is known. `None` means "scalar, always known" — Const rejects NaN."""
+    if isinstance(x, pd.DataFrame | pd.Series):
+        return x.notna()
+    return None
+
+
+def _keep_unknown(result, source):
+    """Re-impose NaN wherever `source` was unknown, and carry booleans as floats.
+
+    Comparing against an unknown must yield an unknown, not False — otherwise a
+    missing price silently becomes a tradeable signal.
+    """
+    mask = _valid(source)
+    out = result.astype(float)
+    return out if mask is None else out.where(mask)
+
+
+def _compare(op: Callable):
+    def apply(a, b, **_):
+        a, b = broadcast_pair(a, b)
+        va, vb = _valid(a), _valid(b)
+        mask = va if vb is None else vb if va is None else (va & vb)
+        out = op(a, b).astype(float)
+        return out if mask is None else out.where(mask)
+
+    return apply
+
+
+def _as_frame_like(value, reference):
+    """Promote a scalar to the shape of `reference`."""
+    if isinstance(value, pd.DataFrame | pd.Series):
+        return value
+    return reference * 0.0 + float(value)
+
+
+def _select(cond, a, b):
+    cond, a = broadcast_pair(cond, a)
+    cond, b = broadcast_pair(cond, b)
+    a, b = broadcast_pair(a, b)
+    a, b = _as_frame_like(a, cond), _as_frame_like(b, cond)
+    a, b = broadcast_pair(a, b)
+    return a.where(cond > 0, b).where(_valid(cond))
+
+
+def _rolling_apply(x: Series, window: int, fn: Callable[[np.ndarray], float]):
+    """Rolling reduction via a numpy kernel, for reductions pandas lacks."""
+    if isinstance(x, pd.DataFrame):
+        return x.apply(lambda col: col.rolling(window, min_periods=window).apply(fn, raw=True))
+    return x.rolling(window, min_periods=window).apply(fn, raw=True)
+
+
+def _argmax_bars_ago(a: np.ndarray) -> float:
+    """Bars since the window maximum. 0 means it happened today."""
+    return float(len(a) - 1 - int(np.argmax(a)))
+
+
+def _argmin_bars_ago(a: np.ndarray) -> float:
+    return float(len(a) - 1 - int(np.argmin(a)))
+
+
+def _decay_weights(window: int) -> np.ndarray:
+    w = np.arange(1, window + 1, dtype=float)  # oldest -> newest gets the largest weight
+    return w / w.sum()
+
+
+def _slope(a: np.ndarray) -> float:
+    """OLS slope of the window against time. var(t) is constant, so it factors out."""
+    t = np.arange(len(a), dtype=float)
+    t_dev = t - t.mean()
+    denom = (t_dev**2).sum()
+    return float(((a - a.mean()) * t_dev).sum() / denom) if denom else np.nan
+
+
+# --------------------------------------------------------------------------
+# cross-sectional, within (date, sector)
+# --------------------------------------------------------------------------
+
+
+def _by_sector(x: pd.DataFrame, ctx: Context, reduce_group: Callable[[pd.DataFrame], pd.DataFrame]):
+    out = ctx.empty_panel()
+    for mask in ctx.sector_masks.values():
+        group = x.where(mask)
+        # A group too thin to rank carries no cross-sectional information.
+        thin = group.count(axis=1) < ctx.min_names_per_sector
+        result = reduce_group(group).mask(thin, other=np.nan)
+        out = out.where(~mask, result)
+    return out
+
+
+def cs_rank(x, ctx: Context, **_):
+    return _by_sector(x, ctx, lambda g: g.rank(axis=1, pct=True))
+
+
+def cs_demean(x, ctx: Context, **_):
+    return _by_sector(x, ctx, lambda g: g.sub(g.mean(axis=1), axis=0))
+
+
+def cs_zscore(x, ctx: Context, **_):
+    return _by_sector(x, ctx, lambda g: _safe_div(g.sub(g.mean(axis=1), axis=0), g.std(axis=1)))
+
+
+def cs_scale(x, ctx: Context, **_):
+    return _by_sector(x, ctx, lambda g: _safe_div(g, g.abs().sum(axis=1)))
+
+
+def cs_winsorize(x, ctx: Context, max_std: int, **_):
+    def clip(g: pd.DataFrame) -> pd.DataFrame:
+        mean, std = g.mean(axis=1), g.std(axis=1)
+        lower, upper = mean - max_std * std, mean + max_std * std
+        return g.clip(lower=lower, upper=upper, axis=0)
+
+    return _by_sector(x, ctx, clip)
+
+
+def normalize_sector_neutral(x: pd.DataFrame, ctx: Context) -> pd.DataFrame:
+    """The alpha root contract: demean then L1-normalise within `(date, sector)`.
+
+    Demeaning is what makes the signal sector-neutral — every group's exposure sums to
+    zero on every date. The L1 scaling then gives each sector equal gross weight, so a
+    sector is not represented in proportion to how dispersed it happens to be.
+    """
+
+    def reduce_group(g: pd.DataFrame) -> pd.DataFrame:
+        centred = g.sub(g.mean(axis=1), axis=0)
+        return _safe_div(centred, centred.abs().sum(axis=1))
+
+    return _by_sector(x, ctx, reduce_group)
+
+
+# --------------------------------------------------------------------------
+# dispatch table
+# --------------------------------------------------------------------------
+
+IMPLEMENTATIONS: dict[str, Callable] = {
+    # --- time series, unary -------------------------------------------------
+    "ts_mean": lambda x, window, **_: _roll(x, window).mean(),
+    "ts_std": lambda x, window, **_: _roll(x, window).std(),
+    "ts_sum": lambda x, window, **_: _roll(x, window).sum(),
+    "ts_min": lambda x, window, **_: _roll(x, window).min(),
+    "ts_max": lambda x, window, **_: _roll(x, window).max(),
+    "ts_median": lambda x, window, **_: _roll(x, window).median(),
+    "ts_skew": lambda x, window, **_: _roll(x, window).skew(),
+    "ts_kurt": lambda x, window, **_: _roll(x, window).kurt(),
+    "ts_rank": lambda x, window, **_: _roll(x, window).rank(pct=True),
+    "ts_product": lambda x, window, **_: _rolling_apply(x, window, np.prod),
+    "ts_argmax": lambda x, window, **_: _rolling_apply(x, window, _argmax_bars_ago),
+    "ts_argmin": lambda x, window, **_: _rolling_apply(x, window, _argmin_bars_ago),
+    "ts_slope": lambda x, window, **_: _rolling_apply(x, window, _slope),
+    "ts_decay_linear": lambda x, window, **_: _rolling_apply(
+        x, window, lambda a: float(np.dot(a, _decay_weights(len(a))))
+    ),
+    "ts_zscore": lambda x, window, **_: _drop_inf(
+        (x - _roll(x, window).mean()) / _roll(x, window).std()
+    ),
+    "ts_delay": lambda x, window, **_: x.shift(window),
+    "ts_delta": lambda x, window, **_: x - x.shift(window),
+    "ts_returns": lambda x, window, **_: _safe_div(x, x.shift(window)) - 1.0,
+    # --- time series, binary ------------------------------------------------
+    "ts_corr": lambda a, b, window, **_: _drop_inf(
+        _roll(broadcast_pair(a, b)[0], window).corr(broadcast_pair(a, b)[1])
+    ),
+    "ts_cov": lambda a, b, window, **_: _roll(broadcast_pair(a, b)[0], window).cov(
+        broadcast_pair(a, b)[1]
+    ),
+    # --- cross-sectional ----------------------------------------------------
+    "cs_rank": cs_rank,
+    "cs_zscore": cs_zscore,
+    "cs_demean": cs_demean,
+    "cs_scale": cs_scale,
+    "cs_winsorize": cs_winsorize,
+    # --- elementwise, unary -------------------------------------------------
+    "abs": lambda x, **_: x.abs(),
+    "neg": lambda x, **_: -x,
+    "sign": lambda x, **_: np.sign(x),
+    "sqrt": lambda x, **_: np.sqrt(x.where(x >= 0)),
+    "log": lambda x, **_: np.log(x.where(x > 0)),
+    "inverse": lambda x, **_: _safe_div(1.0, x),
+    "tanh": lambda x, **_: np.tanh(x),
+    "signed_power": lambda x, exponent, **_: np.sign(x) * x.abs() ** exponent,
+    # --- elementwise, binary ------------------------------------------------
+    "add": _binary(lambda a, b: a + b),
+    "sub": _binary(lambda a, b: a - b),
+    "mul": _binary(lambda a, b: a * b),
+    "div": _binary(_safe_div),
+    "maximum": _binary(lambda a, b: np.maximum(a, b)),
+    "minimum": _binary(lambda a, b: np.minimum(a, b)),
+    # --- comparison ---------------------------------------------------------
+    "gt": _compare(lambda a, b: a > b),
+    "lt": _compare(lambda a, b: a < b),
+    "ge": _compare(lambda a, b: a >= b),
+    "le": _compare(lambda a, b: a <= b),
+    # --- logical ------------------------------------------------------------
+    # Booleans are already 1.0/0.0/NaN, so these are arithmetic and NaN propagates.
+    "and": _binary(lambda a, b: a * b),
+    "or": _binary(lambda a, b: _keep_unknown(a + b > 0, a + b)),
+    "not": lambda x, **_: 1.0 - x,
+    # --- selection ----------------------------------------------------------
+    "where": lambda cond, a, b, **_: _select(cond, a, b),
+}

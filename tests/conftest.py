@@ -1,0 +1,62 @@
+"""Synthetic panels for DSL evaluation tests.
+
+Deterministic and small, so operator semantics can be checked against answers worked
+out by hand rather than against whatever the data happens to do.
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from dsl import Context
+
+N_DATES = 120
+# Sized to resemble a real sector cross-section. With only a handful of names per
+# sector, discrete cs_rank values go constant over a rolling window and ts_corr of
+# ranks becomes undefined far more often than it would on the real universe, where
+# sectors average roughly 45 members.
+SECTORS = ["Industrials", "Financials", "Energy", "Health Care", "Information Technology"]
+NAMES_PER_SECTOR = 16
+
+
+def make_context(seed: int = 0, n_dates: int = N_DATES, min_names: int = 5) -> Context:
+    rng = np.random.default_rng(seed)
+    tickers = [f"{s[:3].upper()}{i}" for s in SECTORS for i in range(NAMES_PER_SECTOR)]
+    dates = pd.bdate_range("2020-01-01", periods=n_dates)
+
+    steps = rng.normal(0.0005, 0.02, size=(n_dates, len(tickers)))
+    close = pd.DataFrame(100 * np.exp(np.cumsum(steps, axis=0)), index=dates, columns=tickers)
+    spread = pd.DataFrame(rng.uniform(0.001, 0.02, close.shape), index=dates, columns=tickers)
+
+    panels = {
+        "close": close,
+        "open": close.shift(1).fillna(close.iloc[0]),
+        "high": close * (1 + spread),
+        "low": close * (1 - spread),
+        "volume": pd.DataFrame(
+            rng.lognormal(13, 0.5, close.shape).round(), index=dates, columns=tickers
+        ),
+    }
+    market = {"vix": pd.Series(rng.uniform(10, 35, n_dates), index=dates, name="vix")}
+    sectors = pd.DataFrame(
+        [[s for s in SECTORS for _ in range(NAMES_PER_SECTOR)]] * n_dates,
+        index=dates,
+        columns=tickers,
+    )
+    return Context(panels=panels, market=market, sectors=sectors, min_names_per_sector=min_names)
+
+
+@pytest.fixture
+def make_ctx():
+    """Factory, for tests that need a differently-shaped panel."""
+    return make_context
+
+
+@pytest.fixture
+def ctx() -> Context:
+    return make_context()
+
+
+@pytest.fixture
+def tickers(ctx) -> list[str]:
+    return list(ctx.columns)

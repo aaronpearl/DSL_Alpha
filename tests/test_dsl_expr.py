@@ -1,0 +1,336 @@
+"""Type system, construction rules, and expression identity."""
+
+import pytest
+
+from dsl import Const, Feature, Op, Type, TypeError_, canonical, expr_hash, max_lookback, size
+
+CLOSE = Feature("close")
+VOLUME = Feature("volume")
+VIX = Feature("vix")
+
+
+# --- typing -----------------------------------------------------------------
+
+
+def test_feature_types_carry_shape():
+    assert CLOSE.type is Type.PANEL
+    assert VIX.type is Type.MARKET
+    assert Const(3).type is Type.SCALAR
+
+
+def test_time_series_ops_preserve_shape():
+    assert Op("ts_mean", (CLOSE,), (20,)).type is Type.PANEL
+    assert Op("ts_mean", (VIX,), (20,)).type is Type.MARKET
+
+
+def test_cs_rank_rejects_market_series():
+    """Ranking a market-wide series across the cross-section is degenerate."""
+    with pytest.raises(TypeError_, match="cs_rank argument 0"):
+        Op("cs_rank", (VIX,))
+
+
+def test_arithmetic_broadcasts_market_against_panel():
+    assert Op("div", (CLOSE, VIX)).type is Type.PANEL
+    assert Op("div", (VIX, Const(20))).type is Type.MARKET
+
+
+def test_comparison_yields_bool_of_matching_shape():
+    assert Op("gt", (CLOSE, Const(0))).type is Type.BOOL_PANEL
+    assert Op("gt", (VIX, Const(20))).type is Type.BOOL_MARKET
+
+
+def test_where_conditioned_on_market_regime_yields_panel():
+    """The motivating case: momentum when VIX is low, reversal when high."""
+    momentum = Op("ts_returns", (CLOSE,), (20,))
+    reversal = Op("mul", (momentum, Const(-1)))
+    expr = Op("where", (Op("lt", (VIX, Const(20))), momentum, reversal))
+    assert expr.type is Type.PANEL
+
+
+def test_where_rejects_non_boolean_condition():
+    with pytest.raises(TypeError_, match="where argument 0"):
+        Op("where", (CLOSE, CLOSE, VOLUME))
+
+
+def test_arithmetic_rejects_boolean_operand():
+    """No implicit bool->float coercion; `where` is the only consumer of a bool."""
+    with pytest.raises(TypeError_, match="add argument 0"):
+        Op("add", (Op("gt", (CLOSE, Const(0))), CLOSE))
+
+
+def test_all_scalar_arithmetic_rejected():
+    with pytest.raises(TypeError_, match="non-scalar"):
+        Op("add", (Const(1), Const(2)))
+
+
+def test_rolling_op_rejects_scalar_input():
+    with pytest.raises(TypeError_, match="ts_mean argument 0"):
+        Op("ts_mean", (Const(5),), (10,))
+
+
+# --- construction rules ------------------------------------------------------
+
+
+def test_window_is_a_param_not_a_child():
+    """Keeps ts_mean(close, close) unconstructable."""
+    with pytest.raises(TypeError_, match="takes 1 argument"):
+        Op("ts_mean", (CLOSE, CLOSE), (20,))
+
+
+@pytest.mark.parametrize("bad", [0, -5])
+def test_window_must_be_positive(bad):
+    with pytest.raises(TypeError_, match="must be >= 1"):
+        Op("ts_mean", (CLOSE,), (bad,))
+
+
+@pytest.mark.parametrize("bad", [2.5, True, "20"])
+def test_window_must_be_an_int(bad):
+    with pytest.raises(TypeError_, match="must be an int"):
+        Op("ts_mean", (CLOSE,), (bad,))
+
+
+def test_missing_param_rejected():
+    with pytest.raises(TypeError_, match="takes params"):
+        Op("ts_mean", (CLOSE,))
+
+
+def test_unknown_operator_and_feature_rejected():
+    with pytest.raises(TypeError_, match="unknown operator"):
+        Op("ts_hurst", (CLOSE,), (20,))
+    with pytest.raises(TypeError_, match="unknown feature"):
+        Feature("market_cap")
+
+
+@pytest.mark.parametrize("name", ["indneutralize", "scale", "exp", "eq"])
+def test_deliberately_excluded_operators_stay_out(name):
+    """See registry docstring: neutralisation is structural, not an operator."""
+    with pytest.raises(TypeError_, match="unknown operator"):
+        Op(name, (CLOSE,))
+
+
+def test_forward_returns_are_not_addressable():
+    """The leakage firewall: an expression cannot reference its own target."""
+    for name in ("fwd_ret_1d", "fwd_ret_5d", "forward_return", "target"):
+        with pytest.raises(TypeError_, match="unknown feature"):
+            Feature(name)
+
+
+def test_const_rejects_non_numbers():
+    with pytest.raises(TypeError_, match="real number"):
+        Const("1.0")
+    with pytest.raises(TypeError_, match="real number"):
+        Const(True)
+
+
+# --- identity ----------------------------------------------------------------
+
+
+def test_structural_equality_and_hashability():
+    a = Op("cs_rank", (Op("ts_mean", (CLOSE,), (20,)),))
+    b = Op("cs_rank", (Op("ts_mean", (CLOSE,), (20,)),))
+    assert a == b
+    assert len({a, b}) == 1
+
+
+def test_canonical_form():
+    expr = Op("cs_rank", (Op("ts_mean", (Op("ts_returns", (CLOSE,), (1,)),), (20,)),))
+    assert canonical(expr) == "cs_rank(ts_mean(ts_returns(close, 1), 20))"
+
+
+def test_canonical_renders_integral_constants_without_decimal():
+    assert canonical(Op("gt", (CLOSE, Const(20.0)))) == "gt(close, 20)"
+    assert canonical(Op("gt", (CLOSE, Const(0.5)))) == "gt(close, 0.5)"
+
+
+def test_hash_is_stable_and_discriminating():
+    a = Op("ts_mean", (CLOSE,), (20,))
+    b = Op("ts_mean", (CLOSE,), (21,))
+    assert expr_hash(a) == expr_hash(Op("ts_mean", (CLOSE,), (20,)))
+    assert expr_hash(a) != expr_hash(b)
+
+
+def test_hash_does_not_claim_semantic_equivalence():
+    """Commuted operands are a different expression; only structure is hashed."""
+    assert expr_hash(Op("add", (CLOSE, VOLUME))) != expr_hash(Op("add", (VOLUME, CLOSE)))
+
+
+# --- lookback and size -------------------------------------------------------
+
+
+def test_rolling_window_consumes_w_minus_one_bars():
+    assert max_lookback(Op("ts_mean", (CLOSE,), (20,))) == 19
+
+
+def test_delay_consumes_full_window():
+    assert max_lookback(Op("ts_delay", (CLOSE,), (5,))) == 5
+
+
+def test_lookback_accumulates_through_nesting():
+    expr = Op("ts_mean", (Op("ts_returns", (CLOSE,), (1,)),), (20,))
+    assert max_lookback(expr) == 19 + 1
+
+
+def test_lookback_takes_the_deepest_branch():
+    expr = Op("add", (Op("ts_mean", (CLOSE,), (50,)), Op("ts_mean", (VOLUME,), (10,))))
+    assert max_lookback(expr) == 49
+
+
+def test_leaves_have_no_lookback():
+    assert max_lookback(CLOSE) == 0
+    assert max_lookback(Const(1)) == 0
+
+
+def test_size_counts_every_node():
+    assert size(Op("cs_rank", (Op("ts_mean", (CLOSE,), (20,)),))) == 3
+
+
+# --- expanded operator set ---------------------------------------------------
+
+
+def test_registry_covers_the_reference_operator_families():
+    """Every family from Alpha101 that survives our admission rules is present."""
+    from dsl import OPERATORS
+
+    expected = {
+        # time-series unary
+        "ts_mean",
+        "ts_std",
+        "ts_rank",
+        "ts_sum",
+        "ts_product",
+        "ts_min",
+        "ts_max",
+        "ts_argmin",
+        "ts_argmax",
+        "ts_median",
+        "ts_zscore",
+        "ts_skew",
+        "ts_kurt",
+        "ts_decay_linear",
+        "ts_slope",
+        "ts_delay",
+        "ts_returns",
+        "ts_delta",
+        # time-series binary
+        "ts_corr",
+        "ts_cov",
+        # cross-sectional
+        "cs_rank",
+        "cs_zscore",
+        "cs_demean",
+        "cs_scale",
+        "cs_winsorize",
+        # elementwise
+        "abs",
+        "log",
+        "sign",
+        "sqrt",
+        "neg",
+        "inverse",
+        "tanh",
+        "signed_power",
+        "add",
+        "sub",
+        "mul",
+        "div",
+        "maximum",
+        "minimum",
+        # comparison / logical / selection
+        "gt",
+        "lt",
+        "ge",
+        "le",
+        "and",
+        "or",
+        "not",
+        "where",
+    }
+    assert expected <= set(OPERATORS)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ts_sum",
+        "ts_min",
+        "ts_max",
+        "ts_argmin",
+        "ts_argmax",
+        "ts_median",
+        "ts_zscore",
+        "ts_skew",
+        "ts_kurt",
+        "ts_decay_linear",
+        "ts_slope",
+        "ts_product",
+        "ts_delta",
+    ],
+)
+def test_time_series_ops_accept_panel_and_market(name):
+    assert Op(name, (CLOSE,), (10,)).type is Type.PANEL
+    assert Op(name, (VIX,), (10,)).type is Type.MARKET
+
+
+@pytest.mark.parametrize("name", ["ts_corr", "ts_cov"])
+def test_rolling_bivariate_ops_broadcast(name):
+    """corr(stock, VIX) is well-formed: a per-stock series against a market series."""
+    assert Op(name, (CLOSE, VOLUME), (20,)).type is Type.PANEL
+    assert Op(name, (CLOSE, VIX), (20,)).type is Type.PANEL
+    assert Op(name, (VIX, VIX), (20,)).type is Type.MARKET
+
+
+@pytest.mark.parametrize("name", ["cs_rank", "cs_zscore", "cs_demean", "cs_scale"])
+def test_cross_sectional_ops_are_panel_only(name):
+    assert Op(name, (CLOSE,)).type is Type.PANEL
+    with pytest.raises(TypeError_, match=f"{name} argument 0"):
+        Op(name, (VIX,))
+
+
+@pytest.mark.parametrize("name", ["abs", "log", "sign", "sqrt", "neg", "inverse", "tanh"])
+def test_elementwise_unary_preserves_shape_and_rejects_scalars(name):
+    assert Op(name, (CLOSE,)).type is Type.PANEL
+    assert Op(name, (VIX,)).type is Type.MARKET
+    with pytest.raises(TypeError_, match=f"{name} argument 0"):
+        Op(name, (Const(4),))
+
+
+@pytest.mark.parametrize("name", ["maximum", "minimum"])
+def test_elementwise_binary_min_max(name):
+    assert Op(name, (CLOSE, Const(0))).type is Type.PANEL
+
+
+@pytest.mark.parametrize("name", ["ge", "le"])
+def test_added_comparisons_yield_bools(name):
+    assert Op(name, (CLOSE, Const(0))).type is Type.BOOL_PANEL
+
+
+def test_logical_ops_combine_conditions():
+    cheap = Op("lt", (CLOSE, Const(10)))
+    liquid = Op("gt", (VOLUME, Const(1000000)))
+    assert Op("and", (cheap, liquid)).type is Type.BOOL_PANEL
+    assert Op("not", (cheap,)).type is Type.BOOL_PANEL
+    assert (
+        Op("or", (Op("gt", (VIX, Const(20))), Op("lt", (VIX, Const(10))))).type is Type.BOOL_MARKET
+    )
+
+
+def test_logical_ops_reject_non_bool():
+    with pytest.raises(TypeError_, match="and argument 0"):
+        Op("and", (CLOSE, CLOSE))
+
+
+def test_non_window_params_do_not_consume_history():
+    """An exponent and a winsorising threshold are numbers, not spans of days."""
+    assert max_lookback(Op("signed_power", (CLOSE,), (2,))) == 0
+    assert max_lookback(Op("cs_winsorize", (CLOSE,), (4,))) == 0
+    # ...but a window underneath them still counts.
+    assert max_lookback(Op("signed_power", (Op("ts_mean", (CLOSE,), (20,)),), (3,))) == 19
+
+
+def test_ts_delta_consumes_full_window_like_delay():
+    assert max_lookback(Op("ts_delta", (CLOSE,), (5,))) == 5
+
+
+def test_bivariate_lookback_counts_the_window_once():
+    expr = Op("ts_corr", (CLOSE, VOLUME), (20,))
+    assert max_lookback(expr) == 19
