@@ -216,13 +216,17 @@ Sector-neutrality holds on real data to ~6e-16. An alpha evaluates in 1-5s.
   panel), bringing a 5,000-evaluation GA run from ~4.3h to ~2.4h before caching.
 - Remaining cost is dominated by `cs_rank`; time-series operators are only ~0.1s of it.
 
-## Known performance issue (Phase 4 will care)
-- Four operators go through `_rolling_apply`, a per-column Python loop:
-  `ts_product`, `ts_argmin`, `ts_argmax`, `ts_slope`, `ts_decay_linear`. On the test
-  fixture (80 names x 120 dates) `ts_slope` takes ~0.04s; extrapolated to the real panel
-  (~900 names x ~5,700 dates) that is on the order of 20s for a single call. Fine for
-  correctness work now, far too slow once the GA evaluates thousands of expressions.
-  Fix when it bites: stride tricks or numba, not before.
+## Performance — resolved
+- Cross-sectional operators were 97% of evaluation time (pandas block-manager churn from
+  per-sector masking). Rewritten on raw arrays, reducing only each sector's own columns:
+  **2.2x overall**, 2.93s -> 1.33s per alpha on the real panel.
+- Five operators then dominated what was left, via a per-column Python callback:
+  `ts_slope` was ~400x slower than `ts_mean`. `ts_slope` and `ts_decay_linear` now use
+  closed forms in rolling sums — position within a sliding window is not a rolling
+  quantity but decomposes into two that are. `ts_argmin`/`ts_argmax`/`ts_product` use
+  strided views so the reduction runs in C. Measured: **ts_slope 162x, ts_product 38x,
+  ts_decay_linear 57x, ts_argmax 8x**; the whole suite dropped 22s -> 12s.
+
 
 ## Notes
 - The 16 skills under `.claude/skills/` come from `JoelLewis/finance_skills`, mostly from
