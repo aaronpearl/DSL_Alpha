@@ -1,7 +1,11 @@
 *.csv
+!data/reference/*.csv
 data/cache/
 .env
 *.pkl
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
+.ruff_cache/
+.claude/settings.local.json

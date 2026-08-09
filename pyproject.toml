@@ -1,0 +1,13 @@
+[tool.pytest.ini_options]
+# Bare `pytest` (as CI invokes it) does not put the repo root on sys.path the way
+# `python -m pytest` does, so `import data...` fails without this.
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+exclude = [".agents", ".venv"]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
