@@ -7,7 +7,15 @@ _Last updated: 2026-08-09_
   VIX comes from CBOE; static type system and `where` adopted in Phase 1; timing is
   close *t* → enter close *t+1*; 5-day primary horizon; history starts 2004-01-01;
   `min_names_per_sector = 5`; `delay` included.
-- **Phase 0 toolchain:** `.venv`, `requirements.txt` (pandas, lxml, requests, pytest).
+- **Phase 0 toolchain:** `.venv`, `requirements.txt` (pandas, lxml, requests, pytest, ruff).
+- **Phase 1a — DSL representation** (`dsl/`, 69 tests). Immutable data-only nodes
+  (`Const`, `Feature`, `Op`) with no evaluation behaviour; a static type system checked
+  at construction; declarative operator signatures; canonical text form with a parser
+  that round-trips it; sha256 identity for dedup and as the alpha library key;
+  `max_lookback` for warm-up trimming and `size` for the GA's complexity penalty.
+  Ill-typed trees cannot be constructed — `cs_rank(vix)`, `sma(close, close)`,
+  `add(gt(close, 0), close)` and `sma(close, 0)` all raise at build time, and
+  `Feature("fwd_ret_5d")` is unresolvable because the feature namespace is a whitelist.
 - **Point-in-time universe + sector reference data** — `data/universe.py`,
   `data/sic_gics.py`, 26 passing tests in `tests/test_universe.py` (network-free).
   Generated into `data/reference/`:
@@ -72,11 +80,26 @@ _Last updated: 2026-08-09_
 - **Separator normalisation.** Wikipedia `BRK.B` vs Tiingo `BRK-B`.
 - Genuinely absent: NCR, Lehman (LEH/LEHMQ).
 
+## Needs a decision before BLUEPRINT is updated
+- **Boolean types were split into `BOOL_PANEL` and `BOOL_MARKET`.** BLUEPRINT lists a
+  single `BoolPanel`. With one boolean type, either `vix > 20` is inexpressible — which
+  kills VIX-conditioned regime alphas, the main reason `where` exists — or `where`
+  cannot tell what shape it produces when both branches are scalars. The split costs one
+  enum member. **Not yet written into BLUEPRINT; awaiting sign-off.**
+- **`SectorNeutralPanel` is deferred to Phase 1b.** BLUEPRINT gives the root type as
+  `SectorNeutralPanel`, distinct from `Panel`. Sector-neutrality is produced by the
+  evaluator's terminal normalisation step, so in 1a there is nothing to construct it;
+  adding the type now would mean a type no expression can have. An alpha root is
+  currently just `PANEL`.
+
 ## Next up
-- Phase 1: DSL core — node representation, type system, evaluator, the operator set in
-  BLUEPRINT, sector-neutral root contract, canonical serialization + hashing. Built
-  against synthetic fixtures, so it is not blocked by any of the above.
-- Then Phase 2 (Tiingo ingest), which *is* blocked on the delisted-coverage check.
+- Phase 1b: the evaluator — operator semantics against panels, the sector-neutral root
+  contract, and the causality property test (perturbing data after *t* must not change
+  the output at *t*).
+- Phase 2: Tiingo ingest and local storage. Design agreed: per-ticker parquet raw store
+  under `data/cache/tiingo/`, plus built wide panels with an as-of stamp. Full universe
+  is only ~0.2 GB in parquet and ~10 minutes to download. The substance is the zombie
+  filter and the symbol map, not the download loop.
 
 ## Notes
 - The 16 skills under `.claude/skills/` come from `JoelLewis/finance_skills`, mostly from
