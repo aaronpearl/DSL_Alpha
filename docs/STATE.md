@@ -163,6 +163,22 @@ _Last updated: 2026-08-09_
   - **Rejections are kept.** A library of only successes cannot show which gate is doing
     the work.
 
+- **Phase 7 — gradient-boosted ensemble** (`ensemble/`, 20 tests). Learns how to combine
+  alphas that already passed validation; it never sees a DSL expression, only signals.
+  Target is the forward return's **within-sector rank**, matching what the alphas
+  themselves are, so the model does not spend capacity on market and sector moves the
+  strategy never takes. Output passes through the same sector-neutral root contract as a
+  single alpha, so it is scored by the identical harness.
+  - **Purged, embargoed, contiguous folds.** Ordinary k-fold is invalid and quietly so:
+    with a 5-day label a sample at *t* shares four days of return with *t+1*, so
+    splitting them across a fold inflates the validation score. Purging drops training
+    rows whose label window overlaps the block; the embargo drops rows just after it,
+    because serial correlation leaks backwards across the boundary.
+  - Boosting rather than a forest: successive residual fitting is the right tool for
+    combining weak, correlated predictors, which is what a set of alphas is.
+  - Deliberately regularised — depth 3, slow learning rate — since the signal-to-noise
+    ratio here lets an unconstrained booster memorise the training period.
+
 ## Splitting changed to three ways (2026-08-09)
 `split_context` now defaults to 60/20/20 train/validation/holdout. A single holdout is
 spent the first time a threshold is tuned in response to what it showed; the middle
