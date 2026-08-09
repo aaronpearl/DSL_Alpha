@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+
 from backtesting.metrics import alpha_correlation
 
 #: Above this, a candidate is treated as a restatement of one already accepted.
