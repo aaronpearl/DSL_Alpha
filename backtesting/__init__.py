@@ -1,5 +1,7 @@
 """Alpha evaluation: forward returns, quality metrics, and validation."""
 
+from .costs import CostModel, capacity_estimate
+from .engine import BacktestResult, PortfolioConfig, run_backtest, target_weights
 from .metrics import (
     alpha_correlation,
     decay_profile,
@@ -32,11 +34,15 @@ from .validation import (
 __all__ = [
     "EXECUTION_GAP",
     "AlphaReport",
+    "BacktestResult",
+    "CostModel",
+    "PortfolioConfig",
     "BootstrapResult",
     "PermutationResult",
     "WalkForwardResult",
     "alpha_correlation",
     "block_bootstrap_ic",
+    "capacity_estimate",
     "correlation_matrix",
     "decay_profile",
     "deflated_sharpe_ratio",
@@ -52,9 +58,11 @@ __all__ = [
     "quantile_turnover",
     "rank_autocorrelation",
     "rank_ic",
+    "run_backtest",
     "score",
     "sharpe",
     "signal_half_life",
     "spread_series",
+    "target_weights",
     "walk_forward",
 ]

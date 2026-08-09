@@ -179,6 +179,21 @@ _Last updated: 2026-08-09_
   - Deliberately regularised — depth 3, slow learning rate — since the signal-to-noise
     ratio here lets an unconstrained booster memorise the training period.
 
+- **Phase 8 — portfolio backtest** (`backtesting/engine.py`, `costs.py`, 18 tests).
+  Turns a forecast into positions, trades and a net return series — the first stage that
+  claims anything about money rather than prediction.
+  - **Costs**: spread plus square-root impact, so doubling a trade costs ~1.4x per unit
+    rather than 2x. That curvature is what makes capacity finite. ADV is trailing only;
+    a cost model that peeks is as invalid as an alpha that does.
+  - **Sequential rebalancing**, not vectorised. Positions drift with returns and a
+    turnover cap makes today's book depend on yesterday's; expressing it as one frame
+    operation would assume the portfolio is rebuilt from scratch daily, which is exactly
+    the assumption that hides trading costs.
+  - Position caps redistribute the clipped excess rather than discarding it, so a tight
+    cap does not quietly leave the book under-invested.
+  - The timing contract is enforced at this layer too: perturbing prices after a cut
+    date cannot change any earlier PnL.
+
 ## Splitting changed to three ways (2026-08-09)
 `split_context` now defaults to 60/20/20 train/validation/holdout. A single holdout is
 spent the first time a threshold is tuned in response to what it showed; the middle
