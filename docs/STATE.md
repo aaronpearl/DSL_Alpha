@@ -143,6 +143,28 @@ _Last updated: 2026-08-09_
     (ICIR ~0.2-0.3 is routine) collapses on the holdout. That is the empirical case for
     Phase 5's multiple-testing correction.
 
+- **Phase 5 — validation pipeline** (`validation/`, 24 tests). Fama-French 5 factors plus
+  momentum from Ken French's library; attribution of the alpha's own long-short return,
+  with Kalman-filtered time-varying betas alongside OLS; pairwise and PCA redundancy
+  screening; and an acceptance pipeline running holdout -> deflated Sharpe -> permutation
+  -> attribution -> redundancy, recording which gate stopped each candidate.
+
+## First end-to-end run (2026-08-09)
+The GA searched 2004-2019 in-sample; the 2019-2026 holdout was never touched.
+
+- Fitness climbed +0.0605 -> +0.1222 over 12 generations, 251 distinct candidates,
+  221 cache hits. Best in-sample: `ts_rank(ts_decay_linear(ts_rank(low, 5), 60), 45)`,
+  ICIR **-0.206**, monotonicity +1.00, turnover 14.7%. Negative IC with positive
+  monotonicity — the sign-agnostic fitness correctly found a reversal signal.
+- **The search converged hard.** Seven of the top ten share one skeleton with different
+  windows and price fields. PCA over the top seven: effective rank **2.60**, redundancy
+  **0.73** — one or two ideas wearing seven hats. Exactly what the redundancy screen is for.
+- **Nothing survived validation.** Out-of-sample ICIR fell to -0.032, an ~85% collapse
+  from in-sample. Four were rejected by the multiple-testing correction (deflated Sharpe
+  0.01-0.04 against a 0.95 threshold), one for weak out-of-sample IC.
+- That is the pipeline working. A 251-trial search over 16 years finding nothing that
+  survives is the expected outcome; the system's value is that it says so.
+
 ## Data coverage limits found when the real panels were built
 Panels: **5,685 dates x 824 tickers**, 2004-01-02 to 2026-08-07, 2.65M live cells.
 Sector-neutrality holds on real data to ~6e-16. An alpha evaluates in 1-5s.
