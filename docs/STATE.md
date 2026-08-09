@@ -26,6 +26,17 @@ _Last updated: 2026-08-09_
   others, since aliases would give one computation two hashes and defeat dedup), and
   meaningful in a sector-neutral cross-section. Validated by translating real Alpha101
   formulas (#1, #3, #4, #6, #12, #54, #101) into the DSL and parsing them.
+- **Phase 1b — DSL evaluation** (`dsl/context.py`, `operators.py`, `evaluate.py`).
+  All 47 operators implemented; `min_periods == window` throughout, warm-up stays NaN,
+  division by zero yields NaN not infinity, and comparing against a missing value yields
+  unknown rather than False. `Context` validates index/column alignment once at the
+  boundary. `evaluate_alpha` applies the sector-neutral root contract: demean then
+  L1-normalise within `(date, sector)`, so every alpha nets to zero per sector per date
+  regardless of what the expression does — verified to ~1e-16.
+  **The causality property test is in place**: 40 random typed trees plus every operator
+  individually, each evaluated before and after rewriting all data past a cut date, with
+  the output up to the cut required to be bit-identical. It includes a test that the
+  check can actually detect a deliberately leaky expression.
 - **Point-in-time universe + sector reference data** — `data/universe.py`,
   `data/sic_gics.py`, 26 passing tests in `tests/test_universe.py` (network-free).
   Generated into `data/reference/`:
@@ -98,9 +109,6 @@ _Last updated: 2026-08-09_
 - Genuinely absent: NCR, Lehman (LEH/LEHMQ).
 
 ## Next up
-- Phase 1b: the evaluator — operator semantics against panels, the sector-neutral root
-  contract, and the causality property test (perturbing data after *t* must not change
-  the output at *t*).
 - Phase 2: Tiingo ingest and local storage. Design agreed: per-ticker parquet raw store
   under `data/cache/tiingo/`, plus built wide panels with an as-of stamp. Full universe
   is only ~0.2 GB in parquet and ~10 minutes to download. The substance is the zombie
