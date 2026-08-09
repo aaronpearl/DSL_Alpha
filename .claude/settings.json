@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'if echo \"$CLAUDE_FILE_PATH\" | grep -qE \"(dsl|operators|parser)\"; then pytest tests/test_dsl_operators.py -x -q; fi'"
+          }
+        ]
+      }
+    ]
+  }
+}

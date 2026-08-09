@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "skills": {
+    "bet-sizing": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/wealth-management/skills/bet-sizing/SKILL.md",
+      "computedHash": "6218416713904b17d78f5e1047b195fbd5a2d9d39f76b51ec9849737e2c79642"
+    },
+    "data-quality": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/data-integration/skills/data-quality/SKILL.md",
+      "computedHash": "2999473d8b11a5e1831e6970ee8d1284748c6b215f1ef9257ed692f0b8006e6a"
+    },
+    "diversification": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/wealth-management/skills/diversification/SKILL.md",
+      "computedHash": "13950e5e4c21d25b53b7434afad66e7173dc1ec82dfd1c2bb61d7600b5ba1434"
+    },
+    "equities": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/wealth-management/skills/equities/SKILL.md",
+      "computedHash": "29038fb70ff1dc258a6261f32f3e233b0f5ae01b9ef364cd761b5b2300ea6c24"
+    },
+    "factor-investing": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/wealth-management/skills/factor-investing/SKILL.md",
+      "computedHash": "b49b62466d589538a294f532fc47c4db26488b2b0750e6dd7e4691f7051c38e3"
+    },
+    "financial-planning-workflow": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/advisory-practice/skills/financial-planning-workflow/SKILL.md",
+      "computedHash": "634b9fbbce68943834d53243e0beef13eabe9aefafbd6f0d2e5b2558ffcf44e2"
+    },
+    "historical-risk": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/wealth-management/skills/historical-risk/SKILL.md",
+      "computedHash": "dfa5a661276becfa0964623c33eb28f549bb66e569104609d61a64bb37994c5b"
+    },
+    "market-data": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/data-integration/skills/market-data/SKILL.md",
+      "computedHash": "c0d8a3423f911e99598425f4f9813f91809d7687f3fbeb539d37da19decc1e91"
+    },
+    "performance-metrics": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/wealth-management/skills/performance-metrics/SKILL.md",
+      "computedHash": "87c2d0c1d2f56e7e6d466d07b642188f958b49be8fadaa86c7cf372c0176aa3f"
+    },
+    "portfolio-management-systems": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/advisory-practice/skills/portfolio-management-systems/SKILL.md",
+      "computedHash": "8bbdb7a9348b0a28edd7c9cf0fa62954b9f7cb3f617aad7439ea2f7152070a9f"
+    },
+    "quantitative-valuation": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/wealth-management/skills/quantitative-valuation/SKILL.md",
+      "computedHash": "dabcdf95fb0ff56e58e2f9c0e475b2f6b3facf51e6bf2258dcc198ebdf54f312"
+    },
+    "rebalancing": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/wealth-management/skills/rebalancing/SKILL.md",
+      "computedHash": "383e797056936c49a927f537a8bf457e6e7bfc0dec777c1ef34fe1a3ce8146ab"
+    },
+    "trade-execution": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/trading-operations/skills/trade-execution/SKILL.md",
+      "computedHash": "f97799bd79e6189d44efb5e7aa1fff96bc9e24611f3ddccf71080d7907f6ea3b"
+    },
+    "volatility-modeling": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/wealth-management/skills/volatility-modeling/SKILL.md",
+      "computedHash": "2f451280f49e52bf0aebb3cd9572edea2551085b90ae7ab2ccf00a4e069d0579"
+    },
+    "workflow-automation": {
+      "source": "JoelLewis/finance_skills",
+      "sourceType": "github",
+      "skillPath": "plugins/client-operations/skills/workflow-automation/SKILL.md",
+      "computedHash": "3c52d48ed5bd38077fb8a1e2f991b1b1004dca3643a9828fa10acca8ed61678e"
+    }
+  }
+}
