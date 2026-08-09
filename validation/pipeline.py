@@ -33,7 +33,7 @@ from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash
 
 from .attribution import Attribution, alpha_returns, attribute
 from .factors import align_factors
-from .redundancy import RedundancyReport, screen_correlation
+from .redundancy import PCAReport, RedundancyReport, effective_trials, screen_correlation
 
 
 @dataclass
@@ -60,6 +60,7 @@ class Verdict:
     attribution: Attribution | None = None
     redundancy: RedundancyReport | None = None
     walk_forward_agreement: float = float("nan")
+    n_trials_charged: float = float("nan")
     notes: str = ""
 
     def row(self) -> dict:
@@ -86,8 +87,15 @@ def validate(
     thresholds: Thresholds | None = None,
     permutations: int = 200,
     seed: int = 0,
+    population: PCAReport | None = None,
 ) -> tuple[Verdict, pd.DataFrame | None]:
-    """Run one candidate through every gate. Returns the verdict and its OOS signal."""
+    """Run one candidate through every gate. Returns the verdict and its OOS signal.
+
+    `population` describes how much the search's candidates repeat each other. When
+    supplied, the trial count charged by the multiple-testing gate is discounted to the
+    number of genuinely independent draws, because the deflated Sharpe ratio assumes
+    independence and a converging search does not deliver it.
+    """
     t = thresholds or Thresholds()
     accepted = accepted or {}
     verdict = Verdict(expression=canonical(expr), alpha_hash=expr_hash(expr))
@@ -120,9 +128,13 @@ def validate(
     oriented = daily if summary["mean"] >= 0 else -daily
     verdict.spread_sharpe = sharpe(oriented)
 
+    charged_trials = (
+        effective_trials(n_trials, population) if population is not None else float(n_trials)
+    )
+    verdict.n_trials_charged = charged_trials
     verdict.deflated_sharpe = deflated_sharpe_ratio(
         observed_sr=verdict.spread_sharpe / np.sqrt(252),  # per-period, as the formula expects
-        n_trials=max(n_trials, 1),
+        n_trials=max(int(charged_trials), 1),
         n_obs=int(oriented.notna().sum()),
         skew=float(oriented.skew()),
         kurtosis=float(oriented.kurtosis() + 3.0),
@@ -181,6 +193,7 @@ def build_library(
     thresholds: Thresholds | None = None,
     permutations: int = 200,
     seed: int = 0,
+    population: PCAReport | None = None,
 ) -> LibraryResult:
     """Validate candidates in order, growing the accepted set as it goes.
 
@@ -199,6 +212,7 @@ def build_library(
             horizon=horizon,
             thresholds=thresholds,
             permutations=permutations,
+            population=population,
             seed=seed,
         )
         result.verdicts.append(verdict)

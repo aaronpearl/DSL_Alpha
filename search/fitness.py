@@ -46,6 +46,35 @@ MIN_SCORED_DATES = 100
 MIN_COVERAGE = 0.20
 
 
+#: Cells sampled from a signal to fingerprint it. Enough to estimate a correlation,
+#: cheap enough to carry for every individual in every generation.
+FINGERPRINT_SIZE = 1024
+
+
+def fingerprint(signal: pd.DataFrame, size: int = FINGERPRINT_SIZE) -> np.ndarray:
+    """A short, comparable summary of what a signal looks like.
+
+    Sampled at fixed positions and ranked, so the correlation between two fingerprints
+    approximates the correlation between the signals themselves. Comparing full panels
+    pairwise every generation would cost more than the fitness evaluation it informs.
+    """
+    flat = signal.to_numpy(dtype=float).ravel()
+    if flat.size == 0:
+        return np.zeros(size)
+    step = max(1, flat.size // size)
+    sampled = flat[::step][:size]
+    if sampled.size < size:
+        sampled = np.pad(sampled, (0, size - sampled.size), constant_values=np.nan)
+    ranks = pd.Series(sampled).rank(pct=True).to_numpy()
+    return np.nan_to_num(ranks, nan=0.5)
+
+
+def similarity(a: np.ndarray | None, b: np.ndarray | None) -> float:
+    if a is None or b is None or a.std() == 0 or b.std() == 0:
+        return 0.0
+    return float(abs(np.corrcoef(a, b)[0, 1]))
+
+
 @dataclass(frozen=True)
 class Fitness:
     value: float
@@ -57,6 +86,7 @@ class Fitness:
     coverage: float = float("nan")
     n_dates: int = 0
     rejected: str = ""
+    fingerprint: np.ndarray | None = None
 
     @property
     def viable(self) -> bool:
@@ -134,6 +164,7 @@ def evaluate_fitness(
 
     return Fitness(
         value=float(value),
+        fingerprint=fingerprint(signal),
         ic_mean=mean,
         icir=icir,
         monotonicity=directional_mono,

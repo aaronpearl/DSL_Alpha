@@ -94,6 +94,28 @@ def correlation_matrix(signals: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return out
 
 
+def effective_trials(n_trials: int, report: PCAReport) -> float:
+    """Discount a raw trial count by how much the candidates repeat each other.
+
+    The deflated Sharpe ratio asks how good the *best of N independent draws* would look
+    under a null. A genetic search does not produce independent draws: it converges, and
+    the first real run returned seven "different" winners whose PCA effective rank was
+    2.60 — roughly two and a half ideas wearing seven hats.
+
+    Charging those as seven independent trials overstates the correction and makes the
+    gate unclearable at realistic effect sizes. The count is scaled by the measured
+    independence of the population, so the discount is only ever as large as the
+    correlation actually observed. It cannot fall below the number of independent
+    directions the population genuinely spans.
+    """
+    if n_trials < 1:
+        return float("nan")
+    if report.n_alphas < 2 or not np.isfinite(report.effective_rank):
+        return float(n_trials)
+    independence = report.effective_rank / report.n_alphas
+    return float(max(n_trials * independence, report.effective_rank, 1.0))
+
+
 def pca_report(signals: dict[str, pd.DataFrame]) -> PCAReport:
     """Decompose the alpha population's correlation structure."""
     if len(signals) < 2:
