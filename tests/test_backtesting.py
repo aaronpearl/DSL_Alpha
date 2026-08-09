@@ -287,9 +287,29 @@ def test_alpha_correlation_is_one_against_itself_and_zero_against_noise(close, n
     assert abs(alpha_correlation(noise_signal, other, 10)) < 0.1
 
 
+def test_deflated_sharpe_is_on_the_right_scale():
+    """A strong result from a single trial must be believable, not rejected.
+
+    The order-statistic threshold is expressed in units of the sampling dispersion of
+    a Sharpe estimate. Comparing it against a raw per-period Sharpe rejects everything
+    regardless of merit — a bug the relative comparisons below cannot catch.
+    """
+    strong_daily_sr = 0.10  # roughly 1.6 annualised
+    assert deflated_sharpe_ratio(strong_daily_sr, n_trials=1, n_obs=1706) > 0.95
+    assert deflated_sharpe_ratio(strong_daily_sr, n_trials=251, n_obs=1706) > 0.5
+    # A marginal result, heavily searched, should not survive.
+    assert deflated_sharpe_ratio(0.02, n_trials=50_000, n_obs=1706) < 0.1
+
+
+def test_deflated_sharpe_accepts_an_explicit_trial_dispersion():
+    wide = deflated_sharpe_ratio(0.10, 251, 1706, trial_sr_std=0.05)
+    narrow = deflated_sharpe_ratio(0.10, 251, 1706, trial_sr_std=0.005)
+    assert narrow > wide, "tightly clustered trials set a lower bar to clear"
+
+
 def test_deflated_sharpe_falls_as_more_candidates_are_tried():
-    single = deflated_sharpe_ratio(1.5, n_trials=1, n_obs=1000)
-    many = deflated_sharpe_ratio(1.5, n_trials=10_000, n_obs=1000)
+    single = deflated_sharpe_ratio(0.08, n_trials=1, n_obs=1000)
+    many = deflated_sharpe_ratio(0.08, n_trials=10_000, n_obs=1000)
     assert single > many
     assert 0.0 <= many <= 1.0
 

@@ -287,27 +287,38 @@ def deflated_sharpe_ratio(
     n_obs: int,
     skew: float = 0.0,
     kurtosis: float = 3.0,
+    trial_sr_std: float | None = None,
 ) -> float:
     """Probability the Sharpe ratio is real, given how many candidates were tried.
 
     Bailey and Lopez de Prado. Searching thousands of expressions guarantees some will
     look excellent by chance, so the benchmark is not zero but the *expected maximum*
-    Sharpe of that many draws from a null. Essential once the genetic algorithm is
-    running: without it, in-sample significance means almost nothing.
+    Sharpe of that many draws from a null.
+
+    Both Sharpe arguments are per-observation, not annualised. `trial_sr_std` is the
+    dispersion of Sharpe ratios across the trials; when it is unknown the null
+    sampling error of a single Sharpe estimate, 1/sqrt(n_obs - 1), is used. That
+    scaling is essential and easy to omit: the order-statistic term below is expressed
+    in units of that dispersion, so comparing it against a raw Sharpe rejects
+    everything regardless of merit.
     """
     from scipy.stats import norm
 
     if n_trials < 1 or n_obs < 3 or not np.isfinite(observed_sr):
         return float("nan")
+
+    dispersion = 1.0 / np.sqrt(n_obs - 1) if trial_sr_std is None else float(trial_sr_std)
     if n_trials == 1:
-        expected_max = 0.0
+        threshold = 0.0
     else:
         euler = 0.5772156649015329
-        expected_max = (1 - euler) * norm.ppf(1 - 1 / n_trials) + euler * norm.ppf(
+        order_statistic = (1 - euler) * norm.ppf(1 - 1 / n_trials) + euler * norm.ppf(
             1 - 1 / (n_trials * np.e)
         )
+        threshold = dispersion * order_statistic
+
     denom = 1.0 - skew * observed_sr + (kurtosis - 1.0) / 4.0 * observed_sr**2
     if denom <= 0:
         return float("nan")
-    z = (observed_sr - expected_max) * np.sqrt(n_obs - 1) / np.sqrt(denom)
+    z = (observed_sr - threshold) * np.sqrt(n_obs - 1) / np.sqrt(denom)
     return float(norm.cdf(z))
