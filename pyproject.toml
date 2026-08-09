@@ -11,3 +11,9 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+# Pin the project's own packages. Ruff infers first-party from what is on disk, so a
+# module linted while a sibling package happened to be absent gets grouped with
+# third-party imports and CI then disagrees with the working tree.
+known-first-party = ["backtesting", "data", "dsl", "ensemble", "library", "search", "validation"]

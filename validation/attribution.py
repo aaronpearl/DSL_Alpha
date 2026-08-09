@@ -1,0 +1,138 @@
+"""Risk-factor attribution: is this alpha, or is it beta wearing a hat?
+
+An alpha's information coefficient says nothing about *why* it predicts. A signal that
+ranks stocks by trailing twelve-month return will show real predictive power and be
+almost entirely the momentum factor — thirty years old, widely harvested, and available
+far more cheaply than a bespoke search. Attribution regresses the alpha's own long-short
+return on the Fama-French factors and asks what survives.
+
+The number that matters is the intercept: return unexplained by known premia. A large
+R-squared with an insignificant intercept means the alpha has been reconstructed from
+factors, whatever its IC.
+
+Betas are estimated two ways. Ordinary least squares gives one constant loading over
+the whole sample. A Kalman filter treats the loadings as a random walk and tracks them
+through time, which matters because exposures genuinely drift — a signal can be neutral
+on average while being heavily loaded in both directions at different times, and OLS
+reports that as no exposure at all.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from backtesting.metrics import TRADING_DAYS, newey_west_tstat
+
+
+@dataclass(frozen=True)
+class Attribution:
+    alpha_daily: float
+    alpha_annual: float
+    alpha_tstat: float
+    r_squared: float
+    betas: pd.Series = field(default_factory=pd.Series)
+    n_obs: int = 0
+
+    def explained_by_factors(self, t_threshold: float = 2.0) -> bool:
+        """True when nothing survives the factors."""
+        return not np.isfinite(self.alpha_tstat) or abs(self.alpha_tstat) < t_threshold
+
+    def dominant_factor(self) -> str:
+        if self.betas.empty:
+            return ""
+        return str(self.betas.abs().idxmax())
+
+
+def alpha_returns(signal: pd.DataFrame, forward_1d: pd.DataFrame) -> pd.Series:
+    """Daily return of the portfolio the alpha implies.
+
+    The signal is already demeaned and L1-normalised within each sector by the root
+    contract, so it *is* a set of long-short weights: they sum to zero per sector and
+    have unit gross exposure. The portfolio return is therefore just the weighted sum,
+    with no position-sizing assumptions smuggled in.
+    """
+    both = signal.notna() & forward_1d.notna()
+    return (signal.where(both) * forward_1d.where(both)).sum(axis=1, min_count=1).rename("alpha")
+
+
+def attribute(returns: pd.Series, factors: pd.DataFrame, nw_lags: int = 5) -> Attribution:
+    """Regress alpha returns on factor returns; report what the factors cannot explain."""
+    joined = pd.concat([returns.rename("y"), factors], axis=1).dropna()
+    if len(joined) < 30:
+        return Attribution(np.nan, np.nan, np.nan, np.nan, pd.Series(dtype=float), len(joined))
+
+    y = joined["y"].to_numpy(dtype=float)
+    names = list(factors.columns)
+    x = joined[names].to_numpy(dtype=float)
+    design = np.column_stack([np.ones(len(y)), x])
+
+    coefficients, *_ = np.linalg.lstsq(design, y, rcond=None)
+    fitted = design @ coefficients
+    residual = y - fitted
+
+    total_ss = float(((y - y.mean()) ** 2).sum())
+    r_squared = 1.0 - float((residual**2).sum()) / total_ss if total_ss > 0 else np.nan
+
+    # The intercept's significance is what decides acceptance, so it gets the same
+    # autocorrelation-robust treatment as the IC series.
+    intercept = float(coefficients[0])
+    t_stat = newey_west_tstat(pd.Series(residual + intercept), lags=nw_lags)
+
+    return Attribution(
+        alpha_daily=intercept,
+        alpha_annual=intercept * TRADING_DAYS,
+        alpha_tstat=t_stat,
+        r_squared=r_squared,
+        betas=pd.Series(coefficients[1:], index=names),
+        n_obs=len(joined),
+    )
+
+
+def kalman_betas(
+    returns: pd.Series,
+    factors: pd.DataFrame,
+    observation_var: float | None = None,
+    drift_var: float = 1e-6,
+) -> pd.DataFrame:
+    """Time-varying factor loadings, tracked by a Kalman filter.
+
+    The loadings are modelled as a random walk: `beta_t = beta_{t-1} + w_t`. Each day
+    the prediction is widened by `drift_var`, then corrected by how far the realised
+    return sits from what the current loadings implied.
+
+    This is strictly better suited than a rolling regression, which weights an
+    observation from the edge of its window identically to yesterday's and then drops it
+    entirely. Raising `drift_var` lets the loadings move faster; at zero the filter
+    converges to ordinary least squares over the whole sample.
+    """
+    joined = pd.concat([returns.rename("y"), factors], axis=1).dropna()
+    if joined.empty:
+        return pd.DataFrame(columns=factors.columns)
+
+    y = joined["y"].to_numpy(dtype=float)
+    x = joined[list(factors.columns)].to_numpy(dtype=float)
+    n_obs, k = x.shape
+
+    if observation_var is None:
+        observation_var = float(np.var(y)) or 1e-6
+
+    beta = np.zeros(k)
+    covariance = np.eye(k) * 1.0
+    drift = np.eye(k) * drift_var
+    path = np.empty((n_obs, k))
+
+    for t in range(n_obs):
+        # Predict: the loadings may have drifted since yesterday.
+        covariance = covariance + drift
+        row = x[t]
+        innovation_var = float(row @ covariance @ row) + observation_var
+        gain = (covariance @ row) / innovation_var
+        # Correct by the surprise in today's return.
+        beta = beta + gain * (y[t] - float(row @ beta))
+        covariance = covariance - np.outer(gain, row @ covariance)
+        path[t] = beta
+
+    return pd.DataFrame(path, index=joined.index, columns=list(factors.columns))

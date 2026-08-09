@@ -1,0 +1,114 @@
+"""Population-level redundancy: is this alpha new, or the library again?
+
+A genetic search converges. Left alone it returns fifty variations on one idea, each
+individually significant and collectively worth about as much as one of them. Two
+screens catch that.
+
+**Pairwise correlation** is the cheap gate: an alpha too close to something already
+accepted adds nothing, whatever its own statistics say.
+
+**PCA** is the structural view. Decomposing the correlation matrix of accepted alphas
+shows how many genuinely independent directions the library spans. When fifty alphas
+collapse onto three components, the ensemble in Phase 7 has three inputs and fifty
+opportunities to overfit the collinearity between them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from backtesting.metrics import alpha_correlation
+
+#: Above this, a candidate is treated as a restatement of one already accepted.
+MAX_CORRELATION = 0.7
+
+
+@dataclass(frozen=True)
+class RedundancyReport:
+    max_correlation: float
+    closest: str = ""
+    redundant: bool = False
+
+
+def screen_correlation(
+    candidate: pd.DataFrame,
+    accepted: dict[str, pd.DataFrame],
+    threshold: float = MAX_CORRELATION,
+) -> RedundancyReport:
+    """Compare a candidate against every alpha already in the library."""
+    if not accepted:
+        return RedundancyReport(max_correlation=0.0)
+
+    correlations = {
+        name: abs(alpha_correlation(candidate, signal)) for name, signal in accepted.items()
+    }
+    finite = {k: v for k, v in correlations.items() if np.isfinite(v)}
+    if not finite:
+        return RedundancyReport(max_correlation=0.0)
+
+    closest = max(finite, key=finite.get)
+    worst = finite[closest]
+    return RedundancyReport(
+        max_correlation=float(worst), closest=closest, redundant=worst >= threshold
+    )
+
+
+@dataclass(frozen=True)
+class PCAReport:
+    explained_variance_ratio: np.ndarray = field(default_factory=lambda: np.array([]))
+    n_components_90: int = 0
+    n_alphas: int = 0
+    correlation: pd.DataFrame = field(default_factory=pd.DataFrame)
+
+    @property
+    def effective_rank(self) -> float:
+        """Perplexity of the eigenvalue spectrum — independent directions, continuously.
+
+        A cleaner summary than a component count at some threshold: equal eigenvalues
+        give the full rank, and one dominant eigenvalue gives ~1, with no cliff between.
+        """
+        ratios = self.explained_variance_ratio
+        ratios = ratios[ratios > 0]
+        if ratios.size == 0:
+            return float("nan")
+        return float(np.exp(-(ratios * np.log(ratios)).sum()))
+
+    @property
+    def redundancy(self) -> float:
+        """0 means every alpha is independent; near 1 means they are one idea."""
+        if self.n_alphas < 2 or not np.isfinite(self.effective_rank):
+            return float("nan")
+        return float(1.0 - (self.effective_rank - 1) / (self.n_alphas - 1))
+
+
+def correlation_matrix(signals: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    names = list(signals)
+    out = pd.DataFrame(np.eye(len(names)), index=names, columns=names)
+    for i, a in enumerate(names):
+        for b in names[i + 1 :]:
+            value = alpha_correlation(signals[a], signals[b])
+            out.loc[a, b] = out.loc[b, a] = 0.0 if not np.isfinite(value) else value
+    return out
+
+
+def pca_report(signals: dict[str, pd.DataFrame]) -> PCAReport:
+    """Decompose the alpha population's correlation structure."""
+    if len(signals) < 2:
+        return PCAReport(n_alphas=len(signals))
+
+    corr = correlation_matrix(signals)
+    eigenvalues = np.linalg.eigvalsh(corr.to_numpy())[::-1]
+    eigenvalues = np.clip(eigenvalues, 0.0, None)
+    total = eigenvalues.sum()
+    ratios = eigenvalues / total if total > 0 else eigenvalues
+    cumulative = np.cumsum(ratios)
+    n_90 = int(np.searchsorted(cumulative, 0.90) + 1)
+    return PCAReport(
+        explained_variance_ratio=ratios,
+        n_components_90=n_90,
+        n_alphas=len(signals),
+        correlation=corr,
+    )
