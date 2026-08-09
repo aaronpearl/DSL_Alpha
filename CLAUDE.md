@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for Claude Code (claude.ai/code) when working in this repository.
 
 ## Project Purpose
 
@@ -37,32 +37,72 @@ When implementing or reviewing anything in this repo, treat look-ahead bias / da
 a correctness requirement, not an optimization — it applies to data loading and feature computation, not
 only to backtest simulation.
 
+## Project docs
+
+Before starting work, read `docs/BLUEPRINT.md` for architecture and design rationale, and
+`docs/STATE.md` for current progress. Update `docs/STATE.md` at the end of every session to reflect
+what changed. Do not modify `docs/BLUEPRINT.md` without flagging the change to me first — it
+represents settled decisions, not work-in-progress.
+
+## Toolchain
+
+Python 3.12 (`.python-version`), dependencies in `requirements.txt`, virtualenv at `.venv/`.
+
+```bash
+.venv/bin/pytest tests/           # test suite
+.venv/bin/ruff check .            # lint
+.venv/bin/ruff format .           # format
+```
+
+CI runs lint, format check, and tests on every PR. Vendored skills under `.agents/` are excluded
+from linting. `pyproject.toml` sets `pythonpath = ["."]` — without it, bare `pytest` cannot import
+the `data` package.
+
 ## Repository State
 
-This repository is currently a scaffold: `dsl/`, `backtesting/`, `data/`, and `tests/` exist but are
-empty, and `requirements.txt` / `README.md` have no content yet. There is no build, lint, or test
-tooling configured yet. Python is the intended language (given `requirements.txt`); confirm the actual
-toolchain (test runner, linter, formatter) once it's introduced, and update this file with the real
-commands rather than assuming defaults.
+Implemented:
+- `data/` — point-in-time S&P 500 universe reconstruction and tiered sector reference data
+  (`universe.py`, `sic_gics.py`). Generated tables are committed under `data/reference/`.
+- `tests/` — pytest suite, network-free (no live scrapes or API keys in CI).
 
-## Intended Directory Layout
+Still empty scaffolding: `dsl/`, `backtesting/`. The genetic algorithm, validation pipeline,
+gradient-boosted ensemble and PostgreSQL alpha library are not started. See `docs/STATE.md` for the
+phase ordering and what's next.
+
+## Directory Layout
 
 - `dsl/` — the DSL itself: operator definitions, expression representation/parsing, and evaluation
   against price/volume/market data.
 - `backtesting/` — the custom backtesting engine used both for alpha validation and for full strategy
   backtests; responsible for enforcing no-look-ahead / no-leakage data handling.
-- `data/` — data access/loading (note: `data/cache/` and `*.csv`/`*.pkl` are gitignored — treat that
-  path as local cache, not source-controlled data).
-- `tests/` — test suite (framework not yet chosen).
+- `data/` — data access/loading, universe and sector reference data.
+  - `data/reference/` — **committed** curated reference data (the one exception to the `*.csv`
+    gitignore rule).
+  - `data/cache/` — local scratch, gitignored. Never treat as source of truth.
+- `tests/` — pytest suite.
 
-Components not yet reflected in the directory layout but described as part of the system: the genetic
-algorithm for alpha search, the validation pipeline (IC/decay, PCA redundancy checks, Fama-French
-attribution), the gradient-boosted ensemble, and the PostgreSQL-backed alpha library. When these are
-added, prefer locating them consistently with the separation above (DSL concerns in `dsl/`, simulation
-concerns in `backtesting/`) rather than introducing a parallel structure.
-# CLAUDE.md
+Components not yet reflected in the layout: the genetic algorithm, the validation pipeline (IC/decay,
+PCA redundancy checks, Fama-French attribution), the gradient-boosted ensemble, and the
+PostgreSQL-backed alpha library. When these are added, prefer locating them consistently with the
+separation above (DSL concerns in `dsl/`, simulation concerns in `backtesting/`) rather than
+introducing a parallel structure.
 
-Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
+## Git workflow
+
+- Never commit directly to `main`.
+- For any code change: create a branch first (`git checkout -b feature/<short-name>`)
+- After making changes: `git add .`, commit with a clear message describing the change
+- Push the branch: `git push -u origin <branch-name>`
+- Open a PR: `gh pr create --fill`
+- Do not merge the PR yourself — I will review and merge.
+- Before opening a PR, confirm CI-relevant checks pass locally: `.venv/bin/pytest tests/` and
+  `.venv/bin/ruff check .`
+
+---
+
+# Working guidelines
+
+Behavioral guidelines to reduce common LLM coding mistakes.
 
 **Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
 

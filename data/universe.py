@@ -83,7 +83,11 @@ def reconstruct_membership(
         d = r["date"]
         if pd.notna(r["rem_ticker"]) and r["rem_ticker"] in open_since:
             intervals.append(
-                {"ticker": r["rem_ticker"], "start_date": open_since.pop(r["rem_ticker"]), "end_date": d}
+                {
+                    "ticker": r["rem_ticker"],
+                    "start_date": open_since.pop(r["rem_ticker"]),
+                    "end_date": d,
+                }
             )
         if pd.notna(r["add_ticker"]) and r["add_ticker"] not in open_since:
             open_since[r["add_ticker"]] = d
@@ -97,9 +101,29 @@ def reconstruct_membership(
 
 
 _NAME_NOISE = {
-    "the", "inc", "corp", "corporation", "co", "company", "companies", "ltd",
-    "plc", "holdings", "holding", "group", "international", "class", "cl",
-    "a", "b", "usa", "us", "llc", "lp", "trust", "new",
+    "the",
+    "inc",
+    "corp",
+    "corporation",
+    "co",
+    "company",
+    "companies",
+    "ltd",
+    "plc",
+    "holdings",
+    "holding",
+    "group",
+    "international",
+    "class",
+    "cl",
+    "a",
+    "b",
+    "usa",
+    "us",
+    "llc",
+    "lp",
+    "trust",
+    "new",
 }
 
 
@@ -161,7 +185,11 @@ def _edgar_sic_suggestions(names_by_ticker: dict[str, str]) -> dict[str, dict]:
         sector = sic_to_sector(rec.get("sic"))
         if not sector or not _names_match(expected, rec.get("edgar_name", "")):
             continue
-        out[t] = {"sector": sector, "sic": rec.get("sic", ""), "edgar_name": rec.get("edgar_name", "")}
+        out[t] = {
+            "sector": sector,
+            "sic": rec.get("sic", ""),
+            "edgar_name": rec.get("edgar_name", ""),
+        }
     return out
 
 
@@ -178,10 +206,10 @@ def _load_manual() -> pd.DataFrame:
 
 def company_names(current: pd.DataFrame, changes: pd.DataFrame) -> dict[str, str]:
     """Best-known issuer name per ticker, for name-checking and manual review."""
-    names = dict(zip(current["ticker"], current["name"]))
+    names = dict(zip(current["ticker"], current["name"], strict=True))
     for tcol, ncol in (("add_ticker", "add_name"), ("rem_ticker", "rem_name")):
         pairs = changes[[tcol, ncol]].dropna()
-        for t, n in zip(pairs[tcol], pairs[ncol]):
+        for t, n in zip(pairs[tcol], pairs[ncol], strict=True):
             names.setdefault(t, n)
     return names
 
@@ -235,12 +263,24 @@ def build_sector_table(
     gaps["edgar_name"] = gaps["ticker"].map(lambda t: suggestions.get(t, {}).get("edgar_name", ""))
     gaps["source"] = gaps["sector"].map(lambda s: "edgar_sic_suggested" if s else "")
     gaps["note"] = gaps["sector"].map(
-        lambda s: "VERIFY suggested sector, then move row to sectors_manual.csv"
-        if s
-        else "FILL IN: GICS sector required"
+        lambda s: (
+            "VERIFY suggested sector, then move row to sectors_manual.csv"
+            if s
+            else "FILL IN: GICS sector required"
+        )
     )
     return resolved, gaps[
-        ["ticker", "name", "start_date", "end_date", "sector", "sic", "edgar_name", "source", "note"]
+        [
+            "ticker",
+            "name",
+            "start_date",
+            "end_date",
+            "sector",
+            "sic",
+            "edgar_name",
+            "source",
+            "note",
+        ]
     ]
 
 

@@ -19,6 +19,25 @@ _Last updated: 2026-08-09_
 - `.gitignore` now exempts `data/reference/*.csv` — curated reference data must be
   version-controlled, unlike the `data/cache/` scratch area.
 
+- **Repo setup audit and fixes.**
+  - The `PostToolUse` hook had never fired — it used `$CLAUDE_FILE_PATH`, which is not a
+    Claude Code variable (paths arrive as stdin JSON). Replaced with a tested script at
+    `.claude/hooks/test_on_dsl_edit.sh`.
+  - CI referenced `tests/test_dsl_operators.py`, which does not exist — guaranteed exit 4
+    on every run. Removed; `pytest tests/` already covers it.
+  - `pyproject.toml` adds `pythonpath = ["."]`; bare `pytest` (how CI invokes it) could
+    not import the `data` package without it.
+  - Added ruff (lint + format) to CI and the toolchain, `.python-version` (3.12, was
+    skewed against CI's 3.11), pip caching, and single-run CI triggers.
+  - Added `CODEOWNERS`, `.env.example`, a real `README.md`; gitignored `.pytest_cache/`,
+    `.ruff_cache/`, `.claude/settings.local.json`.
+  - `CLAUDE.md` restructured to a single document; its "Repository State" section was
+    stale and claimed the repo was empty with no tooling.
+  - `quant-analyst` agent rewritten — the stock template optimized for sub-1ms HFT,
+    market making and derivatives, none of which apply here, and carried a hardcoded
+    example Sharpe of 2.3.
+  - Removed the empty `.claude/skills/backtesting-frameworks/` directory.
+
 ## In progress
 - Nothing actively in flight.
 
@@ -51,7 +70,13 @@ _Last updated: 2026-08-09_
 - Then Phase 2 (Tiingo ingest), which *is* blocked on the delisted-coverage check.
 
 ## Notes
-- `.claude/skills/backtesting-frameworks/` exists but is empty (no `SKILL.md`).
+- The 16 skills under `.claude/skills/` come from `JoelLewis/finance_skills`, mostly from
+  its `wealth-management` plugin. Relevant here: `factor-investing`, `equities`,
+  `volatility-modeling`, `performance-metrics`, `historical-risk`, `data-quality`,
+  `market-data`. Probably noise: `financial-planning-workflow`,
+  `portfolio-management-systems`, `quantitative-valuation`, `bet-sizing`,
+  `diversification`, `workflow-automation`. Left in place — `skills-lock.json` is managed
+  by external tooling and should be pruned through that, not by deleting symlinks.
 - Membership reconstruction holds the universe at 501–512 names across 2004+, which is
   the sanity check that the Wikipedia changes table has no large holes in that window.
   It is materially incomplete before 2004 — a second reason history starts there.

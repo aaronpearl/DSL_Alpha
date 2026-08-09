@@ -3,3 +3,11 @@
 # `python -m pytest` does, so `import data...` fails without this.
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+exclude = [".agents", ".venv"]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

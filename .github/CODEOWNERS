@@ -1,0 +1,5 @@
+# Default reviewer for everything.
+*       @aaronpearl
+
+# Settled architecture decisions — review these especially carefully.
+/docs/BLUEPRINT.md    @aaronpearl

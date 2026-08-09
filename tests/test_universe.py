@@ -16,6 +16,8 @@ from data.universe import (
     reconstruct_membership,
 )
 
+START = pd.Timestamp("2004-01-01")
+
 
 @pytest.fixture
 def current():
@@ -44,12 +46,12 @@ def changes():
 
 
 def test_reconstruct_membership_recovers_departed_names(current, changes):
-    m = reconstruct_membership(current, changes, start=pd.Timestamp("2004-01-01"))
+    m = reconstruct_membership(current, changes, start=START)
     assert set(m["ticker"]) == {"AAA", "BBB", "CCC", "DDD", "EEE"}
 
 
 def test_departed_members_have_closed_intervals(current, changes):
-    m = reconstruct_membership(current, changes, start=pd.Timestamp("2004-01-01")).set_index("ticker")
+    m = reconstruct_membership(current, changes, start=START).set_index("ticker")
     assert m.loc["DDD", "end_date"] == pd.Timestamp("2010-01-01")
     assert m.loc["EEE", "end_date"] == pd.Timestamp("2015-01-01")
     assert pd.isna(m.loc["AAA", "end_date"])
@@ -57,22 +59,22 @@ def test_departed_members_have_closed_intervals(current, changes):
 
 def test_added_member_starts_at_addition_not_history_start(current, changes):
     """CCC joined in 2010; it must not appear in the 2004 cross-section."""
-    m = reconstruct_membership(current, changes, start=pd.Timestamp("2004-01-01")).set_index("ticker")
+    m = reconstruct_membership(current, changes, start=START).set_index("ticker")
     assert m.loc["CCC", "start_date"] == pd.Timestamp("2010-01-01")
 
 
 def test_check_membership_flags_unremoved_tickers(current, changes):
-    m = reconstruct_membership(current, changes, start=pd.Timestamp("2004-01-01"))
+    m = reconstruct_membership(current, changes, start=START)
     assert check_membership(current, m) == []
 
     stale = pd.concat(
-        [m, pd.DataFrame([{"ticker": "OLD", "start_date": pd.Timestamp("2004-01-01"), "end_date": pd.NaT}])]
+        [m, pd.DataFrame([{"ticker": "OLD", "start_date": START, "end_date": pd.NaT}])]
     )
     assert check_membership(current, stale) == ["OLD"]
 
 
 def test_sector_table_is_authoritative_sources_only(current, changes):
-    m = reconstruct_membership(current, changes, start=pd.Timestamp("2004-01-01"))
+    m = reconstruct_membership(current, changes, start=START)
     resolved, gaps = build_sector_table(current, changes, m, use_edgar=False)
 
     assert set(resolved["source"]) <= {"manual", "wikipedia_gics"}
@@ -83,9 +85,12 @@ def test_sector_table_is_authoritative_sources_only(current, changes):
 
 
 def test_gaps_carry_company_names_for_manual_review(current, changes):
-    m = reconstruct_membership(current, changes, start=pd.Timestamp("2004-01-01"))
+    m = reconstruct_membership(current, changes, start=START)
     _, gaps = build_sector_table(current, changes, m, use_edgar=False)
-    assert dict(zip(gaps["ticker"], gaps["name"])) == {"DDD": "Delta Ltd", "EEE": "Epsilon Group"}
+    assert dict(zip(gaps["ticker"], gaps["name"], strict=True)) == {
+        "DDD": "Delta Ltd",
+        "EEE": "Epsilon Group",
+    }
 
 
 def test_company_names_prefers_current_listing(current, changes):
