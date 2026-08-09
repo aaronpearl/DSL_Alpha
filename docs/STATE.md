@@ -44,10 +44,10 @@ _Last updated: 2026-08-09_
 ## Blocked / open questions
 
 ### Needs your input (manual data entry)
-- **354 historical tickers need a GICS sector**, filled into
-  `data/reference/sectors_manual.csv`. 91 have an `edgar_sic_suggested` value in
-  `sector_gaps.csv` that needs verifying rather than inventing; the remaining 263 are
-  blank. Each row carries the company name and its index date range for context.
+- **354 sectors are filled but unverified.** All 857 names resolve now, but 354 rows in
+  `sectors_manual.csv` are tagged `suggested_unverified` — model-supplied, awaiting your
+  check. Rule used: GICS sector as of the company's last day in the index. Clear a row's
+  `source` value once checked and it re-tags as `manual`.
 - **11 ticker renames need completing** in `data/reference/ticker_renames.csv`
   (FB→Meta, PCLN→Booking, KORS→Capri, DLPH, HRS, LUK, TSO, COG, JEC, JOYG, SATS).
   Until then both old and new tickers appear as simultaneous members.
@@ -56,12 +56,21 @@ _Last updated: 2026-08-09_
   Communication Services sit in the wrong sector before 2018. Deliberately not
   auto-populated — reference data is not guessed at.
 
-### Verify before Phase 2 (Tiingo)
-- **Does Tiingo retain delisted tickers?** Not stated in public docs, and the
-  point-in-time universe is worthless without it. Test against the live API using known
-  delistings from `sp500_membership.csv`.
-- **Tiingo tier/budget.** Free-tier quotas look too small for an 857-ticker universe.
-  Confirm current limits with Tiingo directly.
+### Resolved by the Tiingo audit (2026-08-09)
+- **Delisted coverage confirmed** — acquisitions retain full history to their delisting
+  date (AET, ATVI, XLNX, ALXN, TWTR all end correctly). Q1(a) is viable. Subscription
+  handled 857 tickers without hitting limits.
+
+### New, must be built into Phase 2 ingest
+- **Zero-volume zombies.** Tiingo carries the last close forward forever after a name
+  stops trading (SIVB frozen at 106.04 from 2023-03-09 through 2026-07-31). 86 of 857
+  affected, 3 for over a year. Universe construction must drop names with no volume, or
+  a mean-reversion/low-vol alpha will load on a constant series and book fake profit.
+- **Ticker -> Tiingo-symbol map with date validity.** 48 tickers return nothing under
+  their historical symbol but resolve under the successor (ACE->CB, KFT->MDLZ, GPS->GAP,
+  TYC->JCI, ESV->VAL, FNM->FNMA). Same root cause as the 11 unlogged renames.
+- **Separator normalisation.** Wikipedia `BRK.B` vs Tiingo `BRK-B`.
+- Genuinely absent: NCR, Lehman (LEH/LEHMQ).
 
 ## Next up
 - Phase 1: DSL core — node representation, type system, evaluator, the operator set in

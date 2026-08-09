@@ -1,155 +1,261 @@
 ticker,sector,valid_from,valid_to,source
 A,Health Care,,,wikipedia_gics
+AA,Materials,,,suggested_unverified
+AAL,Industrials,,,suggested_unverified
+AAP,Consumer Discretionary,,,suggested_unverified
 AAPL,Information Technology,,,wikipedia_gics
 ABBV,Health Care,,,wikipedia_gics
+ABK,Financials,,,suggested_unverified
+ABMD,Health Care,,,suggested_unverified
 ABNB,Consumer Discretionary,,,wikipedia_gics
+ABS,Consumer Staples,,,suggested_unverified
 ABT,Health Care,,,wikipedia_gics
+ACAS,Financials,,,suggested_unverified
+ACE,Financials,,,suggested_unverified
 ACGL,Financials,,,wikipedia_gics
 ACN,Information Technology,,,wikipedia_gics
 ADBE,Information Technology,,,wikipedia_gics
+ADCT,Information Technology,,,suggested_unverified
 ADI,Information Technology,,,wikipedia_gics
 ADM,Consumer Staples,,,wikipedia_gics
 ADP,Industrials,,,wikipedia_gics
+ADS,Information Technology,,,suggested_unverified
 ADSK,Information Technology,,,wikipedia_gics
+ADT,Industrials,,,suggested_unverified
 AEE,Utilities,,,wikipedia_gics
 AEP,Utilities,,,wikipedia_gics
 AES,Utilities,,,wikipedia_gics
+AET,Health Care,,,suggested_unverified
 AFL,Financials,,,wikipedia_gics
+AGN,Health Care,,,suggested_unverified
 AIG,Financials,,,wikipedia_gics
+AIV,Real Estate,,,suggested_unverified
 AIZ,Financials,,,wikipedia_gics
 AJG,Financials,,,wikipedia_gics
 AKAM,Information Technology,,,wikipedia_gics
+AKS,Materials,,,suggested_unverified
 ALB,Materials,,,wikipedia_gics
 ALGN,Health Care,,,wikipedia_gics
+ALK,Industrials,,,suggested_unverified
 ALL,Financials,,,wikipedia_gics
 ALLE,Industrials,,,wikipedia_gics
+ALTR,Information Technology,,,suggested_unverified
+ALXN,Health Care,,,suggested_unverified
 AMAT,Information Technology,,,wikipedia_gics
 AMCR,Materials,,,wikipedia_gics
 AMD,Information Technology,,,wikipedia_gics
 AME,Industrials,,,wikipedia_gics
+AMG,Financials,,,suggested_unverified
 AMGN,Health Care,,,wikipedia_gics
 AMP,Financials,,,wikipedia_gics
 AMT,Real Estate,,,wikipedia_gics
+AMTM,Industrials,,,suggested_unverified
 AMZN,Consumer Discretionary,,,wikipedia_gics
+AN,Consumer Discretionary,,,suggested_unverified
+ANDV,Energy,,,suggested_unverified
 ANET,Information Technology,,,wikipedia_gics
+ANF,Consumer Discretionary,,,suggested_unverified
+ANR,Energy,,,suggested_unverified
+ANSS,Information Technology,,,suggested_unverified
 AON,Financials,,,wikipedia_gics
 AOS,Industrials,,,wikipedia_gics
 APA,Energy,,,wikipedia_gics
+APC,Energy,,,suggested_unverified
 APD,Materials,,,wikipedia_gics
 APH,Information Technology,,,wikipedia_gics
 APO,Financials,,,wikipedia_gics
+APOL,Consumer Discretionary,,,suggested_unverified
 APP,Communication Services,,,wikipedia_gics
 APTV,Consumer Discretionary,,,wikipedia_gics
 ARE,Real Estate,,,wikipedia_gics
 ARES,Financials,,,wikipedia_gics
+ARG,Materials,,,suggested_unverified
+ARNC,Industrials,,,suggested_unverified
+ATI,Materials,,,suggested_unverified
 ATO,Utilities,,,wikipedia_gics
+ATVI,Communication Services,,,suggested_unverified
+AV,Information Technology,,,suggested_unverified
 AVB,Real Estate,,,wikipedia_gics
 AVGO,Information Technology,,,wikipedia_gics
+AVP,Consumer Staples,,,suggested_unverified
 AVY,Materials,,,wikipedia_gics
 AWK,Utilities,,,wikipedia_gics
 AXON,Industrials,,,wikipedia_gics
 AXP,Financials,,,wikipedia_gics
+AYE,Utilities,,,suggested_unverified
+AYI,Industrials,,,suggested_unverified
 AZO,Consumer Discretionary,,,wikipedia_gics
 BA,Industrials,,,wikipedia_gics
 BAC,Financials,,,wikipedia_gics
 BALL,Materials,,,wikipedia_gics
 BAX,Health Care,,,wikipedia_gics
+BBBY,Consumer Discretionary,,,suggested_unverified
+BBWI,Consumer Discretionary,,,suggested_unverified
 BBY,Consumer Discretionary,,,wikipedia_gics
+BC,Consumer Discretionary,,,suggested_unverified
+BCR,Health Care,,,suggested_unverified
 BDX,Health Care,,,wikipedia_gics
+BEAM,Consumer Staples,,,suggested_unverified
 BEN,Financials,,,wikipedia_gics
 BF.B,Consumer Staples,,,wikipedia_gics
 BG,Consumer Staples,,,wikipedia_gics
+BHF,Financials,,,suggested_unverified
+BHI,Energy,,,suggested_unverified
+BIG,Consumer Discretionary,,,suggested_unverified
 BIIB,Health Care,,,wikipedia_gics
+BIO,Health Care,,,suggested_unverified
+BJS,Energy,,,suggested_unverified
 BKNG,Consumer Discretionary,,,wikipedia_gics
 BKR,Energy,,,wikipedia_gics
 BLDR,Industrials,,,wikipedia_gics
 BLK,Financials,,,wikipedia_gics
+BMC,Information Technology,,,suggested_unverified
+BMS,Materials,,,suggested_unverified
 BMY,Health Care,,,wikipedia_gics
 BNY,Financials,,,wikipedia_gics
 BR,Industrials,,,wikipedia_gics
+BRCM,Information Technology,,,suggested_unverified
 BRK.B,Financials,,,wikipedia_gics
 BRO,Financials,,,wikipedia_gics
 BSX,Health Care,,,wikipedia_gics
+BTU,Energy,,,suggested_unverified
+BWA,Consumer Discretionary,,,suggested_unverified
 BX,Financials,,,wikipedia_gics
+BXLT,Health Care,,,suggested_unverified
 BXP,Real Estate,,,wikipedia_gics
 C,Financials,,,wikipedia_gics
+CA,Information Technology,,,suggested_unverified
+CAG,Consumer Staples,,,suggested_unverified
 CAH,Health Care,,,wikipedia_gics
+CAM,Energy,,,suggested_unverified
 CARR,Industrials,,,wikipedia_gics
 CASY,Consumer Staples,,,wikipedia_gics
 CAT,Industrials,,,wikipedia_gics
 CB,Financials,,,wikipedia_gics
+CBE,Industrials,,,suggested_unverified
 CBOE,Financials,,,wikipedia_gics
 CBRE,Real Estate,,,wikipedia_gics
+CCE,Consumer Staples,,,suggested_unverified
 CCI,Real Estate,,,wikipedia_gics
 CCL,Consumer Discretionary,,,wikipedia_gics
+CDAY,Information Technology,,,suggested_unverified
 CDNS,Information Technology,,,wikipedia_gics
 CDW,Information Technology,,,wikipedia_gics
+CE,Materials,,,suggested_unverified
 CEG,Utilities,,,wikipedia_gics
+CELG,Health Care,,,suggested_unverified
+CEPH,Health Care,,,suggested_unverified
+CERN,Health Care,,,suggested_unverified
 CF,Materials,,,wikipedia_gics
+CFC,Financials,,,suggested_unverified
 CFG,Financials,,,wikipedia_gics
+CFN,Health Care,,,suggested_unverified
 CHD,Consumer Staples,,,wikipedia_gics
+CHK,Energy,,,suggested_unverified
 CHRW,Industrials,,,wikipedia_gics
 CHTR,Communication Services,,,wikipedia_gics
 CI,Health Care,,,wikipedia_gics
 CIEN,Information Technology,,,wikipedia_gics
 CINF,Financials,,,wikipedia_gics
 CL,Consumer Staples,,,wikipedia_gics
+CLF,Materials,,,suggested_unverified
 CLX,Consumer Staples,,,wikipedia_gics
+CMA,Financials,,,suggested_unverified
 CMCSA,Communication Services,,,wikipedia_gics
+CMCSK,Communication Services,,,suggested_unverified
 CME,Financials,,,wikipedia_gics
 CMG,Consumer Discretionary,,,wikipedia_gics
 CMI,Industrials,,,wikipedia_gics
 CMS,Utilities,,,wikipedia_gics
 CNC,Health Care,,,wikipedia_gics
 CNP,Utilities,,,wikipedia_gics
+CNX,Energy,,,suggested_unverified
 COF,Financials,,,wikipedia_gics
+COG,Energy,,,suggested_unverified
 COHR,Information Technology,,,wikipedia_gics
 COIN,Financials,,,wikipedia_gics
+COL,Industrials,,,suggested_unverified
 COO,Health Care,,,wikipedia_gics
 COP,Energy,,,wikipedia_gics
 COR,Health Care,,,wikipedia_gics
 COST,Consumer Staples,,,wikipedia_gics
+COTY,Consumer Staples,,,suggested_unverified
+COV,Health Care,,,suggested_unverified
 CPAY,Financials,,,wikipedia_gics
+CPB,Consumer Staples,,,suggested_unverified
+CPGX,Energy,,,suggested_unverified
+CPRI,Consumer Discretionary,,,suggested_unverified
 CPRT,Industrials,,,wikipedia_gics
 CPT,Real Estate,,,wikipedia_gics
+CPWR,Information Technology,,,suggested_unverified
 CRH,Materials,,,wikipedia_gics
 CRL,Health Care,,,wikipedia_gics
 CRM,Information Technology,,,wikipedia_gics
 CRWD,Information Technology,,,wikipedia_gics
+CSC,Information Technology,,,suggested_unverified
 CSCO,Information Technology,,,wikipedia_gics
 CSGP,Real Estate,,,wikipedia_gics
+CSRA,Information Technology,,,suggested_unverified
 CSX,Industrials,,,wikipedia_gics
 CTAS,Industrials,,,wikipedia_gics
+CTLT,Health Care,,,suggested_unverified
+CTRA,Energy,,,suggested_unverified
 CTSH,Information Technology,,,wikipedia_gics
 CTVA,Materials,,,wikipedia_gics
+CTX,Consumer Discretionary,,,suggested_unverified
+CTXS,Information Technology,,,suggested_unverified
+CVC,Communication Services,,,suggested_unverified
+CVG,Information Technology,,,suggested_unverified
+CVH,Health Care,,,suggested_unverified
 CVNA,Consumer Discretionary,,,wikipedia_gics
 CVS,Health Care,,,wikipedia_gics
 CVX,Energy,,,wikipedia_gics
+CXO,Energy,,,suggested_unverified
+CZR,Consumer Discretionary,,,suggested_unverified
 D,Utilities,,,wikipedia_gics
 DAL,Industrials,,,wikipedia_gics
 DASH,Consumer Discretionary,,,wikipedia_gics
+DAY,Information Technology,,,suggested_unverified
 DD,Industrials,,,wikipedia_gics
 DDOG,Information Technology,,,wikipedia_gics
 DE,Industrials,,,wikipedia_gics
 DECK,Consumer Discretionary,,,wikipedia_gics
 DELL,Information Technology,,,wikipedia_gics
+DF,Consumer Staples,,,suggested_unverified
+DFS,Financials,,,suggested_unverified
 DG,Consumer Staples,,,wikipedia_gics
 DGX,Health Care,,,wikipedia_gics
 DHI,Consumer Discretionary,,,wikipedia_gics
 DHR,Health Care,,,wikipedia_gics
 DIS,Communication Services,,,wikipedia_gics
+DISCA,Communication Services,,,suggested_unverified
+DISCK,Communication Services,,,suggested_unverified
+DISH,Communication Services,,,suggested_unverified
+DJ,Communication Services,,,suggested_unverified
+DLPH,Consumer Discretionary,,,suggested_unverified
 DLR,Real Estate,,,wikipedia_gics
 DLTR,Consumer Staples,,,wikipedia_gics
+DNB,Industrials,,,suggested_unverified
+DNR,Energy,,,suggested_unverified
+DO,Energy,,,suggested_unverified
 DOC,Real Estate,,,wikipedia_gics
 DOV,Industrials,,,wikipedia_gics
 DOW,Materials,,,wikipedia_gics
+DPS,Consumer Staples,,,suggested_unverified
 DPZ,Consumer Discretionary,,,wikipedia_gics
+DRE,Real Estate,,,suggested_unverified
 DRI,Consumer Discretionary,,,wikipedia_gics
 DTE,Utilities,,,wikipedia_gics
+DTV,Communication Services,,,suggested_unverified
 DUK,Utilities,,,wikipedia_gics
+DV,Consumer Discretionary,,,suggested_unverified
 DVA,Health Care,,,wikipedia_gics
 DVN,Energy,,,wikipedia_gics
+DWDP,Materials,,,suggested_unverified
+DXC,Information Technology,,,suggested_unverified
 DXCM,Health Care,,,wikipedia_gics
+DYN,Utilities,,,suggested_unverified
+EA,Communication Services,,,suggested_unverified
 EBAY,Consumer Discretionary,,,wikipedia_gics
 ECHO,Communication Services,,,wikipedia_gics
 ECL,Materials,,,wikipedia_gics
@@ -157,19 +263,31 @@ ED,Utilities,,,wikipedia_gics
 EFX,Industrials,,,wikipedia_gics
 EG,Financials,,,wikipedia_gics
 EIX,Utilities,,,wikipedia_gics
+EK,Information Technology,,,suggested_unverified
 EL,Consumer Staples,,,wikipedia_gics
 ELV,Health Care,,,wikipedia_gics
+EMC,Information Technology,,,suggested_unverified
 EME,Industrials,,,wikipedia_gics
+EMN,Materials,,,suggested_unverified
 EMR,Industrials,,,wikipedia_gics
+ENDP,Health Care,,,suggested_unverified
+ENPH,Information Technology,,,suggested_unverified
 EOG,Energy,,,wikipedia_gics
+EP,Energy,,,suggested_unverified
+EPAM,Information Technology,,,suggested_unverified
 EQIX,Real Estate,,,wikipedia_gics
 EQR,Real Estate,,,wikipedia_gics
 EQT,Energy,,,wikipedia_gics
 ERIE,Financials,,,wikipedia_gics
 ES,Utilities,,,wikipedia_gics
+ESRX,Health Care,,,suggested_unverified
 ESS,Real Estate,,,wikipedia_gics
+ESV,Energy,,,suggested_unverified
+ETFC,Financials,,,suggested_unverified
 ETN,Industrials,,,wikipedia_gics
 ETR,Utilities,,,wikipedia_gics
+ETSY,Consumer Discretionary,,,suggested_unverified
+EVHC,Health Care,,,suggested_unverified
 EVRG,Utilities,,,wikipedia_gics
 EW,Health Care,,,wikipedia_gics
 EXC,Utilities,,,wikipedia_gics
@@ -180,59 +298,102 @@ EXR,Real Estate,,,wikipedia_gics
 F,Consumer Discretionary,,,wikipedia_gics
 FANG,Energy,,,wikipedia_gics
 FAST,Industrials,,,wikipedia_gics
+FB,Communication Services,,,suggested_unverified
+FBHS,Industrials,,,suggested_unverified
 FCX,Materials,,,wikipedia_gics
+FDC,Information Technology,,,suggested_unverified
+FDO,Consumer Discretionary,,,suggested_unverified
 FDS,Financials,,,wikipedia_gics
 FDX,Industrials,,,wikipedia_gics
 FDXF,Industrials,,,wikipedia_gics
 FE,Utilities,,,wikipedia_gics
 FERG,Industrials,,,wikipedia_gics
 FFIV,Information Technology,,,wikipedia_gics
+FHN,Financials,,,suggested_unverified
 FICO,Information Technology,,,wikipedia_gics
+FII,Financials,,,suggested_unverified
 FIS,Financials,,,wikipedia_gics
 FISV,Financials,,,wikipedia_gics
 FITB,Financials,,,wikipedia_gics
 FIX,Industrials,,,wikipedia_gics
+FL,Consumer Discretionary,,,suggested_unverified
 FLEX,Information Technology,,,wikipedia_gics
+FLIR,Information Technology,,,suggested_unverified
+FLR,Industrials,,,suggested_unverified
+FLS,Industrials,,,suggested_unverified
+FLT,Financials,,,suggested_unverified
+FMC,Materials,,,suggested_unverified
+FNM,Financials,,,suggested_unverified
+FOSL,Consumer Discretionary,,,suggested_unverified
 FOX,Communication Services,,,wikipedia_gics
 FOXA,Communication Services,,,wikipedia_gics
+FRC,Financials,,,suggested_unverified
+FRE,Financials,,,suggested_unverified
 FRT,Real Estate,,,wikipedia_gics
+FRX,Health Care,,,suggested_unverified
 FSLR,Information Technology,,,wikipedia_gics
+FTI,Energy,,,suggested_unverified
 FTNT,Information Technology,,,wikipedia_gics
+FTR,Communication Services,,,suggested_unverified
 FTV,Industrials,,,wikipedia_gics
+GAS,Utilities,,,suggested_unverified
 GD,Industrials,,,wikipedia_gics
 GDDY,Information Technology,,,wikipedia_gics
 GE,Industrials,,,wikipedia_gics
 GEHC,Health Care,,,wikipedia_gics
 GEN,Information Technology,,,wikipedia_gics
+GENZ,Health Care,,,suggested_unverified
 GEV,Industrials,,,wikipedia_gics
+GGP,Real Estate,,,suggested_unverified
+GHC,Consumer Discretionary,,,suggested_unverified
 GILD,Health Care,,,wikipedia_gics
 GIS,Consumer Staples,,,wikipedia_gics
 GL,Financials,,,wikipedia_gics
+GLK,Materials,,,suggested_unverified
 GLW,Information Technology,,,wikipedia_gics
 GM,Consumer Discretionary,,,wikipedia_gics
+GMCR,Consumer Staples,,,suggested_unverified
+GME,Consumer Discretionary,,,suggested_unverified
 GNRC,Industrials,,,wikipedia_gics
+GNW,Financials,,,suggested_unverified
 GOOG,Communication Services,,,wikipedia_gics
 GOOGL,Communication Services,,,wikipedia_gics
 GPC,Consumer Discretionary,,,wikipedia_gics
 GPN,Financials,,,wikipedia_gics
+GPS,Consumer Discretionary,,,suggested_unverified
+GR,Industrials,,,suggested_unverified
 GRMN,Consumer Discretionary,,,wikipedia_gics
 GS,Financials,,,wikipedia_gics
+GT,Consumer Discretionary,,,suggested_unverified
 GWW,Industrials,,,wikipedia_gics
 HAL,Energy,,,wikipedia_gics
+HAR,Consumer Discretionary,,,suggested_unverified
 HAS,Consumer Discretionary,,,wikipedia_gics
 HBAN,Financials,,,wikipedia_gics
+HBI,Consumer Discretionary,,,suggested_unverified
 HCA,Health Care,,,wikipedia_gics
+HCBK,Financials,,,suggested_unverified
 HD,Consumer Discretionary,,,wikipedia_gics
+HES,Energy,,,suggested_unverified
+HFC,Energy,,,suggested_unverified
 HIG,Financials,,,wikipedia_gics
 HII,Industrials,,,wikipedia_gics
 HLT,Consumer Discretionary,,,wikipedia_gics
+HNZ,Consumer Staples,,,suggested_unverified
+HOG,Consumer Discretionary,,,suggested_unverified
+HOLX,Health Care,,,suggested_unverified
 HON,Industrials,,,wikipedia_gics
 HONA,Industrials,,,wikipedia_gics
 HOOD,Financials,,,wikipedia_gics
+HOT,Consumer Discretionary,,,suggested_unverified
+HP,Energy,,,suggested_unverified
 HPE,Information Technology,,,wikipedia_gics
 HPQ,Information Technology,,,wikipedia_gics
+HRB,Consumer Discretionary,,,suggested_unverified
 HRL,Consumer Staples,,,wikipedia_gics
+HRS,Industrials,,,suggested_unverified
 HSIC,Health Care,,,wikipedia_gics
+HSP,Health Care,,,suggested_unverified
 HST,Real Estate,,,wikipedia_gics
 HSY,Consumer Staples,,,wikipedia_gics
 HUBB,Industrials,,,wikipedia_gics
@@ -244,78 +405,139 @@ ICE,Financials,,,wikipedia_gics
 IDXX,Health Care,,,wikipedia_gics
 IEX,Industrials,,,wikipedia_gics
 IFF,Materials,,,wikipedia_gics
+IGT,Consumer Discretionary,,,suggested_unverified
+ILMN,Health Care,,,suggested_unverified
 INCY,Health Care,,,wikipedia_gics
+INFO,Industrials,,,suggested_unverified
 INTC,Information Technology,,,wikipedia_gics
 INTU,Information Technology,,,wikipedia_gics
 INVH,Real Estate,,,wikipedia_gics
 IP,Materials,,,wikipedia_gics
+IPG,Communication Services,,,suggested_unverified
+IPGP,Information Technology,,,suggested_unverified
 IQV,Health Care,,,wikipedia_gics
 IR,Industrials,,,wikipedia_gics
 IRM,Real Estate,,,wikipedia_gics
 ISRG,Health Care,,,wikipedia_gics
 IT,Information Technology,,,wikipedia_gics
+ITT,Industrials,,,suggested_unverified
 ITW,Industrials,,,wikipedia_gics
 IVZ,Financials,,,wikipedia_gics
 J,Industrials,,,wikipedia_gics
 JBHT,Industrials,,,wikipedia_gics
 JBL,Information Technology,,,wikipedia_gics
 JCI,Industrials,,,wikipedia_gics
+JCP,Consumer Discretionary,,,suggested_unverified
+JDSU,Information Technology,,,suggested_unverified
+JEC,Industrials,,,suggested_unverified
+JEF,Financials,,,suggested_unverified
 JKHY,Financials,,,wikipedia_gics
 JNJ,Health Care,,,wikipedia_gics
+JNPR,Information Technology,,,suggested_unverified
+JNS,Financials,,,suggested_unverified
+JNY,Consumer Discretionary,,,suggested_unverified
+JOY,Industrials,,,suggested_unverified
+JOYG,Industrials,,,suggested_unverified
 JPM,Financials,,,wikipedia_gics
+JWN,Consumer Discretionary,,,suggested_unverified
+K,Consumer Staples,,,suggested_unverified
+KBH,Consumer Discretionary,,,suggested_unverified
 KDP,Consumer Staples,,,wikipedia_gics
 KEY,Financials,,,wikipedia_gics
 KEYS,Information Technology,,,wikipedia_gics
+KFT,Consumer Staples,,,suggested_unverified
+KG,Health Care,,,suggested_unverified
 KHC,Consumer Staples,,,wikipedia_gics
 KIM,Real Estate,,,wikipedia_gics
 KKR,Financials,,,wikipedia_gics
 KLAC,Information Technology,,,wikipedia_gics
 KMB,Consumer Staples,,,wikipedia_gics
 KMI,Energy,,,wikipedia_gics
+KMX,Consumer Discretionary,,,suggested_unverified
 KO,Consumer Staples,,,wikipedia_gics
+KORS,Consumer Discretionary,,,suggested_unverified
 KR,Consumer Staples,,,wikipedia_gics
+KRFT,Consumer Staples,,,suggested_unverified
+KSE,Utilities,,,suggested_unverified
+KSS,Consumer Discretionary,,,suggested_unverified
+KSU,Industrials,,,suggested_unverified
 KVUE,Consumer Staples,,,wikipedia_gics
 L,Financials,,,wikipedia_gics
 LDOS,Industrials,,,wikipedia_gics
+LEG,Consumer Discretionary,,,suggested_unverified
+LEH,Financials,,,suggested_unverified
 LEN,Consumer Discretionary,,,wikipedia_gics
 LH,Health Care,,,wikipedia_gics
 LHX,Industrials,,,wikipedia_gics
+LIFE,Health Care,,,suggested_unverified
 LII,Industrials,,,wikipedia_gics
 LIN,Materials,,,wikipedia_gics
 LITE,Information Technology,,,wikipedia_gics
+LKQ,Consumer Discretionary,,,suggested_unverified
+LLL,Industrials,,,suggested_unverified
+LLTC,Information Technology,,,suggested_unverified
 LLY,Health Care,,,wikipedia_gics
+LM,Financials,,,suggested_unverified
 LMT,Industrials,,,wikipedia_gics
+LNC,Financials,,,suggested_unverified
 LNT,Utilities,,,wikipedia_gics
+LO,Consumer Staples,,,suggested_unverified
 LOW,Consumer Discretionary,,,wikipedia_gics
 LRCX,Information Technology,,,wikipedia_gics
+LSI,Information Technology,,,suggested_unverified
+LUK,Financials,,,suggested_unverified
 LULU,Consumer Discretionary,,,wikipedia_gics
+LUMN,Communication Services,,,suggested_unverified
 LUV,Industrials,,,wikipedia_gics
+LVLT,Communication Services,,,suggested_unverified
 LVS,Consumer Discretionary,,,wikipedia_gics
+LW,Consumer Staples,,,suggested_unverified
+LXK,Information Technology,,,suggested_unverified
 LYB,Materials,,,wikipedia_gics
 LYV,Communication Services,,,wikipedia_gics
+M,Consumer Discretionary,,,suggested_unverified
 MA,Financials,,,wikipedia_gics
 MAA,Real Estate,,,wikipedia_gics
+MAC,Real Estate,,,suggested_unverified
 MAR,Consumer Discretionary,,,wikipedia_gics
 MAS,Industrials,,,wikipedia_gics
+MAT,Consumer Discretionary,,,suggested_unverified
+MBC,Industrials,,,suggested_unverified
+MBI,Financials,,,suggested_unverified
 MCD,Consumer Discretionary,,,wikipedia_gics
 MCHP,Information Technology,,,wikipedia_gics
 MCK,Health Care,,,wikipedia_gics
 MCO,Financials,,,wikipedia_gics
 MDLZ,Consumer Staples,,,wikipedia_gics
+MDP,Communication Services,,,suggested_unverified
 MDT,Health Care,,,wikipedia_gics
+MEE,Energy,,,suggested_unverified
 MET,Financials,,,wikipedia_gics
 META,Communication Services,,,wikipedia_gics
+MFE,Information Technology,,,suggested_unverified
 MGM,Consumer Discretionary,,,wikipedia_gics
+MHK,Consumer Discretionary,,,suggested_unverified
+MHS,Health Care,,,suggested_unverified
+MI,Financials,,,suggested_unverified
+MIL,Health Care,,,suggested_unverified
+MJN,Consumer Staples,,,suggested_unverified
 MKC,Consumer Staples,,,wikipedia_gics
+MKTX,Financials,,,suggested_unverified
 MLM,Materials,,,wikipedia_gics
+MMI,Information Technology,,,suggested_unverified
 MMM,Industrials,,,wikipedia_gics
+MNK,Health Care,,,suggested_unverified
 MNST,Consumer Staples,,,wikipedia_gics
 MO,Consumer Staples,,,wikipedia_gics
+MOH,Health Care,,,suggested_unverified
+MOLX,Information Technology,,,suggested_unverified
+MON,Materials,,,suggested_unverified
 MOS,Materials,,,wikipedia_gics
 MPC,Energy,,,wikipedia_gics
 MPWR,Information Technology,,,wikipedia_gics
 MRK,Health Care,,,wikipedia_gics
 MRNA,Health Care,,,wikipedia_gics
+MRO,Energy,,,suggested_unverified
 MRSH,Financials,,,wikipedia_gics
 MRVL,Information Technology,,,wikipedia_gics
 MS,Financials,,,wikipedia_gics
@@ -323,72 +545,122 @@ MSCI,Financials,,,wikipedia_gics
 MSFT,Information Technology,,,wikipedia_gics
 MSI,Information Technology,,,wikipedia_gics
 MTB,Financials,,,wikipedia_gics
+MTCH,Communication Services,,,suggested_unverified
 MTD,Health Care,,,wikipedia_gics
 MU,Information Technology,,,wikipedia_gics
+MUR,Energy,,,suggested_unverified
+MWW,Industrials,,,suggested_unverified
+MXIM,Information Technology,,,suggested_unverified
+NAVI,Financials,,,suggested_unverified
+NBL,Energy,,,suggested_unverified
+NBR,Energy,,,suggested_unverified
 NCLH,Consumer Discretionary,,,wikipedia_gics
+NCR,Information Technology,,,suggested_unverified
 NDAQ,Financials,,,wikipedia_gics
 NDSN,Industrials,,,wikipedia_gics
+NE,Energy,,,suggested_unverified
 NEE,Utilities,,,wikipedia_gics
 NEM,Materials,,,wikipedia_gics
 NFLX,Communication Services,,,wikipedia_gics
+NFX,Energy,,,suggested_unverified
 NI,Utilities,,,wikipedia_gics
 NKE,Consumer Discretionary,,,wikipedia_gics
+NKTR,Health Care,,,suggested_unverified
+NLSN,Industrials,,,suggested_unverified
 NOC,Industrials,,,wikipedia_gics
+NOV,Energy,,,suggested_unverified
+NOVL,Information Technology,,,suggested_unverified
 NOW,Information Technology,,,wikipedia_gics
 NRG,Utilities,,,wikipedia_gics
 NSC,Industrials,,,wikipedia_gics
+NSM,Information Technology,,,suggested_unverified
 NTAP,Information Technology,,,wikipedia_gics
 NTRS,Financials,,,wikipedia_gics
 NUE,Materials,,,wikipedia_gics
 NVDA,Information Technology,,,wikipedia_gics
+NVLS,Information Technology,,,suggested_unverified
 NVR,Consumer Discretionary,,,wikipedia_gics
+NWL,Consumer Discretionary,,,suggested_unverified
 NWS,Communication Services,,,wikipedia_gics
 NWSA,Communication Services,,,wikipedia_gics
 NXPI,Information Technology,,,wikipedia_gics
+NYT,Communication Services,,,suggested_unverified
+NYX,Financials,,,suggested_unverified
 O,Real Estate,,,wikipedia_gics
 ODFL,Industrials,,,wikipedia_gics
+ODP,Consumer Discretionary,,,suggested_unverified
+OGN,Health Care,,,suggested_unverified
+OI,Materials,,,suggested_unverified
 OKE,Energy,,,wikipedia_gics
 OMC,Communication Services,,,wikipedia_gics
+OMX,Consumer Discretionary,,,suggested_unverified
 ON,Information Technology,,,wikipedia_gics
 ORCL,Information Technology,,,wikipedia_gics
 ORLY,Consumer Discretionary,,,wikipedia_gics
 OTIS,Industrials,,,wikipedia_gics
 OXY,Energy,,,wikipedia_gics
 PANW,Information Technology,,,wikipedia_gics
+PAYC,Industrials,,,suggested_unverified
 PAYX,Industrials,,,wikipedia_gics
+PBCT,Financials,,,suggested_unverified
+PBI,Information Technology,,,suggested_unverified
 PCAR,Industrials,,,wikipedia_gics
 PCG,Utilities,,,wikipedia_gics
+PCL,Real Estate,,,suggested_unverified
+PCLN,Consumer Discretionary,,,suggested_unverified
+PCP,Industrials,,,suggested_unverified
+PCS,Communication Services,,,suggested_unverified
+PDCO,Health Care,,,suggested_unverified
 PEG,Utilities,,,wikipedia_gics
+PENN,Consumer Discretionary,,,suggested_unverified
 PEP,Consumer Staples,,,wikipedia_gics
+PETM,Consumer Discretionary,,,suggested_unverified
 PFE,Health Care,,,wikipedia_gics
 PFG,Financials,,,wikipedia_gics
 PG,Consumer Staples,,,wikipedia_gics
+PGN,Utilities,,,suggested_unverified
 PGR,Financials,,,wikipedia_gics
 PH,Industrials,,,wikipedia_gics
 PHM,Consumer Discretionary,,,wikipedia_gics
 PKG,Materials,,,wikipedia_gics
 PLD,Real Estate,,,wikipedia_gics
+PLL,Industrials,,,suggested_unverified
 PLTR,Information Technology,,,wikipedia_gics
 PM,Consumer Staples,,,wikipedia_gics
 PNC,Financials,,,wikipedia_gics
 PNR,Industrials,,,wikipedia_gics
 PNW,Utilities,,,wikipedia_gics
 PODD,Health Care,,,wikipedia_gics
+POM,Utilities,,,suggested_unverified
+POOL,Consumer Discretionary,,,suggested_unverified
 PPG,Materials,,,wikipedia_gics
 PPL,Utilities,,,wikipedia_gics
+PRGO,Health Care,,,suggested_unverified
 PRU,Financials,,,wikipedia_gics
 PSA,Real Estate,,,wikipedia_gics
 PSKY,Communication Services,,,wikipedia_gics
 PSX,Energy,,,wikipedia_gics
 PTC,Information Technology,,,wikipedia_gics
+PTV,Materials,,,suggested_unverified
+PVH,Consumer Discretionary,,,suggested_unverified
 PWR,Industrials,,,wikipedia_gics
+PXD,Energy,,,suggested_unverified
 PYPL,Financials,,,wikipedia_gics
 Q,Information Technology,,,wikipedia_gics
 QCOM,Information Technology,,,wikipedia_gics
+QEP,Energy,,,suggested_unverified
+QRVO,Information Technology,,,suggested_unverified
+R,Industrials,,,suggested_unverified
+RAI,Consumer Staples,,,suggested_unverified
 RCL,Consumer Discretionary,,,wikipedia_gics
+RDC,Energy,,,suggested_unverified
+RE,Financials,,,suggested_unverified
 REG,Real Estate,,,wikipedia_gics
 REGN,Health Care,,,wikipedia_gics
 RF,Financials,,,wikipedia_gics
+RHI,Industrials,,,suggested_unverified
+RHT,Information Technology,,,suggested_unverified
+RIG,Energy,,,suggested_unverified
 RJF,Financials,,,wikipedia_gics
 RL,Consumer Discretionary,,,wikipedia_gics
 RMD,Health Care,,,wikipedia_gics
@@ -396,79 +668,141 @@ ROK,Industrials,,,wikipedia_gics
 ROL,Industrials,,,wikipedia_gics
 ROP,Information Technology,,,wikipedia_gics
 ROST,Consumer Discretionary,,,wikipedia_gics
+RRC,Energy,,,suggested_unverified
+RRD,Industrials,,,suggested_unverified
 RSG,Industrials,,,wikipedia_gics
+RSH,Consumer Discretionary,,,suggested_unverified
+RTN,Industrials,,,suggested_unverified
 RTX,Industrials,,,wikipedia_gics
 RVTY,Health Care,,,wikipedia_gics
+RX,Health Care,,,suggested_unverified
+S,Communication Services,,,suggested_unverified
+SAI,Information Technology,,,suggested_unverified
+SATS,Communication Services,,,suggested_unverified
 SBAC,Real Estate,,,wikipedia_gics
+SBL,Information Technology,,,suggested_unverified
+SBNY,Financials,,,suggested_unverified
 SBUX,Consumer Discretionary,,,wikipedia_gics
+SCG,Utilities,,,suggested_unverified
 SCHW,Financials,,,wikipedia_gics
+SE,Energy,,,suggested_unverified
+SEDG,Information Technology,,,suggested_unverified
+SEE,Materials,,,suggested_unverified
+SGP,Health Care,,,suggested_unverified
+SHLD,Consumer Discretionary,,,suggested_unverified
 SHW,Materials,,,wikipedia_gics
+SIAL,Materials,,,suggested_unverified
+SIG,Consumer Discretionary,,,suggested_unverified
+SII,Energy,,,suggested_unverified
+SIVB,Financials,,,suggested_unverified
 SJM,Consumer Staples,,,wikipedia_gics
 SLB,Energy,,,wikipedia_gics
+SLE,Consumer Staples,,,suggested_unverified
+SLG,Real Estate,,,suggested_unverified
+SLM,Financials,,,suggested_unverified
+SLR,Information Technology,,,suggested_unverified
 SMCI,Information Technology,,,wikipedia_gics
 SNA,Industrials,,,wikipedia_gics
 SNDK,Information Technology,,,wikipedia_gics
+SNI,Communication Services,,,suggested_unverified
 SNPS,Information Technology,,,wikipedia_gics
 SO,Utilities,,,wikipedia_gics
+SOLS,Materials,,,suggested_unverified
 SOLV,Health Care,,,wikipedia_gics
 SPG,Real Estate,,,wikipedia_gics
 SPGI,Financials,,,wikipedia_gics
+SPLS,Consumer Discretionary,,,suggested_unverified
+SRCL,Industrials,,,suggested_unverified
 SRE,Utilities,,,wikipedia_gics
 STE,Health Care,,,wikipedia_gics
+STI,Financials,,,suggested_unverified
+STJ,Health Care,,,suggested_unverified
 STLD,Materials,,,wikipedia_gics
+STR,Utilities,,,suggested_unverified
 STT,Financials,,,wikipedia_gics
 STX,Information Technology,,,wikipedia_gics
 STZ,Consumer Staples,,,wikipedia_gics
+SUN,Energy,,,suggested_unverified
+SVU,Consumer Staples,,,suggested_unverified
 SW,Materials,,,wikipedia_gics
 SWK,Industrials,,,wikipedia_gics
 SWKS,Information Technology,,,wikipedia_gics
+SWN,Energy,,,suggested_unverified
+SWY,Consumer Staples,,,suggested_unverified
 SYF,Financials,,,wikipedia_gics
 SYK,Health Care,,,wikipedia_gics
 SYY,Consumer Staples,,,wikipedia_gics
 T,Communication Services,,,wikipedia_gics
 TAP,Consumer Staples,,,wikipedia_gics
+TDC,Information Technology,,,suggested_unverified
 TDG,Industrials,,,wikipedia_gics
 TDY,Information Technology,,,wikipedia_gics
+TE,Utilities,,,suggested_unverified
 TECH,Health Care,,,wikipedia_gics
+TEG,Utilities,,,suggested_unverified
 TEL,Information Technology,,,wikipedia_gics
 TER,Information Technology,,,wikipedia_gics
 TFC,Financials,,,wikipedia_gics
+TFX,Health Care,,,suggested_unverified
+TGNA,Communication Services,,,suggested_unverified
 TGT,Consumer Staples,,,wikipedia_gics
+THC,Health Care,,,suggested_unverified
+TIE,Materials,,,suggested_unverified
+TIF,Consumer Discretionary,,,suggested_unverified
 TJX,Consumer Discretionary,,,wikipedia_gics
 TKO,Communication Services,,,wikipedia_gics
+TLAB,Information Technology,,,suggested_unverified
 TMO,Health Care,,,wikipedia_gics
 TMUS,Communication Services,,,wikipedia_gics
 TPL,Energy,,,wikipedia_gics
 TPR,Consumer Discretionary,,,wikipedia_gics
+TRB,Communication Services,,,suggested_unverified
 TRGP,Energy,,,wikipedia_gics
+TRIP,Communication Services,,,suggested_unverified
 TRMB,Information Technology,,,wikipedia_gics
 TROW,Financials,,,wikipedia_gics
 TRV,Financials,,,wikipedia_gics
 TSCO,Consumer Discretionary,,,wikipedia_gics
+TSG,Information Technology,,,suggested_unverified
 TSLA,Consumer Discretionary,,,wikipedia_gics
 TSN,Consumer Staples,,,wikipedia_gics
+TSO,Energy,,,suggested_unverified
+TSS,Information Technology,,,suggested_unverified
 TT,Industrials,,,wikipedia_gics
 TTD,Communication Services,,,wikipedia_gics
 TTWO,Communication Services,,,wikipedia_gics
+TWC,Communication Services,,,suggested_unverified
+TWTR,Communication Services,,,suggested_unverified
+TWX,Communication Services,,,suggested_unverified
 TXN,Information Technology,,,wikipedia_gics
 TXT,Industrials,,,wikipedia_gics
+TYC,Industrials,,,suggested_unverified
 TYL,Information Technology,,,wikipedia_gics
+UA,Consumer Discretionary,,,suggested_unverified
+UAA,Consumer Discretionary,,,suggested_unverified
 UAL,Industrials,,,wikipedia_gics
 UBER,Industrials,,,wikipedia_gics
 UDR,Real Estate,,,wikipedia_gics
 UHS,Health Care,,,wikipedia_gics
 ULTA,Consumer Discretionary,,,wikipedia_gics
 UNH,Health Care,,,wikipedia_gics
+UNM,Financials,,,suggested_unverified
 UNP,Industrials,,,wikipedia_gics
 UPS,Industrials,,,wikipedia_gics
+URBN,Consumer Discretionary,,,suggested_unverified
 URI,Industrials,,,wikipedia_gics
 USB,Financials,,,wikipedia_gics
 V,Financials,,,wikipedia_gics
+VAR,Health Care,,,suggested_unverified
 VEEV,Health Care,,,wikipedia_gics
+VFC,Consumer Discretionary,,,suggested_unverified
+VIAB,Communication Services,,,suggested_unverified
 VICI,Real Estate,,,wikipedia_gics
 VLO,Energy,,,wikipedia_gics
 VLTO,Industrials,,,wikipedia_gics
 VMC,Materials,,,wikipedia_gics
+VNO,Real Estate,,,suggested_unverified
+VNT,Information Technology,,,suggested_unverified
 VRSK,Industrials,,,wikipedia_gics
 VRSN,Information Technology,,,wikipedia_gics
 VRT,Industrials,,,wikipedia_gics
@@ -479,26 +813,46 @@ VTRS,Health Care,,,wikipedia_gics
 VZ,Communication Services,,,wikipedia_gics
 WAB,Industrials,,,wikipedia_gics
 WAT,Health Care,,,wikipedia_gics
+WB,Financials,,,suggested_unverified
+WBA,Consumer Staples,,,suggested_unverified
 WBD,Communication Services,,,wikipedia_gics
+WCG,Health Care,,,suggested_unverified
 WDAY,Information Technology,,,wikipedia_gics
 WDC,Information Technology,,,wikipedia_gics
 WEC,Utilities,,,wikipedia_gics
 WELL,Real Estate,,,wikipedia_gics
 WFC,Financials,,,wikipedia_gics
+WFM,Consumer Staples,,,suggested_unverified
+WFR,Information Technology,,,suggested_unverified
+WHR,Consumer Discretionary,,,suggested_unverified
+WIN,Communication Services,,,suggested_unverified
+WLTW,Financials,,,suggested_unverified
 WM,Industrials,,,wikipedia_gics
 WMB,Energy,,,wikipedia_gics
 WMT,Consumer Staples,,,wikipedia_gics
+WPX,Energy,,,suggested_unverified
 WRB,Financials,,,wikipedia_gics
 WSM,Consumer Discretionary,,,wikipedia_gics
 WST,Health Care,,,wikipedia_gics
 WTW,Financials,,,wikipedia_gics
+WU,Financials,,,suggested_unverified
 WY,Real Estate,,,wikipedia_gics
+WYN,Consumer Discretionary,,,suggested_unverified
 WYNN,Consumer Discretionary,,,wikipedia_gics
+X,Materials,,,suggested_unverified
+XEC,Energy,,,suggested_unverified
 XEL,Utilities,,,wikipedia_gics
+XL,Financials,,,suggested_unverified
+XLNX,Information Technology,,,suggested_unverified
 XOM,Energy,,,wikipedia_gics
+XRAY,Health Care,,,suggested_unverified
+XRX,Information Technology,,,suggested_unverified
+XTO,Energy,,,suggested_unverified
 XYL,Industrials,,,wikipedia_gics
 XYZ,Financials,,,wikipedia_gics
+YHOO,Communication Services,,,suggested_unverified
 YUM,Consumer Discretionary,,,wikipedia_gics
 ZBH,Health Care,,,wikipedia_gics
 ZBRA,Information Technology,,,wikipedia_gics
+ZION,Financials,,,suggested_unverified
 ZTS,Health Care,,,wikipedia_gics

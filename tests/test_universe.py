@@ -9,6 +9,7 @@ import pytest
 
 from data.sic_gics import GICS_SECTORS, sic_to_sector
 from data.universe import (
+    _MANUAL_COLUMNS,
     _names_match,
     build_sector_table,
     check_membership,
@@ -17,6 +18,9 @@ from data.universe import (
 )
 
 START = pd.Timestamp("2004-01-01")
+
+# Explicit empty override, so tests never read the real reference file from disk.
+NO_MANUAL = pd.DataFrame(columns=_MANUAL_COLUMNS)
 
 
 @pytest.fixture
@@ -75,7 +79,7 @@ def test_check_membership_flags_unremoved_tickers(current, changes):
 
 def test_sector_table_is_authoritative_sources_only(current, changes):
     m = reconstruct_membership(current, changes, start=START)
-    resolved, gaps = build_sector_table(current, changes, m, use_edgar=False)
+    resolved, gaps = build_sector_table(current, changes, m, use_edgar=False, manual=NO_MANUAL)
 
     assert set(resolved["source"]) <= {"manual", "wikipedia_gics"}
     assert set(resolved["ticker"]) == {"AAA", "BBB", "CCC"}
@@ -86,7 +90,7 @@ def test_sector_table_is_authoritative_sources_only(current, changes):
 
 def test_gaps_carry_company_names_for_manual_review(current, changes):
     m = reconstruct_membership(current, changes, start=START)
-    _, gaps = build_sector_table(current, changes, m, use_edgar=False)
+    _, gaps = build_sector_table(current, changes, m, use_edgar=False, manual=NO_MANUAL)
     assert dict(zip(gaps["ticker"], gaps["name"], strict=True)) == {
         "DDD": "Delta Ltd",
         "EEE": "Epsilon Group",
@@ -151,3 +155,43 @@ def test_every_mapped_sic_yields_a_real_gics_sector():
 
     assert set(SIC2.values()) <= GICS_SECTORS
     assert set(SIC4.values()) <= GICS_SECTORS
+
+
+def test_manual_rows_keep_declared_provenance(current, changes):
+    """A row tagged suggested_unverified must not be laundered into 'manual'."""
+    m = reconstruct_membership(current, changes, start=START)
+    manual = pd.DataFrame(
+        [
+            {
+                "ticker": "DDD",
+                "sector": "Energy",
+                "valid_from": "",
+                "valid_to": "",
+                "source": "suggested_unverified",
+                "note": "",
+            },
+            {
+                "ticker": "EEE",
+                "sector": "Utilities",
+                "valid_from": "",
+                "valid_to": "",
+                "source": "",
+                "note": "",
+            },
+        ]
+    )
+    resolved, gaps = build_sector_table(current, changes, m, use_edgar=False, manual=manual)
+    by_ticker = dict(zip(resolved["ticker"], resolved["source"], strict=True))
+    assert by_ticker["DDD"] == "suggested_unverified"
+    assert by_ticker["EEE"] == "manual"
+    assert len(gaps) == 0
+
+
+def test_manual_rejects_non_gics_sector(tmp_path, monkeypatch):
+    import data.universe as u
+
+    bad = tmp_path / "sectors_manual.csv"
+    bad.write_text("ticker,sector,valid_from,valid_to,source,note\nZZZ,Techonolgy,,,,\n")
+    monkeypatch.setattr(u, "MANUAL_SECTORS", bad)
+    with pytest.raises(ValueError, match="non-GICS"):
+        u._load_manual()

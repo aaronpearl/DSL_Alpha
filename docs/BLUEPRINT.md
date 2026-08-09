@@ -157,9 +157,51 @@ A wrong sector is worse than a missing one: it silently breaks the sector-neutra
 invariant for that name by ranking it against the wrong peer group. Missing sectors are
 visible and block; wrong sectors are not.
 
+## Tiingo coverage — audit results
+
+Audited all 857 universe tickers against the live EOD API (2026-08-09). **Delisted
+coverage is good and Q1(a) is viable**, but three defects must be handled in the Phase 2
+ingest layer, and each is a leakage risk rather than an inconvenience.
+
+### 1. Stale-price zombies — the serious one
+When a name stops trading, Tiingo **carries the last close forward indefinitely with
+`volume = 0`**. SVB Financial last really traded 2023-03-09 at 106.04; the API returns
+that same close, unchanged, every day through 2026-07-31. 86 of 857 tickers show a
+trailing run of zero-volume bars; 16 exceed 20 days and 3 exceed a year (XTO 659 days,
+BJS 260, MHS 256).
+
+A zombie is poison for this system: it never leaves the universe, and it shows exactly
+zero return and zero volatility every day. A low-volatility or mean-reversion alpha would
+load on it heavily, and a backtest would report the resulting "profit" as real.
+
+**Decision: liquidity/staleness filtering is a universe-construction requirement, not a
+refinement.** A name is out of the tradeable universe on date *t* unless it has non-zero
+volume; a run of unchanged closes on zero volume terminates membership. This belongs in
+the data layer, alongside point-in-time membership, not in any individual alpha.
+
+### 2. Symbol identity, again
+The universe is keyed on point-in-time tickers; Tiingo is keyed on the **current** symbol.
+48 tickers returned no data, but most of their history exists under the successor symbol:
+ACE→CB, KFT→MDLZ, GPS→GAP, TYC→JCI, ESV→VAL, COG→CTRA, TSO→ANDV, JOYG→JOY, and FNM→FNMA
+(Fannie Mae still trades OTC). Phase 2 needs a **ticker → Tiingo-symbol map with date
+validity**, which is the same underlying problem as the 11 unlogged renames.
+
+Only NCR and Lehman (LEH/LEHMQ) appear genuinely absent.
+
+Separately, Wikipedia writes class shares as `BRK.B`/`BF.B` while Tiingo expects
+`BRK-B`/`BF-B`; normalising the separator recovers full history for both.
+
+### 3. Metadata is not a delisting signal
+The metadata endpoint 404s for some symbols that still return full price history (SIVB),
+so it cannot be used to detect delisting. Membership end dates come from the reconstructed
+index history and the volume filter, not from vendor metadata.
+
 ### Known gaps
-- **354 historical tickers still need a sector** (91 carry a suggestion to verify).
-  Filled by hand into `data/reference/sectors_manual.csv`.
+- **354 historical sectors are filled but `suggested_unverified`.** All 857 names now
+  resolve, but 354 came from a model-supplied fill in `sectors_manual.csv` awaiting human
+  review, not from an authoritative source. The rule applied was *the company's GICS
+  sector as of its last day in the index* — one consistent rule rather than an ad-hoc mix.
+  Clear the `source` column on a row once it has been checked, which re-tags it `manual`.
 - **Sector is time-varying in schema but static in data.** Rows carry
   `valid_from`/`valid_to`, but every automatically-resolved row spans all of history.
   The significant discontinuity this misses is the **September 2018 GICS restructure**

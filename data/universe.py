@@ -4,11 +4,14 @@ Membership is reconstructed backwards from the current Wikipedia component list
 by reverse-applying the logged index changes. Sectors are resolved through three
 tiers of decreasing confidence, every row carrying a `source` tag:
 
-    manual          hand-curated override file, wins over everything
-    wikipedia_gics  exact GICS sector, current index members only
-    edgar_sic       SEC SIC code mapped to a GICS sector, approximate
+    manual                hand-curated override file, wins over everything
+    suggested_unverified  override-file row awaiting human review
+    wikipedia_gics        exact GICS sector, current index members only
 
-Anything left unresolved is written to a gap report rather than guessed at.
+SEC SIC lookups are never written into the sector table. They are emitted as
+`edgar_sic_suggested` rows in the gap report for confirmation, because two-digit
+SIC groups do not align with GICS and because EDGAR resolves a ticker to its
+current registrant, so a recycled ticker returns a different issuer entirely.
 """
 
 from __future__ import annotations
@@ -39,6 +42,8 @@ SECTOR_GAPS = REFERENCE_DIR / "sector_gaps.csv"
 TICKER_RENAMES = REFERENCE_DIR / "ticker_renames.csv"
 
 START_DATE = pd.Timestamp("2004-01-01")
+
+_MANUAL_COLUMNS = ["ticker", "sector", "valid_from", "valid_to", "source", "note"]
 
 
 def fetch_sp500_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -194,9 +199,8 @@ def _edgar_sic_suggestions(names_by_ticker: dict[str, str]) -> dict[str, dict]:
 
 
 def _load_manual() -> pd.DataFrame:
-    cols = ["ticker", "sector", "valid_from", "valid_to", "source", "note"]
     if not MANUAL_SECTORS.exists():
-        return pd.DataFrame(columns=cols)
+        return pd.DataFrame(columns=_MANUAL_COLUMNS)
     df = pd.read_csv(MANUAL_SECTORS, dtype=str).fillna("")
     bad = set(df.loc[df["sector"] != "", "sector"]) - GICS_SECTORS
     if bad:
@@ -215,7 +219,11 @@ def company_names(current: pd.DataFrame, changes: pd.DataFrame) -> dict[str, str
 
 
 def build_sector_table(
-    current: pd.DataFrame, changes: pd.DataFrame, membership: pd.DataFrame, use_edgar: bool = True
+    current: pd.DataFrame,
+    changes: pd.DataFrame,
+    membership: pd.DataFrame,
+    use_edgar: bool = True,
+    manual: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build the tiered sector table. Returns (resolved, gaps).
 
@@ -229,9 +237,13 @@ def build_sector_table(
     outset, but automatically-resolved rows span all of history — see BLUEPRINT.md
     on the 2018 Communication Services discontinuity.
     """
-    manual = _load_manual()
-    manual_filled = manual[manual["sector"] != ""]
-    rows = [manual_filled.assign(source="manual")] if len(manual_filled) else []
+    manual = _load_manual() if manual is None else manual
+    manual_filled = manual[manual["sector"] != ""].copy()
+    # Rows may declare their own provenance (e.g. suggested_unverified for a model-
+    # supplied fill awaiting review); only unlabelled rows count as hand-verified.
+    if len(manual_filled):
+        manual_filled["source"] = manual_filled["source"].replace("", "manual")
+    rows = [manual_filled] if len(manual_filled) else []
     claimed = set(manual_filled["ticker"])
 
     wiki = current[~current["ticker"].isin(claimed)][["ticker", "sector"]].copy()
