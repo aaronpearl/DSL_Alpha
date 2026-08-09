@@ -164,7 +164,7 @@ def test_fitness_cache_counts_distinct_candidates():
 
 def test_split_context_gives_the_search_no_access_to_the_holdout(dsl_context):
     """Without this, every out-of-sample number downstream is meaningless."""
-    is_ctx, oos_ctx = split_context(dsl_context, fraction=0.7)
+    is_ctx, oos_ctx = split_context(dsl_context, 0.7)
     assert len(is_ctx.index) + len(oos_ctx.index) == len(dsl_context.index)
     assert is_ctx.index.max() < oos_ctx.index.min()
     for name, panel in is_ctx.panels.items():
@@ -175,7 +175,17 @@ def test_split_context_gives_the_search_no_access_to_the_holdout(dsl_context):
 @pytest.mark.parametrize("bad", [0.0, 1.0, -0.5, 1.5])
 def test_split_rejects_degenerate_fractions(dsl_context, bad):
     with pytest.raises(ValueError):
-        split_context(dsl_context, fraction=bad)
+        split_context(dsl_context, bad)
+
+
+def test_default_split_is_three_way_and_ordered(dsl_context):
+    """A single holdout is spent the moment thresholds are tuned against it."""
+    train, validation, holdout = split_context(dsl_context)
+    assert train.index.max() < validation.index.min()
+    assert validation.index.max() < holdout.index.min()
+    total = len(train.index) + len(validation.index) + len(holdout.index)
+    assert total == len(dsl_context.index)
+    assert len(train.index) > len(holdout.index), "most history should go to the search"
 
 
 # --- selection and the loop --------------------------------------------------
@@ -246,7 +256,7 @@ def planted_context(make_ctx) -> Context:
 
 def test_search_recovers_a_planted_signal(planted_context):
     """Proof the search finds structure, not just that it runs without error."""
-    is_ctx, _ = split_context(planted_context, fraction=0.7)
+    is_ctx, _ = split_context(planted_context, 0.7)
     result = evolve(is_ctx, generations=8, population_size=30, seed=4, keep_best=10)
 
     assert result.best, "no viable alpha survived"
@@ -275,7 +285,7 @@ def test_in_sample_success_on_noise_does_not_survive_the_holdout(make_ctx):
         panels[field] = close
     ctx = Context(panels=panels, market=base.market, sectors=base.sectors, min_names_per_sector=5)
 
-    is_ctx, oos_ctx = split_context(ctx, fraction=0.6)
+    is_ctx, oos_ctx = split_context(ctx, 0.6)
     result = evolve(is_ctx, generations=6, population_size=24, seed=9)
     assert result.best, "expected the search to latch onto something in-sample"
 
