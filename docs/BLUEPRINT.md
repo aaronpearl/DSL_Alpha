@@ -12,11 +12,20 @@
   `sma(close, close)`, keeps window mutation separate from structural mutation, and makes
   a tree's maximum lookback statically computable (needed for warm-up trimming).
 - **Static type system, from Phase 1.** Types: `Panel` (date × asset), `MarketSeries`
-  (date-indexed, broadcast), `BoolPanel`, `Scalar`. Type-checked at construction.
-  Adopted now rather than retrofitted because it is what makes *strongly-typed* genetic
-  programming viable in Phase 4 — untyped GP spends most of its population on
-  ill-formed trees. It also makes degenerate expressions such as `cs_rank(vix)`
-  unconstructable.
+  (date-indexed, broadcast), `BoolPanel`, `BoolMarket`, `Scalar`. Type-checked at
+  construction. Adopted now rather than retrofitted because it is what makes
+  *strongly-typed* genetic programming viable in Phase 4 — untyped GP spends most of its
+  population on ill-formed trees. It also makes degenerate expressions such as
+  `cs_rank(vix)` unconstructable.
+- **Booleans carry shape.** A single `BoolPanel` forces a bad trade: either `vix > 20` is
+  inexpressible, which kills the VIX-conditioned regime alphas that `where` exists to
+  enable, or `where` cannot determine its own output shape when both branches are
+  scalars, so `where(close > 0, 1, 0)` breaks. Splitting the boolean by shape costs one
+  enum member and resolves both.
+- **`SectorNeutralPanel` is produced by the evaluator, not the type checker.** It is the
+  result of the terminal normalisation step, so it exists from Phase 1b onward; in the
+  representation layer alone there is nothing that could construct it. An alpha root is
+  a `Panel` that the evaluator normalises.
 - **Sector-neutrality is a property of the language, not of any alpha.** Three layers:
   1. There is no market-wide `cs_rank`. `cs_rank` ranks within `(date, sector)`, and the
      grouping comes from the evaluation context, never from the expression — so a
@@ -62,23 +71,57 @@
 
 ## DSL operator spec
 
-Phase 1 set — the minimum that exercises every structural dimension. Nothing is
-implemented yet.
+47 operators. The set follows Kakushadze, "101 Formulaic Alphas" (arXiv:1601.00991) for
+the time-series and elementwise primitives, and the group-operator conventions of
+WorldQuant BRAIN and Microsoft Qlib for the cross-sectional ones. The authoritative
+signatures live in `dsl/registry.py`; this table is the summary.
 
-| Operator | Signature | Semantics | Status |
-|---|---|---|---|
-| `returns` | (Panel, window:int) -> Panel | Simple return over `window` rows | planned |
-| `delay` | (Panel, window:int) -> Panel | Shift back `window` rows | planned |
-| `sma` | (Panel, window:int) -> Panel | Rolling mean | planned |
-| `std` | (Panel, window:int) -> Panel | Rolling sample stdev | planned |
-| `ts_rank` | (Panel, window:int) -> Panel | Rank of latest value within its own trailing window | planned |
-| `cs_rank` | (Panel) -> Panel | Rank within `(date, sector)`; grouping from context | planned |
-| `+ - * /` | (Panel, Panel) -> Panel | Elementwise | planned |
-| `> <` | (Panel, Panel) -> BoolPanel | Elementwise comparison | planned |
-| `where` | (BoolPanel, Panel, Panel) -> Panel | Elementwise select | planned |
+**Naming.** `ts_` marks the time axis (along dates, per asset), `cs_` the cross-section
+(within `(date, sector)`), and no prefix means elementwise. The prefix makes the axis an
+operator works on visible at a glance, which matters when reading GA output. Operators
+are written in function form — `add`, `sub`, `mul`, `div`, `gt`, `lt` rather than
+`+ - * / > <` — so the canonical text is unambiguous to parse.
 
-`delay` is included even though it is derivable, because it is the cheapest possible
-test of the causality invariant.
+| Family | Operators |
+|---|---|
+| Time-series, unary `(T, window:int) -> T` | `ts_mean` `ts_std` `ts_rank` `ts_sum` `ts_product` `ts_min` `ts_max` `ts_argmin` `ts_argmax` `ts_median` `ts_zscore` `ts_skew` `ts_kurt` `ts_decay_linear` `ts_slope` `ts_delay` `ts_returns` `ts_delta` |
+| Time-series, binary `(T, T, window:int) -> T` | `ts_corr` `ts_cov` |
+| Cross-sectional `(Panel) -> Panel` | `cs_rank` `cs_zscore` `cs_demean` `cs_scale` `cs_winsorize(max_std:int)` |
+| Elementwise, unary `(T) -> T` | `abs` `log` `sign` `sqrt` `neg` `inverse` `tanh` `signed_power(exponent:int)` |
+| Elementwise, binary | `add` `sub` `mul` `div` `maximum` `minimum` |
+| Comparison `-> Bool` | `gt` `lt` `ge` `le` |
+| Logical | `and` `or` `not` |
+| Selection | `where(Bool, T, T) -> T` |
+
+`T` is `Panel` or `MarketSeries`; shape is preserved, and a panel combined with a market
+series broadcasts to a panel.
+
+### Admission rules
+1. **Causal only.** Every time-series operator reads `[t-w+1, t]` and nothing later.
+2. **Non-redundant.** No operator that is a short composition of others. The paper's
+   `adv{d}` is `ts_mean(mul(close, volume), d)`; its `min(x,d)`/`max(x,d)` are `ts_min`/
+   `ts_max`. An alias would give one computation two canonical forms and two hashes,
+   defeating the population dedup the hash exists for.
+3. **Meaningful in a sector-neutral cross-section.**
+
+`ts_delay` is kept although derivable, because it is the cheapest possible test of the
+causality invariant.
+
+### Deliberately excluded
+- **`indneutralize(x, g)`** — used by 18 of the 101. Sector-neutrality here is a property
+  of the *language*, not an operator: an explicit neutraliser would let an expression opt
+  into a different grouping, or none, breaking the guarantee the design exists to make
+  unbreakable.
+- **`scale(x, a)` at the root** — rescaling to a fixed L1 norm is portfolio construction,
+  and root normalisation makes it a no-op. `cs_scale` is kept for use *inside* an
+  expression, where it is not.
+- **`==` on floats**, and **`exp`** (overflows on price input).
+
+### Note for the GA
+Monotone unary transforms — `log`, `sqrt`, `tanh`, `inverse` on positive input — are
+invisible directly beneath `cs_rank`, since rank is invariant under them. They earn their
+place deeper in a tree, so the search should avoid generating `cs_rank(log(x))` rather
+than avoid the operators.
 
 ### Operator semantics — binding rules
 - `min_periods == window`, strictly. No partial windows: they make early-history signals

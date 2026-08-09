@@ -13,13 +13,13 @@ ROUND_TRIP = [
     "0.5",
     "-3",
     "cs_rank(close)",
-    "sma(close, 20)",
-    "cs_rank(sma(returns(close, 1), 20))",
-    "div(close, sma(close, 50))",
+    "ts_mean(close, 20)",
+    "cs_rank(ts_mean(ts_returns(close, 1), 20))",
+    "div(close, ts_mean(close, 50))",
     "gt(close, 0)",
-    "where(lt(vix, 20), returns(close, 20), mul(returns(close, 20), -1))",
-    "cs_rank(div(sub(close, sma(close, 20)), std(returns(close, 1), 20)))",
-    "ts_rank(delay(volume, 5), 60)",
+    "where(lt(vix, 20), ts_returns(close, 20), mul(ts_returns(close, 20), -1))",
+    "cs_rank(div(sub(close, ts_mean(close, 20)), ts_std(ts_returns(close, 1), 20)))",
+    "ts_rank(ts_delay(volume, 5), 60)",
 ]
 
 
@@ -36,12 +36,12 @@ def test_round_trip_preserves_identity(text):
 
 
 def test_whitespace_is_insignificant():
-    assert parse("cs_rank( sma( close , 20 ) )") == parse("cs_rank(sma(close, 20))")
-    assert parse("sma(close,20)") == parse("sma(close, 20)")
+    assert parse("cs_rank( ts_mean( close , 20 ) )") == parse("cs_rank(ts_mean(close, 20))")
+    assert parse("ts_mean(close,20)") == parse("ts_mean(close, 20)")
 
 
 def test_parsed_tree_matches_hand_built():
-    assert parse("cs_rank(sma(close, 20))") == Op("cs_rank", (Op("sma", (CLOSE,), (20,)),))
+    assert parse("cs_rank(ts_mean(close, 20))") == Op("cs_rank", (Op("ts_mean", (CLOSE,), (20,)),))
     assert parse("gt(vix, 20)") == Op("gt", (VIX, Const(20)))
 
 
@@ -50,7 +50,7 @@ def test_parser_enforces_the_type_system():
     with pytest.raises(ParseError, match="cs_rank argument 0"):
         parse("cs_rank(vix)")
     with pytest.raises(ParseError, match="must be >= 1"):
-        parse("sma(close, 0)")
+        parse("ts_mean(close, 0)")
     with pytest.raises(ParseError, match="non-scalar"):
         parse("add(1, 2)")
 
@@ -59,13 +59,13 @@ def test_parser_enforces_the_type_system():
     "text,match",
     [
         ("", "empty expression"),
-        ("sma(close, 20", "expected"),
+        ("ts_mean(close, 20", "expected"),
         ("sma close, 20)", "unknown feature"),
         ("cs_rank(close) extra", "trailing input"),
         ("ts_hurst(close, 20)", "unknown operator"),
         ("market_cap", "unknown feature"),
-        ("sma(close, 20) @", "unexpected character"),
-        ("sma(close, close)", "window params must be integer"),
+        ("ts_mean(close, 20) @", "unexpected character"),
+        ("ts_mean(close, close)", "window params must be integer"),
     ],
 )
 def test_malformed_input_rejected(text, match):

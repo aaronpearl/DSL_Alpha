@@ -19,8 +19,8 @@ def test_feature_types_carry_shape():
 
 
 def test_time_series_ops_preserve_shape():
-    assert Op("sma", (CLOSE,), (20,)).type is Type.PANEL
-    assert Op("sma", (VIX,), (20,)).type is Type.MARKET
+    assert Op("ts_mean", (CLOSE,), (20,)).type is Type.PANEL
+    assert Op("ts_mean", (VIX,), (20,)).type is Type.MARKET
 
 
 def test_cs_rank_rejects_market_series():
@@ -41,7 +41,7 @@ def test_comparison_yields_bool_of_matching_shape():
 
 def test_where_conditioned_on_market_regime_yields_panel():
     """The motivating case: momentum when VIX is low, reversal when high."""
-    momentum = Op("returns", (CLOSE,), (20,))
+    momentum = Op("ts_returns", (CLOSE,), (20,))
     reversal = Op("mul", (momentum, Const(-1)))
     expr = Op("where", (Op("lt", (VIX, Const(20))), momentum, reversal))
     assert expr.type is Type.PANEL
@@ -64,34 +64,34 @@ def test_all_scalar_arithmetic_rejected():
 
 
 def test_rolling_op_rejects_scalar_input():
-    with pytest.raises(TypeError_, match="sma argument 0"):
-        Op("sma", (Const(5),), (10,))
+    with pytest.raises(TypeError_, match="ts_mean argument 0"):
+        Op("ts_mean", (Const(5),), (10,))
 
 
 # --- construction rules ------------------------------------------------------
 
 
 def test_window_is_a_param_not_a_child():
-    """Keeps sma(close, close) unconstructable."""
+    """Keeps ts_mean(close, close) unconstructable."""
     with pytest.raises(TypeError_, match="takes 1 argument"):
-        Op("sma", (CLOSE, CLOSE), (20,))
+        Op("ts_mean", (CLOSE, CLOSE), (20,))
 
 
 @pytest.mark.parametrize("bad", [0, -5])
 def test_window_must_be_positive(bad):
     with pytest.raises(TypeError_, match="must be >= 1"):
-        Op("sma", (CLOSE,), (bad,))
+        Op("ts_mean", (CLOSE,), (bad,))
 
 
 @pytest.mark.parametrize("bad", [2.5, True, "20"])
 def test_window_must_be_an_int(bad):
     with pytest.raises(TypeError_, match="must be an int"):
-        Op("sma", (CLOSE,), (bad,))
+        Op("ts_mean", (CLOSE,), (bad,))
 
 
 def test_missing_param_rejected():
     with pytest.raises(TypeError_, match="takes params"):
-        Op("sma", (CLOSE,))
+        Op("ts_mean", (CLOSE,))
 
 
 def test_unknown_operator_and_feature_rejected():
@@ -126,15 +126,15 @@ def test_const_rejects_non_numbers():
 
 
 def test_structural_equality_and_hashability():
-    a = Op("cs_rank", (Op("sma", (CLOSE,), (20,)),))
-    b = Op("cs_rank", (Op("sma", (CLOSE,), (20,)),))
+    a = Op("cs_rank", (Op("ts_mean", (CLOSE,), (20,)),))
+    b = Op("cs_rank", (Op("ts_mean", (CLOSE,), (20,)),))
     assert a == b
     assert len({a, b}) == 1
 
 
 def test_canonical_form():
-    expr = Op("cs_rank", (Op("sma", (Op("returns", (CLOSE,), (1,)),), (20,)),))
-    assert canonical(expr) == "cs_rank(sma(returns(close, 1), 20))"
+    expr = Op("cs_rank", (Op("ts_mean", (Op("ts_returns", (CLOSE,), (1,)),), (20,)),))
+    assert canonical(expr) == "cs_rank(ts_mean(ts_returns(close, 1), 20))"
 
 
 def test_canonical_renders_integral_constants_without_decimal():
@@ -143,9 +143,9 @@ def test_canonical_renders_integral_constants_without_decimal():
 
 
 def test_hash_is_stable_and_discriminating():
-    a = Op("sma", (CLOSE,), (20,))
-    b = Op("sma", (CLOSE,), (21,))
-    assert expr_hash(a) == expr_hash(Op("sma", (CLOSE,), (20,)))
+    a = Op("ts_mean", (CLOSE,), (20,))
+    b = Op("ts_mean", (CLOSE,), (21,))
+    assert expr_hash(a) == expr_hash(Op("ts_mean", (CLOSE,), (20,)))
     assert expr_hash(a) != expr_hash(b)
 
 
@@ -158,20 +158,20 @@ def test_hash_does_not_claim_semantic_equivalence():
 
 
 def test_rolling_window_consumes_w_minus_one_bars():
-    assert max_lookback(Op("sma", (CLOSE,), (20,))) == 19
+    assert max_lookback(Op("ts_mean", (CLOSE,), (20,))) == 19
 
 
 def test_delay_consumes_full_window():
-    assert max_lookback(Op("delay", (CLOSE,), (5,))) == 5
+    assert max_lookback(Op("ts_delay", (CLOSE,), (5,))) == 5
 
 
 def test_lookback_accumulates_through_nesting():
-    expr = Op("sma", (Op("returns", (CLOSE,), (1,)),), (20,))
+    expr = Op("ts_mean", (Op("ts_returns", (CLOSE,), (1,)),), (20,))
     assert max_lookback(expr) == 19 + 1
 
 
 def test_lookback_takes_the_deepest_branch():
-    expr = Op("add", (Op("sma", (CLOSE,), (50,)), Op("sma", (VOLUME,), (10,))))
+    expr = Op("add", (Op("ts_mean", (CLOSE,), (50,)), Op("ts_mean", (VOLUME,), (10,))))
     assert max_lookback(expr) == 49
 
 
@@ -181,7 +181,7 @@ def test_leaves_have_no_lookback():
 
 
 def test_size_counts_every_node():
-    assert size(Op("cs_rank", (Op("sma", (CLOSE,), (20,)),))) == 3
+    assert size(Op("cs_rank", (Op("ts_mean", (CLOSE,), (20,)),))) == 3
 
 
 # --- expanded operator set ---------------------------------------------------
@@ -193,8 +193,8 @@ def test_registry_covers_the_reference_operator_families():
 
     expected = {
         # time-series unary
-        "sma",
-        "std",
+        "ts_mean",
+        "ts_std",
         "ts_rank",
         "ts_sum",
         "ts_product",
@@ -208,8 +208,8 @@ def test_registry_covers_the_reference_operator_families():
         "ts_kurt",
         "ts_decay_linear",
         "ts_slope",
-        "delay",
-        "returns",
+        "ts_delay",
+        "ts_returns",
         "ts_delta",
         # time-series binary
         "ts_corr",
@@ -324,7 +324,7 @@ def test_non_window_params_do_not_consume_history():
     assert max_lookback(Op("signed_power", (CLOSE,), (2,))) == 0
     assert max_lookback(Op("cs_winsorize", (CLOSE,), (4,))) == 0
     # ...but a window underneath them still counts.
-    assert max_lookback(Op("signed_power", (Op("sma", (CLOSE,), (20,)),), (3,))) == 19
+    assert max_lookback(Op("signed_power", (Op("ts_mean", (CLOSE,), (20,)),), (3,))) == 19
 
 
 def test_ts_delta_consumes_full_window_like_delay():

@@ -8,13 +8,17 @@ _Last updated: 2026-08-09_
   close *t* → enter close *t+1*; 5-day primary horizon; history starts 2004-01-01;
   `min_names_per_sector = 5`; `delay` included.
 - **Phase 0 toolchain:** `.venv`, `requirements.txt` (pandas, lxml, requests, pytest, ruff).
-- **Phase 1a — DSL representation** (`dsl/`, 109 tests). **47 operators, 6 features.** Immutable data-only nodes
+- **Phase 1a — DSL representation** (`dsl/`, 135 tests). **47 operators, 6 features.**
+  Operators renamed to consistent axis prefixes (`ts_mean`, `ts_std`, `ts_delay`,
+  `ts_returns`); BLUEPRINT updated with the full operator table, the boolean-shape split
+  and the `SectorNeutralPanel` sequencing — all four previously-pending decisions signed
+  off 2026-08-09. Immutable data-only nodes
   (`Const`, `Feature`, `Op`) with no evaluation behaviour; a static type system checked
   at construction; declarative operator signatures; canonical text form with a parser
   that round-trips it; sha256 identity for dedup and as the alpha library key;
   `max_lookback` for warm-up trimming and `size` for the GA's complexity penalty.
-  Ill-typed trees cannot be constructed — `cs_rank(vix)`, `sma(close, close)`,
-  `add(gt(close, 0), close)` and `sma(close, 0)` all raise at build time, and
+  Ill-typed trees cannot be constructed — `cs_rank(vix)`, `ts_mean(close, close)`,
+  `add(gt(close, 0), close)` and `ts_mean(close, 0)` all raise at build time, and
   `Feature("fwd_ret_5d")` is unresolvable because the feature namespace is a whitelist.
   Operator set follows Kakushadze, "101 Formulaic Alphas" (arXiv:1601.00991) plus the
   group-operator conventions of WorldQuant BRAIN and Qlib, filtered by three admission
@@ -78,7 +82,7 @@ _Last updated: 2026-08-09_
 ### Data gaps the operator set exposes
 - **`vwap` is not available from Tiingo EOD**, and 43 of the 101 reference alphas use it.
   With `cap` (1 alpha) that leaves **56/100 expressible in principle, 44 blocked**.
-  `adv{d}` is *not* a gap — it is `sma(mul(close, volume), d)`. Options: source vwap
+  `adv{d}` is *not* a gap — it is `ts_mean(mul(close, volume), d)`. Options: source vwap
   elsewhere, or accept the loss. A typical-price proxy `(high+low+close)/3` is
   derivable in-language but is not vwap and should not be named as such.
 
@@ -92,25 +96,6 @@ _Last updated: 2026-08-09_
   TYC->JCI, ESV->VAL, FNM->FNMA). Same root cause as the 11 unlogged renames.
 - **Separator normalisation.** Wikipedia `BRK.B` vs Tiingo `BRK-B`.
 - Genuinely absent: NCR, Lehman (LEH/LEHMQ).
-
-## Needs a decision before BLUEPRINT is updated
-- **BLUEPRINT's operator table lists 12 operators; the registry now has 47.** The table
-  needs replacing with the full set, grouped by family. Not yet edited.
-- **Naming is inconsistent.** BLUEPRINT's settled names (`sma`, `std`, `delay`,
-  `returns`) sit alongside the new `ts_*` / `cs_*` prefixed ones. Normalising to
-  `ts_mean`, `ts_std`, `ts_delay`, `ts_returns` would make the axis an operator works on
-  obvious at a glance — worth doing before the GA generates millions of expressions, and
-  cheap now, expensive later. Left alone because those four names are settled decisions.
-- **Boolean types were split into `BOOL_PANEL` and `BOOL_MARKET`.** BLUEPRINT lists a
-  single `BoolPanel`. With one boolean type, either `vix > 20` is inexpressible — which
-  kills VIX-conditioned regime alphas, the main reason `where` exists — or `where`
-  cannot tell what shape it produces when both branches are scalars. The split costs one
-  enum member. **Not yet written into BLUEPRINT; awaiting sign-off.**
-- **`SectorNeutralPanel` is deferred to Phase 1b.** BLUEPRINT gives the root type as
-  `SectorNeutralPanel`, distinct from `Panel`. Sector-neutrality is produced by the
-  evaluator's terminal normalisation step, so in 1a there is nothing to construct it;
-  adding the type now would mean a type no expression can have. An alpha root is
-  currently just `PANEL`.
 
 ## Next up
 - Phase 1b: the evaluator — operator semantics against panels, the sector-neutral root

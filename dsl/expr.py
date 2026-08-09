@@ -5,7 +5,7 @@ which is what lets the genetic algorithm perform structural surgery on trees and
 the alpha library persist them without dragging an evaluator along.
 
 Every expression is type-checked at construction, so an ill-typed tree cannot exist.
-Window sizes are `params` rather than children: that keeps `sma(close, close)`
+Window sizes are `params` rather than children: that keeps `ts_mean(close, close)`
 unconstructable, separates window mutation from structural mutation in the GA, and
 makes a tree's maximum lookback statically computable for warm-up trimming.
 """

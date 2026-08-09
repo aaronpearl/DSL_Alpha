@@ -11,7 +11,7 @@ govern what is admitted:
 
 1. **Causal only.** Every time-series operator reads `[t-w+1, t]` and nothing later.
 2. **Non-redundant.** No operator that is a short composition of others. `adv{d}`
-   from the paper is `sma(mul(close, volume), d)`; the paper's `min(x, d)`/`max(x, d)`
+   from the paper is `ts_mean(mul(close, volume), d)`; the paper's `min(x, d)`/`max(x, d)`
    are its own `ts_min`/`ts_max`. Aliases would give one computation two canonical
    forms and two hashes, defeating the population dedup the hash exists for.
 3. **Meaningful in a sector-neutral cross-section.** An operator that only makes
@@ -68,7 +68,7 @@ class Signature:
     params: tuple[str, ...] = ()
     #: Bars of history consumed by a "window" param = its value + `lookback_offset`.
     #: A rolling window of w spans [t-w+1, t] and consumes w-1 prior bars;
-    #: `delay(x, w)` consumes w. Params not named "window" never contribute.
+    #: `ts_delay(x, w)` consumes w. Params not named "window" never contribute.
     lookback_offset: int = 0
     #: Reject all-scalar argument lists, which fold to a constant and carry no signal.
     require_non_scalar: bool = False
@@ -89,8 +89,8 @@ _SHIFTING = dict(params=("window",), lookback_offset=0)
 
 _SIGNATURES = [
     # ---- time series, unary: along dates, per asset -------------------------
-    _sig("sma", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
-    _sig("std", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_mean", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_std", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
     _sig("ts_rank", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
     _sig("ts_sum", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
     _sig("ts_product", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
@@ -107,8 +107,8 @@ _SIGNATURES = [
     _sig("ts_decay_linear", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
     # OLS slope of x against time over the window — a trend measure.
     _sig("ts_slope", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
-    _sig("delay", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
-    _sig("returns", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
+    _sig("ts_delay", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
+    _sig("ts_returns", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
     # x_t - x_{t-w}; the paper's delta, CLAUDE.md's diff.
     _sig("ts_delta", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
     # ---- time series, binary -------------------------------------------------
