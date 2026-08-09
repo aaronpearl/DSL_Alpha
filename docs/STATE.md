@@ -114,6 +114,30 @@ _Last updated: 2026-08-09_
   is only ~0.2 GB in parquet and ~10 minutes to download. The substance is the zombie
   filter and the symbol map, not the download loop.
 
+## Data coverage limits found when the real panels were built
+Panels: **5,685 dates x 824 tickers**, 2004-01-02 to 2026-08-07, 2.65M live cells.
+Sector-neutrality holds on real data to ~6e-16. An alpha evaluates in 1-5s.
+
+- **Early history is thin, and non-randomly so.** Median names per date rises from 394
+  in 2004 to 511 in 2026, against a real index of ~500 throughout. 28 of the 33 tickers
+  with no price data at all exited on or before 2013, so the missing names skew towards
+  companies that failed or were acquired early — precisely the set whose absence flatters
+  results. Treat pre-2010 results as indicative, not evidential.
+- **Ticker reuse reaches the price data too.** Tiingo files history under the symbol's
+  *current* holder, so `BEAM` returns Beam Therapeutics (2020+) rather than Beam Inc,
+  and `IR` returns the company that took the ticker in 2017 rather than the
+  Ingersoll-Rand that joined the index in 2010. `recycled_intervals` excludes intervals
+  whose history begins more than a year after a *known* join date; intervals starting on
+  the 2004 reconstruction floor are exempt, since a late start there is an ordinary IPO
+  or spin-off (Mastercard 2006, Philip Morris 2008). 11 intervals excluded, costing 0.15%
+  of cells: ADT, ARNC, CDAY, CVC, FOX, INFO, IR, MMI, NFX, Q, UA.
+- **The symbol map has no date dimension**, which is why exclusion is the current answer.
+  `IR` is the clearest cost: the interval is dropped entirely, losing a legitimate
+  current member, because old Ingersoll-Rand's history lives under `TT` (Trane) while
+  `IR` now belongs to the former Gardner Denver. A date-ranged mapping would recover it.
+- **Membership start dates are floored at 2004-01-01** for anyone already in the index
+  then; true join dates are unknowable without pre-2004 index changes.
+
 ## Known performance issue (Phase 4 will care)
 - Four operators go through `_rolling_apply`, a per-column Python loop:
   `ts_product`, `ts_argmin`, `ts_argmax`, `ts_slope`, `ts_decay_linear`. On the test

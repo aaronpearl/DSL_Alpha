@@ -300,3 +300,56 @@ def test_panels_feed_the_dsl_directly(tmp_path, monkeypatch):
         sums = out.where(mask).sum(axis=1, min_count=1).dropna()
         assert len(sums) > 0
         assert sums.abs().max() < 1e-9
+
+
+def test_recycled_ticker_intervals_are_detected():
+    """A history starting long after a known join date belongs to another company."""
+    from data.panels import recycled_intervals
+
+    membership = pd.DataFrame(
+        {
+            "ticker": ["IR", "MA", "GOOD"],
+            "start_date": pd.to_datetime(["2010-11-17", "2004-01-01", "2010-01-01"]),
+            "end_date": pd.to_datetime([pd.NaT, pd.NaT, pd.NaT]),
+        }
+    )
+    first_bar = {
+        "IR": pd.Timestamp("2017-05-12"),  # ticker reassigned after the original left
+        "MA": pd.Timestamp("2006-05-25"),  # Mastercard IPO, on the reconstruction floor
+        "GOOD": pd.Timestamp("2010-01-04"),
+    }
+    flagged = set(recycled_intervals(membership, first_bar)["ticker"])
+    assert flagged == {"IR"}, "only a late start against a *known* join date is a reuse"
+
+
+def test_recycled_exclusion_removes_the_foreign_history(tmp_path, monkeypatch):
+    import data.panels as panels_mod
+
+    index = pd.bdate_range("2020-01-01", periods=10)
+    # Membership begins at the start, but the stored history only appears halfway
+    # through — the signature of a ticker reassigned to a different company.
+    late = raw_frame([(100.0, 1e6, 0.0, 1.0)] * 5, start="2020-01-08")
+    write_stored("RCY", late, tmp_path)
+    write_stored("OK", raw_frame([(50.0 + i, 1e6, 0.0, 1.0) for i in range(10)]), tmp_path)
+
+    membership = pd.DataFrame(
+        {
+            "ticker": ["RCY", "OK"],
+            # RCY: joined long before its history starts -> reassigned ticker.
+            # OK:  history starts when it joined -> ordinary member.
+            "start_date": [pd.Timestamp("2015-01-01"), pd.Timestamp("2020-01-01")],
+            "end_date": [pd.NaT, pd.NaT],
+        }
+    )
+    monkeypatch.setattr(panels_mod, "load_membership", lambda *a, **k: membership)
+    monkeypatch.setattr(
+        panels_mod, "load_sectors", lambda *a, **k: pd.Series({"RCY": "Energy", "OK": "Energy"})
+    )
+    monkeypatch.setattr(panels_mod, "resolve_all", lambda ts: {t: t for t in ts})
+
+    ps = panels_mod.build_panels(
+        tickers=["RCY", "OK"], cache_dir=tmp_path, vix=pd.Series(20.0, index=index)
+    )
+    assert "RCY" in set(ps.recycled["ticker"])
+    assert ps.panels["close"]["RCY"].isna().all()
+    assert ps.panels["close"]["OK"].notna().any()

@@ -13,7 +13,7 @@ guarantee is fiction.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
@@ -35,6 +35,8 @@ VIX_CACHE = Path(__file__).parent / "cache" / "vix.csv"
 PRICE_FIELDS = ("open", "high", "low", "close", "volume")
 #: Drop dates where hardly anything traded — holidays and vendor artefacts.
 MIN_COVERAGE = 0.5
+#: Membership intervals starting here carry a reconstruction floor, not a real join date.
+START_FLOOR = "2004-01-01"
 
 
 class PanelError(Exception):
@@ -47,6 +49,8 @@ class PanelSet:
     market: dict[str, pd.Series]
     sectors: pd.DataFrame
     as_of: pd.Timestamp
+    #: Intervals excluded because the ticker had been reassigned to another company.
+    recycled: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def to_context(self, min_names_per_sector: int = 5) -> Context:
         return Context(
@@ -101,6 +105,47 @@ def membership_mask(
     return mask
 
 
+def recycled_intervals(
+    membership: pd.DataFrame,
+    first_bar: dict[str, pd.Timestamp],
+    floor: pd.Timestamp | None = None,
+    max_start_lag_days: int = 365,
+) -> pd.DataFrame:
+    """Membership intervals whose price history belongs to a different company.
+
+    A ticker released after one company delists gets reassigned to another. Tiingo
+    files everything under the current holder, so requesting `IR` returns the company
+    that took the symbol in 2017, not the Ingersoll-Rand that was an index member from
+    2010 — roughly 2,300 bars of somebody else's returns inside the old interval.
+
+    The signal is a price history that begins long after a *known* join date. Intervals
+    whose start sits on the reconstruction floor are skipped: those start dates are an
+    artefact of not having pre-2004 index changes, so a late-starting file there is an
+    ordinary IPO or spin-off (Mastercard 2006, Philip Morris 2008) rather than a reuse.
+    """
+    floor = pd.Timestamp(START_FLOOR) if floor is None else floor
+    suspect = []
+    for row in membership.itertuples():
+        start = row.start_date
+        if start <= floor or row.ticker not in first_bar:
+            continue
+        begins = first_bar[row.ticker]
+        end = row.end_date if pd.notna(row.end_date) else begins
+        if (begins - start).days > max_start_lag_days and begins <= max(end, begins):
+            suspect.append(
+                {
+                    "ticker": row.ticker,
+                    "start_date": start,
+                    "end_date": row.end_date,
+                    "first_bar": begins,
+                    "days_late": (begins - start).days,
+                }
+            )
+    return pd.DataFrame(
+        suspect, columns=["ticker", "start_date", "end_date", "first_bar", "days_late"]
+    )
+
+
 def build_panels(
     tickers: list[str] | None = None,
     cache_dir: Path = CACHE_DIR,
@@ -142,9 +187,17 @@ def build_panels(
     panels = {field: frame.loc[index] for field, frame in panels.items()}
 
     tradeable = membership_mask(membership, index, columns)
+
+    # Exclude intervals whose price history belongs to a company that took the ticker
+    # later. Dropping them loses a little data; keeping them injects foreign returns.
+    first_bar = {t: adjusted[t].index.min() for t in columns if not adjusted[t].empty}
+    recycled = recycled_intervals(membership, first_bar)
+    for row in recycled.itertuples():
+        end = row.end_date if pd.notna(row.end_date) else index[-1]
+        tradeable.loc[(index >= row.start_date) & (index <= end), row.ticker] = False
     stale_frame = pd.DataFrame(
         {t: stale[t].reindex(index).fillna(True) for t in columns}, index=index, columns=columns
-    )
+    ).astype(bool)
     tradeable &= ~stale_frame
     panels = {field: frame.where(tradeable) for field, frame in panels.items()}
 
@@ -156,7 +209,11 @@ def build_panels(
     market = {"vix": vix_series.reindex(index).ffill()}
 
     return PanelSet(
-        panels=panels, market=market, sectors=sectors, as_of=pd.Timestamp.today().normalize()
+        panels=panels,
+        market=market,
+        sectors=sectors,
+        as_of=pd.Timestamp.today().normalize(),
+        recycled=recycled,
     )
 
 
