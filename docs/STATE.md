@@ -114,6 +114,16 @@ _Last updated: 2026-08-09_
   is only ~0.2 GB in parquet and ~10 minutes to download. The substance is the zombie
   filter and the symbol map, not the download loop.
 
+- **Phase 3 — evaluation harness** (`backtesting/`, 36 tests). Forward returns under the
+  timing contract (signal close *t* -> enter close *t+1*), rank IC / ICIR / Newey-West
+  t-stat / hit rate, decay profile and IC half-life, quantile returns with monotonicity,
+  long-short spread Sharpe and drawdown on non-overlapping samples, rank autocorrelation
+  and quantile turnover, signal half-life, Grinold's implied IR, pairwise alpha
+  correlation, and the deflated Sharpe ratio. Significance rests on **Monte Carlo**, not
+  asymptotics: a cross-sectional permutation test and a block bootstrap, plus
+  **walk-forward** IS/OOS folds. Calibrated by a null-alpha test — pure noise must not
+  come out significant, or nothing the system reports means anything.
+
 ## Data coverage limits found when the real panels were built
 Panels: **5,685 dates x 824 tickers**, 2004-01-02 to 2026-08-07, 2.65M live cells.
 Sector-neutrality holds on real data to ~6e-16. An alpha evaluates in 1-5s.
@@ -137,6 +147,14 @@ Sector-neutrality holds on real data to ~6e-16. An alpha evaluates in 1-5s.
   `IR` now belongs to the former Gardner Denver. A date-ranged mapping would recover it.
 - **Membership start dates are floored at 2004-01-01** for anyone already in the index
   then; true join dates are unknowable without pre-2004 index changes.
+
+## Performance
+- Cross-sectional operators were 97% of evaluation time: masking a DataFrame per sector
+  churned pandas' block manager (56k block calls per expression). Rewritten to run on
+  raw arrays, reducing only each sector's own columns rather than the full cross-section
+  with the rest blanked out. **2.2x overall** (2.93s -> 1.33s per alpha on the real
+  panel), bringing a 5,000-evaluation GA run from ~4.3h to ~2.4h before caching.
+- Remaining cost is dominated by `cs_rank`; time-series operators are only ~0.1s of it.
 
 ## Known performance issue (Phase 4 will care)
 - Four operators go through `_rolling_apply`, a per-column Python loop:

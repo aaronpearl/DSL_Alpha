@@ -60,3 +60,9 @@ def ctx() -> Context:
 @pytest.fixture
 def tickers(ctx) -> list[str]:
     return list(ctx.columns)
+
+
+@pytest.fixture
+def dsl_context() -> Context:
+    """A longer panel, so walk-forward folds and IC series have room."""
+    return make_context(seed=7, n_dates=600)

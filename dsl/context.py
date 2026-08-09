@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import numpy as np
 import pandas as pd
 
 from .registry import FEATURES
@@ -44,6 +45,8 @@ class Context:
     _sector_masks: dict[object, pd.DataFrame] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
+    _mask_arrays: tuple = field(default_factory=tuple, init=False, repr=False, compare=False)
+    _mask_columns: tuple = field(default_factory=tuple, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.panels:
@@ -86,6 +89,13 @@ class Context:
             if pd.notna(label)
         }
         object.__setattr__(self, "_sector_masks", masks)
+        arrays = tuple(m.to_numpy(dtype=bool) for m in masks.values())
+        object.__setattr__(self, "_mask_arrays", arrays)
+        # Columns a sector ever contains. Reducing within a sector only has to touch
+        # these, rather than ranking the full cross-section with the rest blanked out.
+        object.__setattr__(
+            self, "_mask_columns", tuple(np.flatnonzero(a.any(axis=0)) for a in arrays)
+        )
 
     @property
     def index(self) -> pd.Index:
@@ -98,6 +108,21 @@ class Context:
     @property
     def sector_masks(self) -> dict[object, pd.DataFrame]:
         return self._sector_masks
+
+    @property
+    def sector_slices(self) -> tuple:
+        """(mask, column indices) per sector, for reductions that rank."""
+        return tuple(zip(self._mask_arrays, self._mask_columns, strict=True))
+
+    @property
+    def sector_mask_arrays(self) -> tuple:
+        """Sector masks as raw boolean arrays.
+
+        Cross-sectional operators run over these rather than the frames: masking a
+        DataFrame per sector churns pandas' block manager and dominated evaluation
+        time before this existed.
+        """
+        return self._mask_arrays
 
     def empty_panel(self) -> pd.DataFrame:
         return pd.DataFrame(float("nan"), index=self.index, columns=self.columns)
