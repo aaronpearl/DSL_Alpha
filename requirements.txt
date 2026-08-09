@@ -3,5 +3,6 @@ lxml>=5.0
 requests>=2.32
 pyarrow>=17.0
 scipy>=1.14
+psycopg[binary]>=3.2
 pytest>=8.0
 ruff>=0.6

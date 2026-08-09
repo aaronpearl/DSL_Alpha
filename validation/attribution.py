@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+
 from backtesting.metrics import TRADING_DAYS, newey_west_tstat
 
 

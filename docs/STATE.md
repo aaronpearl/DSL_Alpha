@@ -149,6 +149,25 @@ _Last updated: 2026-08-09_
   screening; and an acceptance pipeline running holdout -> deflated Sharpe -> permutation
   -> attribution -> redundancy, recording which gate stopped each candidate.
 
+- **Phase 6 — PostgreSQL alpha library** (`library/`, 12 tests). Seven tables:
+  `alpha` keyed on the canonical hash, `data_snapshot` fingerprinting panel *contents*,
+  `search_run`/`search_result` carrying provenance and the trial count, `evaluation`
+  scoped to a segment, `verdict` recording the gate that stopped each candidate, and
+  `alpha_correlation`. Postgres tests skip cleanly when no server is reachable, so CI
+  stays green without one.
+  - **Identity is the expression.** The same alpha found by two runs is one row with two
+    provenance records.
+  - **No metric without its data.** Every evaluation names a snapshot. Tiingo restates
+    history on corporate actions, so a number recorded against "the data" rather than a
+    specific version cannot be reproduced.
+  - **Rejections are kept.** A library of only successes cannot show which gate is doing
+    the work.
+
+## Splitting changed to three ways (2026-08-09)
+`split_context` now defaults to 60/20/20 train/validation/holdout. A single holdout is
+spent the first time a threshold is tuned in response to what it showed; the middle
+segment absorbs that so the last one stays untouched until a decision is being made.
+
 ## First end-to-end run (2026-08-09)
 The GA searched 2004-2019 in-sample; the 2019-2026 holdout was never touched.
 
