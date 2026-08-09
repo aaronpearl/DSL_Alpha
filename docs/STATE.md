@@ -114,6 +114,14 @@ _Last updated: 2026-08-09_
   is only ~0.2 GB in parquet and ~10 minutes to download. The substance is the zombie
   filter and the symbol map, not the download loop.
 
+## Known performance issue (Phase 4 will care)
+- Four operators go through `_rolling_apply`, a per-column Python loop:
+  `ts_product`, `ts_argmin`, `ts_argmax`, `ts_slope`, `ts_decay_linear`. On the test
+  fixture (80 names x 120 dates) `ts_slope` takes ~0.04s; extrapolated to the real panel
+  (~900 names x ~5,700 dates) that is on the order of 20s for a single call. Fine for
+  correctness work now, far too slow once the GA evaluates thousands of expressions.
+  Fix when it bites: stride tricks or numba, not before.
+
 ## Notes
 - The 16 skills under `.claude/skills/` come from `JoelLewis/finance_skills`, mostly from
   its `wealth-management` plugin. Relevant here: `factor-investing`, `equities`,

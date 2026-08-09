@@ -11,8 +11,12 @@ import pytest
 from dsl import Context
 
 N_DATES = 120
-SECTORS = ["Industrials", "Financials", "Energy"]
-NAMES_PER_SECTOR = 6
+# Sized to resemble a real sector cross-section. With only a handful of names per
+# sector, discrete cs_rank values go constant over a rolling window and ts_corr of
+# ranks becomes undefined far more often than it would on the real universe, where
+# sectors average roughly 45 members.
+SECTORS = ["Industrials", "Financials", "Energy", "Health Care", "Information Technology"]
+NAMES_PER_SECTOR = 16
 
 
 def make_context(seed: int = 0, n_dates: int = N_DATES, min_names: int = 5) -> Context:
