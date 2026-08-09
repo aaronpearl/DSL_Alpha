@@ -8,7 +8,7 @@ _Last updated: 2026-08-09_
   close *t* → enter close *t+1*; 5-day primary horizon; history starts 2004-01-01;
   `min_names_per_sector = 5`; `delay` included.
 - **Phase 0 toolchain:** `.venv`, `requirements.txt` (pandas, lxml, requests, pytest, ruff).
-- **Phase 1a — DSL representation** (`dsl/`, 69 tests). Immutable data-only nodes
+- **Phase 1a — DSL representation** (`dsl/`, 109 tests). **47 operators, 6 features.** Immutable data-only nodes
   (`Const`, `Feature`, `Op`) with no evaluation behaviour; a static type system checked
   at construction; declarative operator signatures; canonical text form with a parser
   that round-trips it; sha256 identity for dedup and as the alpha library key;
@@ -16,6 +16,12 @@ _Last updated: 2026-08-09_
   Ill-typed trees cannot be constructed — `cs_rank(vix)`, `sma(close, close)`,
   `add(gt(close, 0), close)` and `sma(close, 0)` all raise at build time, and
   `Feature("fwd_ret_5d")` is unresolvable because the feature namespace is a whitelist.
+  Operator set follows Kakushadze, "101 Formulaic Alphas" (arXiv:1601.00991) plus the
+  group-operator conventions of WorldQuant BRAIN and Qlib, filtered by three admission
+  rules — causal only, non-redundant (no operator that is a short composition of
+  others, since aliases would give one computation two hashes and defeat dedup), and
+  meaningful in a sector-neutral cross-section. Validated by translating real Alpha101
+  formulas (#1, #3, #4, #6, #12, #54, #101) into the DSL and parsing them.
 - **Point-in-time universe + sector reference data** — `data/universe.py`,
   `data/sic_gics.py`, 26 passing tests in `tests/test_universe.py` (network-free).
   Generated into `data/reference/`:
@@ -69,6 +75,13 @@ _Last updated: 2026-08-09_
   date (AET, ATVI, XLNX, ALXN, TWTR all end correctly). Q1(a) is viable. Subscription
   handled 857 tickers without hitting limits.
 
+### Data gaps the operator set exposes
+- **`vwap` is not available from Tiingo EOD**, and 43 of the 101 reference alphas use it.
+  With `cap` (1 alpha) that leaves **56/100 expressible in principle, 44 blocked**.
+  `adv{d}` is *not* a gap — it is `sma(mul(close, volume), d)`. Options: source vwap
+  elsewhere, or accept the loss. A typical-price proxy `(high+low+close)/3` is
+  derivable in-language but is not vwap and should not be named as such.
+
 ### New, must be built into Phase 2 ingest
 - **Zero-volume zombies.** Tiingo carries the last close forward forever after a name
   stops trading (SIVB frozen at 106.04 from 2023-03-09 through 2026-07-31). 86 of 857
@@ -81,6 +94,13 @@ _Last updated: 2026-08-09_
 - Genuinely absent: NCR, Lehman (LEH/LEHMQ).
 
 ## Needs a decision before BLUEPRINT is updated
+- **BLUEPRINT's operator table lists 12 operators; the registry now has 47.** The table
+  needs replacing with the full set, grouped by family. Not yet edited.
+- **Naming is inconsistent.** BLUEPRINT's settled names (`sma`, `std`, `delay`,
+  `returns`) sit alongside the new `ts_*` / `cs_*` prefixed ones. Normalising to
+  `ts_mean`, `ts_std`, `ts_delay`, `ts_returns` would make the axis an operator works on
+  obvious at a glance — worth doing before the GA generates millions of expressions, and
+  cheap now, expensive later. Left alone because those four names are settled decisions.
 - **Boolean types were split into `BOOL_PANEL` and `BOOL_MARKET`.** BLUEPRINT lists a
   single `BoolPanel`. With one boolean type, either `vix > 20` is inexpressible — which
   kills VIX-conditioned regime alphas, the main reason `where` exists — or `where`

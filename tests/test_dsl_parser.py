@@ -62,7 +62,7 @@ def test_parser_enforces_the_type_system():
         ("sma(close, 20", "expected"),
         ("sma close, 20)", "unknown feature"),
         ("cs_rank(close) extra", "trailing input"),
-        ("ts_zscore(close, 20)", "unknown operator"),
+        ("ts_hurst(close, 20)", "unknown operator"),
         ("market_cap", "unknown feature"),
         ("sma(close, 20) @", "unexpected character"),
         ("sma(close, close)", "window params must be integer"),

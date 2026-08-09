@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
-from .registry import FEATURES, OPERATORS
+from .registry import FEATURES, OPERATORS, WINDOW_PARAM
 from .types import ReturnRule, Type, broadcast
 
 
@@ -141,7 +141,13 @@ def max_lookback(expr: Expr) -> int:
     if isinstance(expr, Const | Feature):
         return 0
     sig = OPERATORS[expr.name]
-    own = sum(p + sig.lookback_offset for p in expr.params)
+    # Only window params consume history. An exponent or a winsorising threshold
+    # is a number, not a span of days.
+    own = sum(
+        value + sig.lookback_offset
+        for name, value in zip(sig.params, expr.params, strict=True)
+        if name == WINDOW_PARAM
+    )
     return own + max((max_lookback(c) for c in expr.children), default=0)
 
 

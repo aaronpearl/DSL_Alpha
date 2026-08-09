@@ -4,6 +4,42 @@ Signatures are declarative: this module says what an operator accepts and return
 never how it computes. Evaluation arrives in Phase 1b, and keeping the two apart is
 what lets the alpha library store expressions independently of any evaluator.
 
+The operator set follows Kakushadze, "101 Formulaic Alphas" (arXiv:1601.00991) for
+the time-series and elementwise primitives, and the group-operator conventions used
+by WorldQuant BRAIN and Microsoft Qlib for the cross-sectional ones. Three rules
+govern what is admitted:
+
+1. **Causal only.** Every time-series operator reads `[t-w+1, t]` and nothing later.
+2. **Non-redundant.** No operator that is a short composition of others. `adv{d}`
+   from the paper is `sma(mul(close, volume), d)`; the paper's `min(x, d)`/`max(x, d)`
+   are its own `ts_min`/`ts_max`. Aliases would give one computation two canonical
+   forms and two hashes, defeating the population dedup the hash exists for.
+3. **Meaningful in a sector-neutral cross-section.** An operator that only makes
+   sense for an absolute-return, single-name signal is out.
+
+The primitives written infix in the design docs are named here: ``+ - * /`` are
+``add sub mul div``, ``> <`` are ``gt lt``, and the paper's ``delta`` / CLAUDE.md's
+``diff`` is ``ts_delta``. Function form keeps the canonical text unambiguous to parse.
+
+Deliberately excluded, with reasons:
+
+- ``indneutralize(x, g)`` — used by 18 of the 101. Sector-neutrality here is a
+  property of the *language*: `cs_*` operators group by (date, sector) and the
+  evaluator normalises at the root. An explicit neutralise operator would let an
+  expression opt into a different grouping, or none, which is exactly the guarantee
+  the design exists to make unbreakable.
+- ``scale(x, a)`` at the root — rescaling to a fixed L1 norm is portfolio
+  construction, and the root normalisation makes it a no-op. `cs_scale` is kept for
+  use *inside* an expression, where it is not.
+- ``==`` on floats — an equality test on continuous data is a footgun.
+- ``exp`` — overflows on any realistic price input.
+
+Note for the GA (Phase 4): monotone unary transforms — `log`, `sqrt`, `tanh`,
+`inverse` on positive input — are invisible directly beneath `cs_rank`, since rank
+is invariant under them. They earn their place deeper in a tree (`log(volume)` minus
+its own moving average is not the same as `volume` minus its moving average), so the
+search should avoid generating `cs_rank(log(x))` rather than avoid the operators.
+
 The feature namespace is a **whitelist**, and it is the leakage firewall: forward
 returns are owned by the evaluation harness and are deliberately absent here, so no
 expression can reference its own prediction target.
@@ -17,8 +53,10 @@ from .types import ReturnRule, Type
 
 #: Anything that can appear on either side of an elementwise operator.
 SERIES_LIKE = frozenset({Type.PANEL, Type.MARKET, Type.SCALAR})
-#: Inputs to a rolling time-series operator. Scalars have no time axis to reduce over.
+#: Inputs to a time-series operator. Scalars have no time axis to reduce over.
 TIME_SERIES = frozenset({Type.PANEL, Type.MARKET})
+#: Cross-sectional operators need a cross-section; a market series has none.
+PANEL_ONLY = frozenset({Type.PANEL})
 ANY_BOOL = frozenset({Type.BOOL_PANEL, Type.BOOL_MARKET})
 
 
@@ -28,8 +66,9 @@ class Signature:
     arg_types: tuple[frozenset[Type], ...]
     returns: Type | ReturnRule
     params: tuple[str, ...] = ()
-    #: Bars of history consumed = param value + `lookback_offset`. A rolling window of
-    #: w spans [t-w+1, t] and so consumes w-1 prior bars; `delay(x, w)` consumes w.
+    #: Bars of history consumed by a "window" param = its value + `lookback_offset`.
+    #: A rolling window of w spans [t-w+1, t] and consumes w-1 prior bars;
+    #: `delay(x, w)` consumes w. Params not named "window" never contribute.
     lookback_offset: int = 0
     #: Reject all-scalar argument lists, which fold to a constant and carry no signal.
     require_non_scalar: bool = False
@@ -43,39 +82,88 @@ def _sig(name: str, arg_types, returns, **kw) -> Signature:
     return Signature(name=name, arg_types=tuple(arg_types), returns=returns, **kw)
 
 
+#: A rolling reducer over w bars consumes w-1 bars of history.
 _ROLLING = dict(params=("window",), lookback_offset=-1)
+#: A shift/difference over w bars consumes w.
 _SHIFTING = dict(params=("window",), lookback_offset=0)
 
-OPERATORS: dict[str, Signature] = {
-    s.name: s
-    for s in [
-        # --- time series: along dates, per asset -------------------------------
-        _sig("sma", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
-        _sig("std", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
-        _sig("ts_rank", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
-        _sig("delay", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
-        _sig("returns", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
-        # --- cross section: within (date, sector) ------------------------------
-        # PANEL only. Ranking a market-wide series across the cross-section is
-        # degenerate (every asset shares the value), so cs_rank(vix) cannot be built.
-        _sig("cs_rank", [frozenset({Type.PANEL})], Type.PANEL),
-        # --- elementwise arithmetic --------------------------------------------
-        _sig("add", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
-        _sig("sub", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
-        _sig("mul", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
-        _sig("div", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
-        # --- comparison ---------------------------------------------------------
-        _sig("gt", [SERIES_LIKE] * 2, ReturnRule.BROADCAST_BOOL, require_non_scalar=True),
-        _sig("lt", [SERIES_LIKE] * 2, ReturnRule.BROADCAST_BOOL, require_non_scalar=True),
-        # --- selection ----------------------------------------------------------
-        # The sole consumer of a boolean. Without it `gt`/`lt` would be dead
-        # operators; with it they express regime conditioning.
-        _sig("where", [ANY_BOOL, SERIES_LIKE, SERIES_LIKE], ReturnRule.BROADCAST),
-    ]
-}
+_SIGNATURES = [
+    # ---- time series, unary: along dates, per asset -------------------------
+    _sig("sma", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("std", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_rank", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_sum", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_product", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_min", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_max", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    # Position of the window extremum, in bars ago. Scale-free by construction.
+    _sig("ts_argmin", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_argmax", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_median", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_zscore", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_skew", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_kurt", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    # Linearly-decaying weighted mean; the paper's decay_linear.
+    _sig("ts_decay_linear", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    # OLS slope of x against time over the window — a trend measure.
+    _sig("ts_slope", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("delay", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
+    _sig("returns", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
+    # x_t - x_{t-w}; the paper's delta, CLAUDE.md's diff.
+    _sig("ts_delta", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
+    # ---- time series, binary -------------------------------------------------
+    # corr(panel, market) is well-formed and useful: a stock's rolling beta-ish
+    # relationship to VIX is a regime signal.
+    _sig("ts_corr", [TIME_SERIES] * 2, ReturnRule.BROADCAST, **_ROLLING),
+    _sig("ts_cov", [TIME_SERIES] * 2, ReturnRule.BROADCAST, **_ROLLING),
+    # ---- cross section: within (date, sector), panel only --------------------
+    _sig("cs_rank", [PANEL_ONLY], Type.PANEL),
+    _sig("cs_zscore", [PANEL_ONLY], Type.PANEL),
+    _sig("cs_demean", [PANEL_ONLY], Type.PANEL),
+    _sig("cs_scale", [PANEL_ONLY], Type.PANEL),
+    # Clip to +/- max_std standard deviations within the group.
+    _sig("cs_winsorize", [PANEL_ONLY], Type.PANEL, params=("max_std",)),
+    # ---- elementwise, unary --------------------------------------------------
+    _sig("abs", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    _sig("log", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    _sig("sign", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    _sig("sqrt", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    _sig("neg", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    _sig("inverse", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    # Soft winsoriser, bounded in (-1, 1).
+    _sig("tanh", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    # sign(x) * |x|**exponent; the paper's signedpower.
+    _sig("signed_power", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, params=("exponent",)),
+    # ---- elementwise, binary -------------------------------------------------
+    _sig("add", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
+    _sig("sub", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
+    _sig("mul", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
+    _sig("div", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
+    # Elementwise, unlike the paper's min/max which are time-series reducers.
+    _sig("maximum", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
+    _sig("minimum", [SERIES_LIKE] * 2, ReturnRule.BROADCAST, require_non_scalar=True),
+    # ---- comparison ----------------------------------------------------------
+    _sig("gt", [SERIES_LIKE] * 2, ReturnRule.BROADCAST_BOOL, require_non_scalar=True),
+    _sig("lt", [SERIES_LIKE] * 2, ReturnRule.BROADCAST_BOOL, require_non_scalar=True),
+    _sig("ge", [SERIES_LIKE] * 2, ReturnRule.BROADCAST_BOOL, require_non_scalar=True),
+    _sig("le", [SERIES_LIKE] * 2, ReturnRule.BROADCAST_BOOL, require_non_scalar=True),
+    # ---- logical -------------------------------------------------------------
+    _sig("and", [ANY_BOOL] * 2, ReturnRule.BROADCAST_BOOL),
+    _sig("or", [ANY_BOOL] * 2, ReturnRule.BROADCAST_BOOL),
+    _sig("not", [ANY_BOOL], ReturnRule.SAME_AS_FIRST),
+    # ---- selection -----------------------------------------------------------
+    # The sole consumer of a boolean. Without it the comparisons would be dead
+    # operators; with it they express regime conditioning.
+    _sig("where", [ANY_BOOL, SERIES_LIKE, SERIES_LIKE], ReturnRule.BROADCAST),
+]
 
-#: Canonical names for operators written infix in the design docs.
-INFIX_NAMES = {"+": "add", "-": "sub", "*": "mul", "/": "div", ">": "gt", "<": "lt"}
+OPERATORS: dict[str, Signature] = {s.name: s for s in _SIGNATURES}
+
+if len(OPERATORS) != len(_SIGNATURES):  # pragma: no cover - guards a typo at import
+    raise RuntimeError("duplicate operator name in registry")
+
+#: Params that consume history. Others (exponents, thresholds) do not.
+WINDOW_PARAM = "window"
 
 FEATURES: dict[str, Type] = {
     "open": Type.PANEL,

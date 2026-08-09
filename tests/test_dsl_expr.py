@@ -96,9 +96,16 @@ def test_missing_param_rejected():
 
 def test_unknown_operator_and_feature_rejected():
     with pytest.raises(TypeError_, match="unknown operator"):
-        Op("ts_zscore", (CLOSE,), (20,))
+        Op("ts_hurst", (CLOSE,), (20,))
     with pytest.raises(TypeError_, match="unknown feature"):
         Feature("market_cap")
+
+
+@pytest.mark.parametrize("name", ["indneutralize", "scale", "exp", "eq"])
+def test_deliberately_excluded_operators_stay_out(name):
+    """See registry docstring: neutralisation is structural, not an operator."""
+    with pytest.raises(TypeError_, match="unknown operator"):
+        Op(name, (CLOSE,))
 
 
 def test_forward_returns_are_not_addressable():
@@ -175,3 +182,155 @@ def test_leaves_have_no_lookback():
 
 def test_size_counts_every_node():
     assert size(Op("cs_rank", (Op("sma", (CLOSE,), (20,)),))) == 3
+
+
+# --- expanded operator set ---------------------------------------------------
+
+
+def test_registry_covers_the_reference_operator_families():
+    """Every family from Alpha101 that survives our admission rules is present."""
+    from dsl import OPERATORS
+
+    expected = {
+        # time-series unary
+        "sma",
+        "std",
+        "ts_rank",
+        "ts_sum",
+        "ts_product",
+        "ts_min",
+        "ts_max",
+        "ts_argmin",
+        "ts_argmax",
+        "ts_median",
+        "ts_zscore",
+        "ts_skew",
+        "ts_kurt",
+        "ts_decay_linear",
+        "ts_slope",
+        "delay",
+        "returns",
+        "ts_delta",
+        # time-series binary
+        "ts_corr",
+        "ts_cov",
+        # cross-sectional
+        "cs_rank",
+        "cs_zscore",
+        "cs_demean",
+        "cs_scale",
+        "cs_winsorize",
+        # elementwise
+        "abs",
+        "log",
+        "sign",
+        "sqrt",
+        "neg",
+        "inverse",
+        "tanh",
+        "signed_power",
+        "add",
+        "sub",
+        "mul",
+        "div",
+        "maximum",
+        "minimum",
+        # comparison / logical / selection
+        "gt",
+        "lt",
+        "ge",
+        "le",
+        "and",
+        "or",
+        "not",
+        "where",
+    }
+    assert expected <= set(OPERATORS)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ts_sum",
+        "ts_min",
+        "ts_max",
+        "ts_argmin",
+        "ts_argmax",
+        "ts_median",
+        "ts_zscore",
+        "ts_skew",
+        "ts_kurt",
+        "ts_decay_linear",
+        "ts_slope",
+        "ts_product",
+        "ts_delta",
+    ],
+)
+def test_time_series_ops_accept_panel_and_market(name):
+    assert Op(name, (CLOSE,), (10,)).type is Type.PANEL
+    assert Op(name, (VIX,), (10,)).type is Type.MARKET
+
+
+@pytest.mark.parametrize("name", ["ts_corr", "ts_cov"])
+def test_rolling_bivariate_ops_broadcast(name):
+    """corr(stock, VIX) is well-formed: a per-stock series against a market series."""
+    assert Op(name, (CLOSE, VOLUME), (20,)).type is Type.PANEL
+    assert Op(name, (CLOSE, VIX), (20,)).type is Type.PANEL
+    assert Op(name, (VIX, VIX), (20,)).type is Type.MARKET
+
+
+@pytest.mark.parametrize("name", ["cs_rank", "cs_zscore", "cs_demean", "cs_scale"])
+def test_cross_sectional_ops_are_panel_only(name):
+    assert Op(name, (CLOSE,)).type is Type.PANEL
+    with pytest.raises(TypeError_, match=f"{name} argument 0"):
+        Op(name, (VIX,))
+
+
+@pytest.mark.parametrize("name", ["abs", "log", "sign", "sqrt", "neg", "inverse", "tanh"])
+def test_elementwise_unary_preserves_shape_and_rejects_scalars(name):
+    assert Op(name, (CLOSE,)).type is Type.PANEL
+    assert Op(name, (VIX,)).type is Type.MARKET
+    with pytest.raises(TypeError_, match=f"{name} argument 0"):
+        Op(name, (Const(4),))
+
+
+@pytest.mark.parametrize("name", ["maximum", "minimum"])
+def test_elementwise_binary_min_max(name):
+    assert Op(name, (CLOSE, Const(0))).type is Type.PANEL
+
+
+@pytest.mark.parametrize("name", ["ge", "le"])
+def test_added_comparisons_yield_bools(name):
+    assert Op(name, (CLOSE, Const(0))).type is Type.BOOL_PANEL
+
+
+def test_logical_ops_combine_conditions():
+    cheap = Op("lt", (CLOSE, Const(10)))
+    liquid = Op("gt", (VOLUME, Const(1000000)))
+    assert Op("and", (cheap, liquid)).type is Type.BOOL_PANEL
+    assert Op("not", (cheap,)).type is Type.BOOL_PANEL
+    assert (
+        Op("or", (Op("gt", (VIX, Const(20))), Op("lt", (VIX, Const(10))))).type is Type.BOOL_MARKET
+    )
+
+
+def test_logical_ops_reject_non_bool():
+    with pytest.raises(TypeError_, match="and argument 0"):
+        Op("and", (CLOSE, CLOSE))
+
+
+def test_non_window_params_do_not_consume_history():
+    """An exponent and a winsorising threshold are numbers, not spans of days."""
+    assert max_lookback(Op("signed_power", (CLOSE,), (2,))) == 0
+    assert max_lookback(Op("cs_winsorize", (CLOSE,), (4,))) == 0
+    # ...but a window underneath them still counts.
+    assert max_lookback(Op("signed_power", (Op("sma", (CLOSE,), (20,)),), (3,))) == 19
+
+
+def test_ts_delta_consumes_full_window_like_delay():
+    assert max_lookback(Op("ts_delta", (CLOSE,), (5,))) == 5
+
+
+def test_bivariate_lookback_counts_the_window_once():
+    expr = Op("ts_corr", (CLOSE, VOLUME), (20,))
+    assert max_lookback(expr) == 19
