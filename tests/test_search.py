@@ -1,0 +1,291 @@
+"""Typed generation, genetic operators, fitness, and the evolution loop.
+
+The load-bearing tests are `test_search_recovers_a_planted_signal` — proving the search
+can actually find something rather than merely running — and
+`test_split_context_gives_the_search_no_access_to_the_holdout`, without which any
+out-of-sample claim in Phase 5 would be hollow.
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from backtesting.returns import forward_returns
+from dsl import Context, Type, canonical, parse
+from search import (
+    Fitness,
+    FitnessCache,
+    crossover,
+    evaluate_fitness,
+    evolve,
+    initial_population,
+    mutate,
+    mutate_leaf,
+    mutate_subtree,
+    mutate_window,
+    nodes,
+    random_alpha,
+    replace_at,
+    split_context,
+    tournament,
+)
+from search.evolve import Individual
+
+
+@pytest.fixture
+def rng():
+    return np.random.default_rng(0)
+
+
+# --- typed generation --------------------------------------------------------
+
+
+def test_generated_alphas_are_always_valid_panels(rng):
+    for _ in range(200):
+        assert random_alpha(rng, max_depth=4).type is Type.PANEL
+
+
+def test_generation_respects_the_depth_budget(rng):
+    def depth(e):
+        from dsl import Op
+
+        return 1 + max((depth(c) for c in e.children), default=0) if isinstance(e, Op) else 0
+
+    assert all(depth(random_alpha(rng, max_depth=3)) <= 3 for _ in range(100))
+
+
+def test_initial_population_is_deduplicated(rng):
+    pop = initial_population(rng, 40, max_depth=4)
+    assert len(pop) == 40
+    assert len({canonical(e) for e in pop}) == 40
+
+
+def test_generation_is_reproducible_from_a_seed():
+    a = [canonical(e) for e in initial_population(np.random.default_rng(7), 20)]
+    b = [canonical(e) for e in initial_population(np.random.default_rng(7), 20)]
+    assert a == b
+
+
+# --- genetic operators -------------------------------------------------------
+
+
+def test_crossover_stays_within_the_type_system(rng):
+    pop = initial_population(rng, 30, max_depth=4)
+    for _ in range(200):
+        a, b = pop[rng.integers(len(pop))], pop[rng.integers(len(pop))]
+        assert crossover(a, b, rng).type is Type.PANEL
+
+
+@pytest.mark.parametrize("op", [mutate_subtree, mutate_window, mutate_leaf, mutate])
+def test_mutations_stay_within_the_type_system(op, rng):
+    pop = initial_population(rng, 20, max_depth=4)
+    for expr in pop:
+        assert op(expr, rng).type is Type.PANEL
+
+
+def test_replace_at_rebuilds_only_the_targeted_node():
+    expr = parse("cs_rank(add(ts_mean(close, 20), volume))")
+    all_nodes = nodes(expr)
+    idx = next(i for i, n in enumerate(all_nodes) if canonical(n) == "volume")
+    rebuilt = replace_at(expr, idx, parse("high"))
+    assert canonical(rebuilt) == "cs_rank(add(ts_mean(close, 20), high))"
+
+
+def test_window_mutation_preserves_structure():
+    """Tuning a horizon must not destroy a promising shape — the point of params."""
+    expr = parse("cs_rank(ts_mean(close, 20))")
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        out = mutate_window(expr, rng)
+        assert out.name == "cs_rank"
+        assert out.children[0].name == "ts_mean"
+
+
+def test_operators_leave_the_parent_untouched(rng):
+    """Trees are immutable, so a parent must survive being used in a generation."""
+    parent = parse("cs_rank(ts_mean(close, 20))")
+    before = canonical(parent)
+    mutate(parent, rng)
+    crossover(parent, parse("cs_rank(volume)"), rng)
+    assert canonical(parent) == before
+
+
+# --- fitness -----------------------------------------------------------------
+
+
+def test_fitness_rejects_oversized_trees(dsl_context):
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    f = evaluate_fitness(parse("cs_rank(close)"), dsl_context, fwd, max_complexity=1)
+    assert not f.viable and f.rejected == "too complex"
+
+
+def test_fitness_penalises_complexity(dsl_context):
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    expr = parse("cs_rank(ts_returns(close, 5))")
+    lenient = evaluate_fitness(expr, dsl_context, fwd, complexity_penalty=0.0)
+    strict = evaluate_fitness(expr, dsl_context, fwd, complexity_penalty=0.5)
+    assert strict.value < lenient.value
+
+
+def test_fitness_penalises_turnover(dsl_context):
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    expr = parse("cs_rank(ts_returns(close, 5))")
+    free = evaluate_fitness(expr, dsl_context, fwd, turnover_penalty=0.0)
+    charged = evaluate_fitness(expr, dsl_context, fwd, turnover_penalty=2.0)
+    assert charged.value < free.value
+
+
+def test_fitness_is_sign_agnostic(dsl_context):
+    """A reliably inverted alpha is as useful as a direct one; the sign is free."""
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    direct = evaluate_fitness(parse("cs_rank(ts_returns(close, 5))"), dsl_context, fwd)
+    inverse = evaluate_fitness(parse("cs_rank(neg(ts_returns(close, 5)))"), dsl_context, fwd)
+    assert direct.icir == pytest.approx(-inverse.icir, abs=1e-9)
+    assert abs(direct.value - inverse.value) < 0.2
+
+
+def test_fitness_cache_counts_distinct_candidates():
+    cache = FitnessCache()
+    calls = []
+
+    def compute(e):
+        calls.append(e)
+        return Fitness(value=1.0)
+
+    expr = parse("cs_rank(close)")
+    cache.get(expr, compute)
+    cache.get(parse("cs_rank(close)"), compute)
+    assert len(calls) == 1
+    assert cache.trials == 1 and cache.hits == 1
+
+
+# --- the holdout guarantee ---------------------------------------------------
+
+
+def test_split_context_gives_the_search_no_access_to_the_holdout(dsl_context):
+    """Without this, every out-of-sample number downstream is meaningless."""
+    is_ctx, oos_ctx = split_context(dsl_context, fraction=0.7)
+    assert len(is_ctx.index) + len(oos_ctx.index) == len(dsl_context.index)
+    assert is_ctx.index.max() < oos_ctx.index.min()
+    for name, panel in is_ctx.panels.items():
+        assert panel.index.max() < oos_ctx.panels[name].index.min()
+    assert is_ctx.market["vix"].index.max() < oos_ctx.market["vix"].index.min()
+
+
+@pytest.mark.parametrize("bad", [0.0, 1.0, -0.5, 1.5])
+def test_split_rejects_degenerate_fractions(dsl_context, bad):
+    with pytest.raises(ValueError):
+        split_context(dsl_context, fraction=bad)
+
+
+# --- selection and the loop --------------------------------------------------
+
+
+def test_tournament_prefers_higher_fitness(rng):
+    pool = [Individual(parse("close"), Fitness(value=float(i))) for i in range(20)]
+    wins = [tournament(pool, rng, k=5).value for _ in range(60)]
+    assert np.mean(wins) > 12
+
+
+def test_evolution_improves_and_stays_reproducible(dsl_context):
+    kwargs = dict(generations=4, population_size=16, seed=11, keep_best=8)
+    first = evolve(dsl_context, **kwargs)
+    again = evolve(dsl_context, **kwargs)
+    assert [canonical(i.expr) for i in first.best] == [canonical(i.expr) for i in again.best]
+    assert first.history["best"].iloc[-1] >= first.history["best"].iloc[0]
+    assert first.trials > 0
+    assert all(i.expr.type is Type.PANEL for i in first.best)
+
+
+def test_evolution_reuses_the_cache(dsl_context):
+    result = evolve(dsl_context, generations=4, population_size=16, seed=2)
+    assert result.cache_hits > 0, "a GA regenerates identical trees; they must be cached"
+    assert result.trials < 4 * 16
+
+
+def test_result_table_is_reportable(dsl_context):
+    table = evolve(dsl_context, generations=2, population_size=12, seed=5).table(top=3)
+    assert set(table.columns) >= {"expression", "fitness", "icir", "monotonicity", "nodes"}
+
+
+# --- the recovery test -------------------------------------------------------
+
+
+@pytest.fixture
+def planted_context(make_ctx) -> Context:
+    """A panel whose returns really are driven by a discoverable rule.
+
+    Prices are simulated forward so each day's return depends on the name's *own*
+    trailing 5-day return. The reversal is therefore self-consistent and expressible
+    from the panel itself — a signal built from some other series would not be
+    learnable, however strong.
+    """
+    base = make_ctx(seed=0, n_dates=500)
+    index, columns = base.index, base.columns
+    n_dates, n_names = len(index), len(columns)
+    rng = np.random.default_rng(1)
+
+    prices = np.empty((n_dates, n_names))
+    prices[:6] = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, (6, n_names)), axis=0))
+    for t in range(6, n_dates):
+        own_past = prices[t - 1] / prices[t - 6] - 1.0
+        step = -0.30 * own_past + rng.normal(0, 0.004, n_names)
+        prices[t] = prices[t - 1] * (1.0 + step)
+
+    close = pd.DataFrame(prices, index=index, columns=columns)
+    panels = dict(base.panels)
+    for field in ("open", "high", "low", "close"):
+        panels[field] = close
+    return Context(
+        panels=panels,
+        market=base.market,
+        sectors=base.sectors,
+        min_names_per_sector=base.min_names_per_sector,
+    )
+
+
+def test_search_recovers_a_planted_signal(planted_context):
+    """Proof the search finds structure, not just that it runs without error."""
+    is_ctx, _ = split_context(planted_context, fraction=0.7)
+    result = evolve(is_ctx, generations=8, population_size=30, seed=4, keep_best=10)
+
+    assert result.best, "no viable alpha survived"
+    best = result.best[0]
+    assert abs(best.fitness.icir) > 0.15, f"search found nothing: {canonical(best.expr)}"
+
+
+def test_in_sample_success_on_noise_does_not_survive_the_holdout(make_ctx):
+    """The GA *will* fit noise — that is why the holdout and Phase 5 exist.
+
+    Searching hundreds of candidates over a few hundred dates reliably turns up an
+    impressive in-sample ICIR on a pure random walk. The point is not that this cannot
+    happen; it is that the alpha must not survive being scored on data the search never
+    saw. This is the empirical case for the deflated Sharpe ratio.
+    """
+    # Long enough that the holdout can still score an alpha with a year-long lookback.
+    base = make_ctx(seed=3, n_dates=1600)
+    rng = np.random.default_rng(0)
+    close = pd.DataFrame(
+        100 * np.exp(np.cumsum(rng.normal(0, 0.01, base.panels["close"].shape), axis=0)),
+        index=base.index,
+        columns=base.columns,
+    )
+    panels = dict(base.panels)
+    for field in ("open", "high", "low", "close"):
+        panels[field] = close
+    ctx = Context(panels=panels, market=base.market, sectors=base.sectors, min_names_per_sector=5)
+
+    is_ctx, oos_ctx = split_context(ctx, fraction=0.6)
+    result = evolve(is_ctx, generations=6, population_size=24, seed=9)
+    assert result.best, "expected the search to latch onto something in-sample"
+
+    best = result.best[0]
+    oos_fwd = forward_returns(oos_ctx.panels["close"], 5)
+    oos = evaluate_fitness(best.expr, oos_ctx, oos_fwd)
+    if not np.isfinite(oos.icir):
+        pytest.skip(f"holdout too short to score {canonical(best.expr)} ({oos.rejected})")
+    # In-sample ICIR on noise is inflated by selection; out of sample it should collapse.
+    assert abs(oos.icir) < abs(best.fitness.icir), (
+        f"noise-fitted alpha held up out of sample: {canonical(best.expr)} "
+        f"IS={best.fitness.icir:+.3f} OOS={oos.icir:+.3f}"
+    )

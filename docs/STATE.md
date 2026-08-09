@@ -124,6 +124,25 @@ _Last updated: 2026-08-09_
   **walk-forward** IS/OOS folds. Calibrated by a null-alpha test — pure noise must not
   come out significant, or nothing the system reports means anything.
 
+- **Phase 4 — genetic search** (`search/`, 28 tests). Strongly-typed generation: every
+  tree is well-typed by construction, so the search never wastes a candidate on one that
+  cannot be built. Type-closed crossover and three mutation kinds (subtree, window,
+  leaf), weighted towards refinement since most structural changes to a working alpha
+  destroy it. Tournament selection, elitism, hash-keyed fitness caching, and a trial
+  counter for the deflated Sharpe ratio.
+  - **Fitness is not IC.** Phase 3 found 12-1 momentum had the *highest* IC of anything
+    tested (+0.0124) with monotonicity -0.10 and a flat spread; optimising IC alone
+    selects it and thousands of its relatives. Fitness is |ICIR| discounted by quantile
+    monotonicity, charged for turnover and for complexity. A cheap `|ICIR| < 0.02` screen
+    skips the expensive quantile terms, scoring screened candidates at worst case so the
+    screen can only under-rate, never promote.
+  - **The holdout is structurally unreachable.** `split_context` cuts by date and the
+    search only ever receives the in-sample half.
+  - Two tests carry the weight: recovery of a planted, self-consistent reversal signal,
+    and the demonstration that an in-sample winner **fitted to a pure random walk**
+    (ICIR ~0.2-0.3 is routine) collapses on the holdout. That is the empirical case for
+    Phase 5's multiple-testing correction.
+
 ## Data coverage limits found when the real panels were built
 Panels: **5,685 dates x 824 tickers**, 2004-01-02 to 2026-08-07, 2.65M live cells.
 Sector-neutrality holds on real data to ~6e-16. An alpha evaluates in 1-5s.

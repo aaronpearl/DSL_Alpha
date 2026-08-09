@@ -1,0 +1,178 @@
+"""What the search optimises.
+
+Fitness is deliberately not the information coefficient. Scoring the real panel in
+Phase 3 produced a 12-1 momentum alpha with the *highest* IC of everything tried
+(+0.0124) whose quantile monotonicity was -0.10 and whose long-short spread was flat.
+Optimising IC alone would have selected it, and thousands of its relatives. A search
+run against a single number finds whatever degenerate corner of expression space
+maximises that number.
+
+So fitness combines four things a tradeable alpha needs simultaneously:
+
+- **ICIR** — predictive power per unit of its own instability, rather than raw IC.
+- **Monotonicity** — returns should rise across the quantiles, not come from one
+  extreme bucket. This is the term that rejects the momentum case above.
+- **Turnover** — a signal rebuilt daily pays away its edge in costs, so churn is
+  penalised rather than ignored until Phase 8.
+- **Parsimony** — a complexity penalty, because unconstrained genetic programming grows
+  trees without bound and large trees fit noise more easily than they express ideas.
+
+Fitness is computed on the in-sample window only. The holdout is never touched here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from backtesting.metrics import (
+    monotonicity,
+    quantile_returns,
+    quantile_turnover,
+    rank_ic,
+)
+from dsl import Context, Expr, canonical, evaluate_alpha, size
+
+#: |ICIR| below this is not worth paying for the quantile terms. A screened candidate
+#: is scored with the worst-case assumptions below, so screening can only ever
+#: under-rate it — never promote something on incomplete information.
+ICIR_SCREEN = 0.02
+
+#: Below this many scored dates the estimate is noise, whatever it says.
+MIN_SCORED_DATES = 100
+#: Below this coverage the alpha is defined on too little of the cross-section.
+MIN_COVERAGE = 0.20
+
+
+@dataclass(frozen=True)
+class Fitness:
+    value: float
+    ic_mean: float = float("nan")
+    icir: float = float("nan")
+    monotonicity: float = float("nan")
+    turnover: float = float("nan")
+    complexity: int = 0
+    coverage: float = float("nan")
+    n_dates: int = 0
+    rejected: str = ""
+
+    @property
+    def viable(self) -> bool:
+        return not self.rejected and np.isfinite(self.value)
+
+
+REJECTED = Fitness(value=-np.inf)
+
+
+def evaluate_fitness(
+    expr: Expr,
+    ctx: Context,
+    fwd: pd.DataFrame,
+    n_quantiles: int = 5,
+    complexity_penalty: float = 0.01,
+    turnover_penalty: float = 0.30,
+    max_complexity: int = 30,
+) -> Fitness:
+    """Score one candidate on the in-sample window.
+
+    The absolute ICIR is used, so an alpha that predicts reliably in the wrong
+    direction is as valuable as one that predicts in the right direction — the sign is
+    free to flip at the portfolio stage and discarding those would waste half the
+    search space.
+    """
+    complexity = size(expr)
+    if complexity > max_complexity:
+        return Fitness(value=-np.inf, complexity=complexity, rejected="too complex")
+
+    try:
+        signal = evaluate_alpha(expr, ctx)
+    except Exception as exc:  # noqa: BLE001 - a bad candidate must not stop the run
+        return Fitness(value=-np.inf, complexity=complexity, rejected=type(exc).__name__)
+
+    coverage = float(signal.notna().mean().mean())
+    if coverage < MIN_COVERAGE:
+        return Fitness(
+            value=-np.inf, complexity=complexity, coverage=coverage, rejected="thin coverage"
+        )
+
+    ic = rank_ic(signal, fwd)
+    scored = int(ic.notna().sum())
+    if scored < MIN_SCORED_DATES:
+        return Fitness(
+            value=-np.inf,
+            complexity=complexity,
+            coverage=coverage,
+            n_dates=scored,
+            rejected="too few dates",
+        )
+
+    mean, std = float(ic.mean()), float(ic.std(ddof=1))
+    if not np.isfinite(std) or std <= 0:
+        return Fitness(value=-np.inf, complexity=complexity, rejected="degenerate ic")
+    icir = mean / std
+
+    if abs(icir) < ICIR_SCREEN:
+        # Worst case: no monotonic ordering and complete daily churn.
+        directional_mono, churn = 0.0, 1.0
+    else:
+        mono = monotonicity(quantile_returns(signal, fwd, n_quantiles).mean())
+        # An alpha with the opposite sign should show the opposite ordering, so
+        # monotonicity is read in the same direction as the IC.
+        directional_mono = mono * np.sign(mean) if np.isfinite(mono) else 0.0
+        churn = float(quantile_turnover(signal, n_quantiles).mean())
+        churn = churn if np.isfinite(churn) else 1.0
+
+    # Predictive power, discounted by how much of it comes from a monotone ordering
+    # rather than one extreme bucket, then charged for churn and for size.
+    value = (
+        abs(icir) * (0.5 + 0.5 * max(directional_mono, 0.0))
+        - turnover_penalty * churn
+        - complexity_penalty * complexity
+    )
+
+    return Fitness(
+        value=float(value),
+        ic_mean=mean,
+        icir=icir,
+        monotonicity=directional_mono,
+        turnover=churn,
+        complexity=complexity,
+        coverage=coverage,
+        n_dates=scored,
+    )
+
+
+class FitnessCache:
+    """Memoises fitness by canonical form, and counts distinct candidates tried.
+
+    Both matter. A genetic algorithm regenerates identical expressions constantly, so
+    the cache is most of the run's speed. The trial count is what the deflated Sharpe
+    ratio needs later: without knowing how many candidates were examined, in-sample
+    significance cannot be discounted for selection bias.
+    """
+
+    def __init__(self) -> None:
+        self._store: dict[str, Fitness] = {}
+        self.hits = 0
+        self.misses = 0
+
+    def __len__(self) -> int:
+        return len(self._store)
+
+    @property
+    def trials(self) -> int:
+        """Distinct expressions ever scored."""
+        return len(self._store)
+
+    def get(self, expr: Expr, compute) -> Fitness:
+        key = canonical(expr)
+        cached = self._store.get(key)
+        if cached is not None:
+            self.hits += 1
+            return cached
+        self.misses += 1
+        result = compute(expr)
+        self._store[key] = result
+        return result
