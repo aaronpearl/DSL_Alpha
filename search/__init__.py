@@ -1,6 +1,14 @@
 """Genetic search over DSL expression space."""
 
-from .evolve import EvolutionResult, Individual, evolve, split_context, tournament
+from .evolve import (
+    DEFAULT_SPLIT,
+    EvolutionResult,
+    Individual,
+    evolve,
+    slice_context,
+    split_context,
+    tournament,
+)
 from .fitness import Fitness, FitnessCache, evaluate_fitness
 from .generate import initial_population, random_alpha, random_expr, random_leaf
 from .operators import (
@@ -14,6 +22,7 @@ from .operators import (
 )
 
 __all__ = [
+    "DEFAULT_SPLIT",
     "EvolutionResult",
     "Fitness",
     "FitnessCache",
@@ -31,6 +40,7 @@ __all__ = [
     "random_expr",
     "random_leaf",
     "replace_at",
+    "slice_context",
     "split_context",
     "tournament",
 ]

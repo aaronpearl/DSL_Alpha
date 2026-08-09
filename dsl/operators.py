@@ -120,33 +120,78 @@ def _select(cond, a, b):
     return a.where(cond > 0, b).where(_valid(cond))
 
 
-def _rolling_apply(x: Series, window: int, fn: Callable[[np.ndarray], float]):
-    """Rolling reduction via a numpy kernel, for reductions pandas lacks."""
-    if isinstance(x, pd.DataFrame):
-        return x.apply(lambda col: col.rolling(window, min_periods=window).apply(fn, raw=True))
-    return x.rolling(window, min_periods=window).apply(fn, raw=True)
+def _as_numpy(x: Series) -> tuple[np.ndarray, bool]:
+    """Values as a 2-D array, plus whether the input was a market series."""
+    values = x.to_numpy(dtype=float)
+    return (values[:, None], True) if values.ndim == 1 else (values, False)
 
 
-def _argmax_bars_ago(a: np.ndarray) -> float:
-    """Bars since the window maximum. 0 means it happened today."""
-    return float(len(a) - 1 - int(np.argmax(a)))
+def _restore(values: np.ndarray, like: Series, was_series: bool) -> Series:
+    if was_series:
+        return pd.Series(values[:, 0], index=like.index, name=like.name)
+    return pd.DataFrame(values, index=like.index, columns=like.columns)
 
 
-def _argmin_bars_ago(a: np.ndarray) -> float:
-    return float(len(a) - 1 - int(np.argmin(a)))
+def _windowed_reduce(x: Series, window: int, reduce) -> Series:
+    """Apply a numpy reduction over every full trailing window.
+
+    Uses a strided view so the reduction happens in C. The previous per-column
+    `Series.rolling(...).apply` called back into Python once per window, which made
+    `ts_slope` roughly 400x slower than `ts_mean` and dominated any search that used it.
+    """
+    values, was_series = _as_numpy(x)
+    n_rows = values.shape[0]
+    out = np.full(values.shape, np.nan)
+    if n_rows >= window:
+        view = np.lib.stride_tricks.sliding_window_view(values, window, axis=0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            reduced = reduce(view)
+        # min_periods == window: a window holding any gap produces nothing.
+        complete = np.isfinite(view).sum(axis=-1) == window
+        out[window - 1 :] = np.where(complete, reduced, np.nan)
+    return _restore(out, x, was_series)
 
 
-def _decay_weights(window: int) -> np.ndarray:
-    w = np.arange(1, window + 1, dtype=float)  # oldest -> newest gets the largest weight
-    return w / w.sum()
+def _window_position_sums(x: Series, window: int) -> tuple[Series, Series]:
+    """Rolling sum of x, and rolling sum of x weighted by position within the window.
+
+    The second is what makes `ts_slope` and `ts_decay_linear` linear-time. Position
+    within a sliding window is not itself a rolling quantity, but it decomposes into
+    two that are: sum(k*x) over the window equals sum(j*x) minus offset*sum(x), where
+    j is the absolute row index and offset is the window's first row.
+    """
+    index = np.arange(len(x), dtype=float)
+    total = x.rolling(window, min_periods=window).sum()
+    weighted = (
+        (x.mul(index, axis=0) if isinstance(x, pd.DataFrame) else x.mul(index))
+        .rolling(window, min_periods=window)
+        .sum()
+    )
+    offset = index - window + 1
+    position_sum = (
+        weighted.sub(total.mul(offset, axis=0))
+        if isinstance(x, pd.DataFrame)
+        else weighted.sub(total.mul(offset))
+    )
+    return total, position_sum
 
 
-def _slope(a: np.ndarray) -> float:
-    """OLS slope of the window against time. var(t) is constant, so it factors out."""
-    t = np.arange(len(a), dtype=float)
-    t_dev = t - t.mean()
-    denom = (t_dev**2).sum()
-    return float(((a - a.mean()) * t_dev).sum() / denom) if denom else np.nan
+def ts_slope(x: Series, window: int) -> Series:
+    """OLS slope against time over the window, in closed form."""
+    if window < 2:
+        return x * np.nan
+    total, position_sum = _window_position_sums(x, window)
+    sum_k = window * (window - 1) / 2.0
+    sum_k2 = (window - 1) * window * (2 * window - 1) / 6.0
+    denominator = window * sum_k2 - sum_k**2
+    return (window * position_sum - sum_k * total) / denominator
+
+
+def ts_decay_linear(x: Series, window: int) -> Series:
+    """Weighted mean with linearly decaying weights, oldest 1 ... newest `window`."""
+    total, position_sum = _window_position_sums(x, window)
+    return (position_sum + total) / (window * (window + 1) / 2.0)
 
 
 # --------------------------------------------------------------------------
@@ -255,13 +300,15 @@ IMPLEMENTATIONS: dict[str, Callable] = {
     "ts_skew": lambda x, window, **_: _roll(x, window).skew(),
     "ts_kurt": lambda x, window, **_: _roll(x, window).kurt(),
     "ts_rank": lambda x, window, **_: _roll(x, window).rank(pct=True),
-    "ts_product": lambda x, window, **_: _rolling_apply(x, window, np.prod),
-    "ts_argmax": lambda x, window, **_: _rolling_apply(x, window, _argmax_bars_ago),
-    "ts_argmin": lambda x, window, **_: _rolling_apply(x, window, _argmin_bars_ago),
-    "ts_slope": lambda x, window, **_: _rolling_apply(x, window, _slope),
-    "ts_decay_linear": lambda x, window, **_: _rolling_apply(
-        x, window, lambda a: float(np.dot(a, _decay_weights(len(a))))
+    "ts_product": lambda x, window, **_: _windowed_reduce(x, window, lambda v: np.prod(v, axis=-1)),
+    "ts_argmax": lambda x, window, **_: _windowed_reduce(
+        x, window, lambda v: (window - 1) - np.argmax(v, axis=-1)
     ),
+    "ts_argmin": lambda x, window, **_: _windowed_reduce(
+        x, window, lambda v: (window - 1) - np.argmin(v, axis=-1)
+    ),
+    "ts_slope": lambda x, window, **_: ts_slope(x, window),
+    "ts_decay_linear": lambda x, window, **_: ts_decay_linear(x, window),
     "ts_zscore": lambda x, window, **_: _drop_inf(
         (x - _roll(x, window).mean()) / _roll(x, window).std()
     ),

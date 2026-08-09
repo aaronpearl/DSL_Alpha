@@ -1,0 +1,262 @@
+"""The alpha library.
+
+Postgres-backed tests skip when no server is reachable, so CI stays green without one.
+The pure functions — fingerprinting, NaN coercion — are always exercised.
+
+The load-bearing test is `test_a_restated_panel_gets_a_new_snapshot`: a metric recorded
+against "the data" rather than a specific version of it cannot be reproduced, and Tiingo
+restates history on every corporate action.
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from dsl import expr_hash, parse
+from library import LibraryError, panel_fingerprint
+from library.store import _f, _i
+
+pytest_plugins = ()
+
+
+def _panels(seed: int = 0, n_dates: int = 30, n_names: int = 5, bump: float = 0.0):
+    rng = np.random.default_rng(seed)
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=n_dates)))
+    cols = [f"T{i}" for i in range(n_names)]
+    close = pd.DataFrame(100 + rng.normal(0, 1, (n_dates, n_names)) + bump, index=idx, columns=cols)
+    return {"close": close, "volume": close * 10}
+
+
+TABLES = (
+    "alpha_correlation",
+    "verdict",
+    "evaluation",
+    "search_result",
+    "search_run",
+    "alpha",
+    "data_snapshot",
+)
+
+
+@pytest.fixture
+def conn():
+    """A clean library per test.
+
+    The store commits inside each `record_*` call, so wrapping a test in a transaction
+    and rolling back isolates nothing — the rows are already durable. Truncating up
+    front is what actually gives each test an empty database.
+    """
+    pytest.importorskip("psycopg")
+    from library import connect, create_schema
+
+    try:
+        connection = connect()
+    except LibraryError as exc:
+        pytest.skip(f"no PostgreSQL available: {exc}")
+    try:
+        create_schema(connection)
+        connection.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
+        connection.commit()
+        yield connection
+    finally:
+        connection.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
+        connection.commit()
+        connection.close()
+
+
+# --- pure helpers ------------------------------------------------------------
+
+
+def test_nan_and_infinity_become_null():
+    """SQL should see NULL for an absent measurement, not a float that lies."""
+    assert _f(float("nan")) is None
+    assert _f(float("inf")) is None
+    assert _f(None) is None
+    assert _f(1.5) == 1.5
+    assert _i(float("nan")) is None
+    assert _i(3.0) == 3
+
+
+def test_fingerprint_is_stable_and_content_sensitive():
+    assert panel_fingerprint(_panels(0)) == panel_fingerprint(_panels(0))
+    assert panel_fingerprint(_panels(0)) != panel_fingerprint(_panels(0, bump=0.01))
+    assert panel_fingerprint(_panels(0)) != panel_fingerprint(_panels(0, n_dates=31))
+
+
+def test_fingerprint_notices_a_renamed_column():
+    a = _panels(0)
+    b = {k: v.rename(columns={"T0": "ZZ"}) for k, v in a.items()}
+    assert panel_fingerprint(a) != panel_fingerprint(b)
+
+
+# --- persistence -------------------------------------------------------------
+
+
+def test_schema_has_every_table(conn):
+    rows = conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall()
+    names = {r["tablename"] for r in rows}
+    assert {
+        "alpha",
+        "data_snapshot",
+        "search_run",
+        "search_result",
+        "evaluation",
+        "verdict",
+        "alpha_correlation",
+    } <= names
+
+
+def test_the_same_expression_is_one_alpha(conn):
+    """Identity is the canonical expression, so a rediscovery is not a new alpha."""
+    from library import record_alpha
+
+    a = record_alpha(conn, parse("cs_rank(ts_returns(close, 5))"))
+    b = record_alpha(conn, parse("cs_rank(ts_returns(close, 5))"))
+    assert a == b == expr_hash(parse("cs_rank(ts_returns(close, 5))"))
+    count = conn.execute("SELECT count(*) AS n FROM alpha").fetchone()["n"]
+    assert count == 1
+
+
+def test_a_restated_panel_gets_a_new_snapshot(conn):
+    """Corporate actions restate history; a metric must name the version it used."""
+    from library import record_snapshot
+
+    as_of = pd.Timestamp("2026-01-01")
+    first = record_snapshot(conn, _panels(0), as_of)
+    same = record_snapshot(conn, _panels(0), as_of)
+    restated = record_snapshot(conn, _panels(0, bump=0.5), as_of)
+
+    assert first.snapshot_id == same.snapshot_id, "identical content is one snapshot"
+    assert restated.snapshot_id != first.snapshot_id, "restated content must differ"
+
+
+def test_evaluations_are_scoped_to_a_segment(conn):
+    """An in-sample number and a holdout number are different claims."""
+    from library import record_alpha, record_evaluation, record_snapshot
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    alpha_hash = record_alpha(conn, parse("cs_rank(close)"))
+    idx = _panels(0)["close"].index
+
+    record_evaluation(conn, alpha_hash, snapshot, "train", 5, idx, {"icir": 0.20})
+    record_evaluation(conn, alpha_hash, snapshot, "holdout", 5, idx, {"icir": 0.03})
+
+    rows = conn.execute(
+        "SELECT segment, icir FROM evaluation WHERE alpha_hash = %s ORDER BY segment",
+        (alpha_hash,),
+    ).fetchall()
+    assert {r["segment"]: r["icir"] for r in rows} == {"holdout": 0.03, "train": 0.20}
+
+
+def test_an_unknown_segment_is_refused(conn):
+    from library import record_alpha, record_evaluation, record_snapshot
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    alpha_hash = record_alpha(conn, parse("cs_rank(close)"))
+    with pytest.raises(LibraryError, match="unknown segment"):
+        record_evaluation(conn, alpha_hash, snapshot, "test", 5, _panels(0)["close"].index, {})
+
+
+def test_rejections_are_kept_and_summarised(conn):
+    """A library of only successes cannot show which gate is doing the work."""
+    from library import record_snapshot, record_verdict, rejection_summary
+    from validation import Verdict
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    for expression, reason in [
+        ("cs_rank(close)", "weak out-of-sample ic"),
+        ("cs_rank(volume)", "weak out-of-sample ic"),
+        ("cs_rank(ts_returns(close, 5))", "fails multiple-testing correction"),
+    ]:
+        record_verdict(
+            conn,
+            Verdict(expression=expression, alpha_hash="", accepted=False, rejected_by=reason),
+            snapshot,
+            n_trials=500,
+        )
+    summary = rejection_summary(conn).set_index("rejected_by")["n"]
+    assert summary["weak out-of-sample ic"] == 2
+    assert summary["fails multiple-testing correction"] == 1
+
+
+def test_accepted_alphas_are_retrievable(conn):
+    from library import accepted_alphas, record_snapshot, record_verdict
+    from validation import Verdict
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    record_verdict(
+        conn,
+        Verdict(
+            expression="cs_rank(ts_returns(close, 5))",
+            alpha_hash="",
+            accepted=True,
+            oos_icir=0.06,
+            deflated_sharpe=0.97,
+        ),
+        snapshot,
+        n_trials=1200,
+    )
+    record_verdict(
+        conn,
+        Verdict(
+            expression="cs_rank(close)",
+            alpha_hash="",
+            accepted=False,
+            rejected_by="weak out-of-sample ic",
+        ),
+        snapshot,
+        n_trials=1200,
+    )
+    out = accepted_alphas(conn)
+    assert len(out) == 1
+    assert out.iloc[0]["expression"] == "cs_rank(ts_returns(close, 5))"
+    assert out.iloc[0]["n_trials"] == 1200
+
+
+def test_nan_metrics_are_stored_as_null(conn):
+    from library import record_snapshot, record_verdict
+    from validation import Verdict
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    record_verdict(
+        conn,
+        Verdict(
+            expression="cs_rank(close)",
+            alpha_hash="",
+            accepted=False,
+            rejected_by="evaluation",
+            oos_icir=float("nan"),
+        ),
+        snapshot,
+        n_trials=10,
+    )
+    row = conn.execute("SELECT oos_icir FROM verdict").fetchone()
+    assert row["oos_icir"] is None
+
+
+def test_a_search_run_records_its_trial_count(conn):
+    """Without the trial count an alpha cannot be corrected for selection bias."""
+    from library import record_search_run, record_snapshot
+    from search.evolve import EvolutionResult, Individual
+    from search.fitness import Fitness
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    result = EvolutionResult(
+        best=[Individual(parse("cs_rank(close)"), Fitness(value=0.1, icir=0.2))],
+        trials=4321,
+    )
+    run_id = record_search_run(
+        conn,
+        snapshot,
+        result,
+        _panels(0)["close"].index,
+        seed=1,
+        generations=10,
+        population=50,
+    )
+    row = conn.execute(
+        "SELECT distinct_trials FROM search_run WHERE run_id = %s", (run_id,)
+    ).fetchone()
+    assert row["distinct_trials"] == 4321
+    stored = conn.execute("SELECT count(*) AS n FROM search_result").fetchone()["n"]
+    assert stored == 1

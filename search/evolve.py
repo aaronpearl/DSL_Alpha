@@ -2,10 +2,16 @@
 
 Two structural guarantees matter more than the search mechanics.
 
-**The holdout is never touched.** `split_context` cuts the panel in two by date and the
-search only ever receives the in-sample half. Nothing in this module can reach the
-later period, so the out-of-sample result in Phase 5 is a genuine test rather than a
-number the search already optimised against.
+**The holdout is never touched.** `split_context` cuts the panel by date and the search
+only ever receives the earliest segment. Nothing in this module can reach later periods,
+so the out-of-sample result in Phase 5 is a genuine test rather than a number the search
+already optimised against.
+
+The default cut is three-way — train, validation, holdout — rather than two. A single
+holdout is spent the first time thresholds are adjusted in response to what it showed:
+tune against it once and it has become part of the fitting process, silently. The middle
+segment absorbs that tuning so the last one can stay untouched until a decision is
+actually being made.
 
 **Every distinct candidate is counted.** The cache doubles as the trial counter, which
 is what the deflated Sharpe ratio needs: after examining tens of thousands of
@@ -27,24 +33,42 @@ from .fitness import Fitness, FitnessCache, evaluate_fitness
 from .generate import initial_population, random_alpha
 from .operators import crossover, mutate
 
+#: train, validation, holdout. The middle segment exists to absorb threshold tuning.
+DEFAULT_SPLIT = (0.6, 0.2)
 
-def split_context(ctx: Context, fraction: float = 0.7) -> tuple[Context, Context]:
-    """Split by date into an in-sample search window and an untouched holdout."""
-    if not 0 < fraction < 1:
-        raise ValueError(f"fraction must be in (0, 1), got {fraction}")
-    cut = int(len(ctx.index) * fraction)
-    if cut < 2 or cut >= len(ctx.index):
-        raise ValueError("split leaves one side empty")
 
-    def slice_ctx(lo: int, hi: int) -> Context:
-        return Context(
-            panels={k: v.iloc[lo:hi] for k, v in ctx.panels.items()},
-            market={k: v.iloc[lo:hi] for k, v in ctx.market.items()},
-            sectors=ctx.sectors.iloc[lo:hi],
-            min_names_per_sector=ctx.min_names_per_sector,
-        )
+def slice_context(ctx: Context, lo: int, hi: int) -> Context:
+    return Context(
+        panels={k: v.iloc[lo:hi] for k, v in ctx.panels.items()},
+        market={k: v.iloc[lo:hi] for k, v in ctx.market.items()},
+        sectors=ctx.sectors.iloc[lo:hi],
+        min_names_per_sector=ctx.min_names_per_sector,
+    )
 
-    return slice_ctx(0, cut), slice_ctx(cut, len(ctx.index))
+
+def split_context(ctx: Context, *fractions: float) -> tuple[Context, ...]:
+    """Cut the panel into consecutive date segments.
+
+    Each fraction is the share of the whole panel taken by that segment; the final
+    segment takes whatever remains. `split_context(ctx, 0.6, 0.2)` gives train,
+    validation and holdout; `split_context(ctx, 0.7)` gives the two-way split.
+
+    Segments are contiguous and ordered, so no later data can leak into an earlier one.
+    """
+    fractions = fractions or DEFAULT_SPLIT
+    if any(f <= 0 for f in fractions) or sum(fractions) >= 1:
+        raise ValueError(f"fractions must be positive and sum to < 1, got {fractions}")
+
+    n = len(ctx.index)
+    bounds, cursor = [], 0
+    for fraction in fractions:
+        cut = cursor + int(n * fraction)
+        if cut <= cursor or cut >= n:
+            raise ValueError("split leaves a segment empty")
+        bounds.append((cursor, cut))
+        cursor = cut
+    bounds.append((cursor, n))
+    return tuple(slice_context(ctx, lo, hi) for lo, hi in bounds)
 
 
 @dataclass
@@ -109,7 +133,7 @@ def evolve(
 ) -> EvolutionResult:
     """Search expression space for alphas, scoring only on `ctx`.
 
-    `ctx` must already be the in-sample half — see `split_context`. The remainder of
+    `ctx` must already be the training segment — see `split_context`. The remainder of
     each generation after elites is filled by crossover, mutation, and a share of fresh
     random trees, which keeps diversity from collapsing onto one lineage.
     """
