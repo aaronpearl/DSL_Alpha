@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -250,9 +251,12 @@ def run_loop(
             state.cycle += 1
             state.total_trials += result.trials
             state.elapsed_seconds = time.time() - started
-            if result.best and result.best[0].value > state.best_value:
-                state.best_value = result.best[0].value
-                state.best_expression = canonical(result.best[0].expr)
+
+            cycle_best = result.best[0] if result.best else None
+            improved = cycle_best is not None and cycle_best.value > state.best_value
+            if improved:
+                state.best_value = cycle_best.value
+                state.best_expression = canonical(cycle_best.expr)
             state.history.append(
                 {
                     "cycle": state.cycle,
@@ -284,11 +288,26 @@ def run_loop(
                 _persist(conn, result, train.index, config, snapshot, full)
 
             if verbose:
+                families = Counter(canonical(i.expr).split("(")[0] for i in result.best[:40])
+                spread = ", ".join(f"{name} {n}" for name, n in families.most_common(4))
                 print(
-                    f"cycle {state.cycle}/{config.cycles}  best={state.best_value:+.4f}"
-                    f"  total tried={state.total_trials}"
-                    f"  elapsed={state.elapsed_seconds / 60:.0f}m\n"
-                    f"  {state.best_expression}",
+                    f"cycle {state.cycle}/{config.cycles} done  "
+                    f"tried {result.trials} ({state.total_trials} total)  "
+                    f"elapsed {state.elapsed_seconds / 60:.0f}m",
+                    flush=True,
+                )
+                if cycle_best is not None:
+                    # This cycle's own result, kept distinct from the running best: a
+                    # fresh-random cycle reporting the all-time best reads as though it
+                    # rediscovered it, which is the opposite of what happened.
+                    print(
+                        f"  this cycle : {cycle_best.value:+.4f}  {canonical(cycle_best.expr)}",
+                        flush=True,
+                    )
+                    print(f"  families   : {spread}", flush=True)
+                marker = "  <- new best" if improved else ""
+                print(
+                    f"  best ever  : {state.best_value:+.4f}  {state.best_expression}{marker}",
                     flush=True,
                 )
     return state
