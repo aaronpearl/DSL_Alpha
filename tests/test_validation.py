@@ -11,7 +11,8 @@ import pandas as pd
 import pytest
 
 from backtesting.metrics import deflated_sharpe_ratio
-from dsl import parse
+from backtesting.returns import forward_returns
+from dsl import canonical, parse
 from validation import (
     Thresholds,
     align_factors,
@@ -315,3 +316,66 @@ def test_discounting_trials_makes_a_borderline_alpha_reachable():
     raw = deflated_sharpe_ratio(0.08, n_trials=5000, n_obs=1706)
     discounted = deflated_sharpe_ratio(0.08, n_trials=1000, n_obs=1706)
     assert discounted > raw
+
+
+# --- window sensitivity: plateau or spike? -----------------------------------
+
+
+def test_neighbours_perturb_one_window_at_a_time():
+    from validation.sensitivity import count_windows, neighbours
+
+    expr = parse("ts_slope(ts_rank(close, 45), 20)")
+    assert count_windows(expr) == 2
+    got = {canonical(n) for n in neighbours(expr)}
+    assert got == {
+        "ts_slope(ts_rank(close, 45), 12)",
+        "ts_slope(ts_rank(close, 45), 30)",
+        "ts_slope(ts_rank(close, 27), 20)",
+        "ts_slope(ts_rank(close, 68), 20)",
+    }
+
+
+def test_an_expression_with_no_windows_has_no_opinion(dsl_context):
+    from validation.sensitivity import window_sensitivity
+
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    report = window_sensitivity(parse("sub(close, open)"), dsl_context, fwd)
+    assert report.n_neighbours == 0
+    assert not report.fragile
+
+
+def test_a_smooth_alpha_sits_on_a_plateau(dsl_context):
+    """Neighbouring windows of a real signal predict in the same direction."""
+    from validation.sensitivity import window_sensitivity
+
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    report = window_sensitivity(parse("ts_mean(ts_returns(close, 5), 20)"), dsl_context, fwd)
+    assert report.n_neighbours > 0
+    assert np.isfinite(report.retention)
+    assert 0.0 <= report.sign_agreement <= 1.0
+
+
+def test_the_gate_rejects_when_the_neighbourhood_disagrees(dsl_context):
+    """Thresholds drive the verdict, so an impossible bar must stop everything."""
+    from validation.sensitivity import window_sensitivity
+
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    strict = window_sensitivity(
+        parse("ts_slope(close, 20)"),
+        dsl_context,
+        fwd,
+        min_retention=10.0,  # no alpha can retain ten times its own IC
+        min_sign_agreement=0.0,
+    )
+    assert strict.fragile
+    lenient = window_sensitivity(
+        parse("ts_slope(close, 20)"), dsl_context, fwd, min_retention=0.0, min_sign_agreement=0.0
+    )
+    assert not lenient.fragile
+
+
+def test_scaling_never_produces_a_degenerate_window():
+    from validation.sensitivity import MIN_WINDOW, neighbours
+
+    for variant in neighbours(parse("ts_mean(close, 2)"), scales=(0.1, 0.2)):
+        assert all(p >= MIN_WINDOW for p in variant.params)

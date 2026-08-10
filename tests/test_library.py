@@ -423,3 +423,103 @@ def test_counts_survive_a_missing_table():
     reported = counts(HalfBuilt())
     assert reported["alpha_correlation"] == 0
     assert reported["alpha"] == 7
+
+
+# --- validating what the search stored ---------------------------------------
+
+
+def _factor_frame(index):
+    """Synthetic factors, so validation never depends on a network fetch."""
+    rng = np.random.default_rng(3)
+    return pd.DataFrame(
+        rng.normal(0, 0.008, (len(index), 3)),
+        index=index,
+        columns=["Mkt-RF", "SMB", "HML"],
+    )
+
+
+def _record_run(conn, ctx, scored, trials):
+    """Store a search run and its results the way the runner does."""
+    from library import record_search_run, record_snapshot
+    from search.evolve import EvolutionResult, Individual
+    from search.fitness import Fitness
+
+    snapshot = record_snapshot(conn, ctx.panels, pd.Timestamp("2024-01-02"))
+    result = EvolutionResult(
+        best=[Individual(parse(text), Fitness(value=value)) for text, value in scored],
+        trials=trials,
+    )
+    record_search_run(
+        conn, snapshot, result, ctx.index, seed=0, generations=1, population=len(scored)
+    )
+    return snapshot
+
+
+def test_validation_records_a_verdict_for_every_candidate(conn):
+    """The gap this closes: before it, alphas were stored having never been tested."""
+    from library.validate import validate_library
+
+    ctx = _corr_context(n_dates=900)
+    # `candidates` reads search_result rows, so the alphas have to arrive via a run.
+    _record_run(
+        conn,
+        ctx,
+        [("ts_mean(close, 20)", 0.3), ("ts_returns(close, 5)", 0.2), ("ts_slope(volume, 10)", 0.1)],
+        trials=500,
+    )
+
+    report = validate_library(
+        conn,
+        ctx,
+        pd.Timestamp("2024-01-02"),
+        factors=_factor_frame(ctx.index),
+        permutations=20,
+        show_progress=False,
+    )
+
+    assert len(report) == 3
+    stored = conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"]
+    assert stored == 3, "every candidate must leave a verdict, accepted or not"
+    reasons = set(report[~report.accepted].rejected_by)
+    assert reasons, "on random data nothing should clear the gates"
+
+
+def test_validation_records_both_segments_so_decay_is_visible(conn):
+    """The in-sample/out-of-sample gap is the whole diagnosis; it has to be stored."""
+    from library.validate import validate_library
+
+    ctx = _corr_context(n_dates=900)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3)], trials=100)
+
+    validate_library(
+        conn,
+        ctx,
+        pd.Timestamp("2024-01-02"),
+        factors=_factor_frame(ctx.index),
+        permutations=20,
+        show_progress=False,
+    )
+
+    segments = {
+        r["segment"] for r in conn.execute("SELECT DISTINCT segment FROM evaluation").fetchall()
+    }
+    assert segments == {"train", "validation"}
+
+
+def test_the_holdout_is_only_touched_when_asked(conn):
+    """Default is the validation segment; the holdout keeps its meaning by going unread."""
+    import inspect
+
+    from library.validate import validate_library
+
+    assert inspect.signature(validate_library).parameters["segment"].default == "validation"
+
+
+def test_trials_charged_are_search_trials_not_stored_alphas(conn):
+    """The DSR needs how many candidates were examined, not how many were kept."""
+    from library.validate import total_trials
+
+    ctx = _corr_context(n_dates=300)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3)], trials=4772)
+    _record_run(conn, ctx, [("ts_returns(close, 5)", 0.2)], trials=163)
+    assert total_trials(conn) == 4935

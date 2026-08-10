@@ -21,12 +21,38 @@ Leakage is guarded structurally at three layers, each with its own property test
 DSL's causality check, the evaluation harness's execution gap, and the portfolio engine's.
 
 ## The honest gap
-**No alpha has ever cleared validation.** Two searches have run; both produced candidates
-that collapsed out of sample. Everything downstream — library, ensemble, backtest — is
-verified machinery waiting on inputs.
+**No alpha has ever cleared validation, and now we know by how much.** Until
+`python -m library validate` existed, the acceptance pipeline had never been run against
+the stored library at all: 638 alphas, zero verdicts, zero evaluations. The search writes
+to the library directly, and nothing downstream read the segments `split_context` reserves.
 
-The most recent changes were aimed squarely at this and have not yet been tested by a
-real run:
+The first real validation run, over the 300 highest-fitness alphas on the validation
+segment:
+
+```
+accepted 0 of 300
+  fails multiple-testing correction  193
+  weak out-of-sample ic              107
+
+in-sample |ICIR| 0.145  ->  out-of-sample 0.042      (29% survives; 4 of top 40 flip sign)
+best out-of-sample long-short Sharpe            1.25 annualised
+bar implied by the correction                  ~2.0 annualised
+population redundancy (80 alphas)               0.85 — about 13 independent ideas
+trials charged                        9,964 raw -> 1,625 effective
+```
+
+Two things are worth separating. The alphas really are weak: a median annualised spread
+Sharpe of 0.23 is not a portfolio. But the bar is also genuinely high, because ten
+thousand trials cost what they cost — that is the correction working, not misfiring.
+
+**An open methodological question.** The 9,964 trials were spent searching the *training*
+segment, and performance is then measured on a segment the search never loaded. Selection
+bias from those trials does not inflate an independent segment; what does is testing 300
+alphas on it. Charging the search's trial count is therefore the conservative reading, and
+charging the 300 would drop the bar to roughly 1.46 annualised. Nothing in the library
+clears either today, so the choice has not yet mattered — but it will.
+
+Earlier changes aimed at the same gap, still untested by a real run:
 - Multiple-testing correction now charges *effective* trials rather than raw ones, since a
   converging search does not produce independent draws. The gate was previously
   unclearable at realistic effect sizes.
@@ -46,7 +72,13 @@ python -m library show --accepted      # those that cleared validation
 python -m library show --rejections    # which gate stopped the rest
 python -m library show --alpha 167b5e  # everything known about one alpha
 
-# Collapse alphas that merely restate one another.
+# Test what the search stored. Nothing is validated until this runs.
+python -m library validate             # judge on the validation segment
+python -m library validate --limit 500
+python -m library validate --segment holdout   # spends the final reserve; use once
+
+# Collapse alphas that merely restate one another. Validate first: pruning breaks ties on
+# the out-of-sample verdict where one exists, and on in-sample fitness where none does.
 python -m library prune --dry-run      # see what would be superseded
 python -m library prune --threshold 0.8
 
@@ -125,6 +157,33 @@ shrink that count and make every survivor look more significant than it is.
    provide. A `typical_price` proxy `(high+low+close)/3` would make a large family of
    structures reachable in one node instead of five, which matters under a complexity
    penalty.
+
+### What the search is no longer allowed to waste time on
+Three classes of expression are provably indistinguishable from a simpler one, and are
+rejected before they cost a panel evaluation:
+- **Self-nesting** of an operator that is linear (`f∘f` is another linear filter, and they
+  commute), idempotent (`f(f(x)) == f(x)`), or an involution (`f(f(x)) == x`) — 14 in all.
+- **`cs_zscore`, `cs_demean`, `cs_scale` at the root**, which the evaluator's sector-neutral
+  normalisation already performs. Measured byte-identical.
+- **Hoistable negations.** Fitness reads `abs(icir)`, so `ts_slope(neg(close), 20)` is
+  `ts_slope(close, 20)` under another name — both were in the library, at ICIR ∓0.1368.
+  A negation below a linear operator hoists out, because a linear filter is odd.
+
+### The window-sensitivity gate
+A real effect sits on a plateau: nudge the window and it weakens smoothly. An overfit one
+is a spike at whichever value happened to fit the training noise. `validation/sensitivity.py`
+perturbs one window at a time by ±40-50% and rejects an alpha whose neighbours lose more
+than half its |IC| or disagree on direction.
+
+This is deliberately the *inverse* of optimising the constants. The search already swept
+those windows — `ts_slope(close, ...)` at 10, 15 and 20 all reached the library, 15 won
+in-sample and retained 23% out of sample, while `ts_slope(low, 252)` retained 111%. Tuning
+on training data would have kept the spike, discarded the plateau, and spent degrees of
+freedom the multiple-testing correction never learns about. Read as a rejection rule the
+same arithmetic costs nothing, because it can only ever remove candidates.
+
+The gate is unit-tested but has not yet fired on real data: every candidate so far dies at
+an earlier, cheaper gate.
 
 ## Known limitations
 - **354 sectors are `suggested_unverified`** in `data/reference/sectors_manual.csv` —

@@ -33,7 +33,7 @@ from backtesting.metrics import (
     quantile_turnover,
     rank_ic,
 )
-from dsl import Context, Expr, Op, canonical, evaluate_alpha, size
+from dsl import Context, Expr, Op, canonical, evaluate_alpha, fold_negations, size
 
 #: |ICIR| below this is not worth paying for the quantile terms. A screened candidate
 #: is scored with the worst-case assumptions below, so screening can only ever
@@ -127,6 +127,11 @@ def evaluate_fitness(
     # Structural, so the panel evaluation is never paid for at all.
     if isinstance(expr, Op) and expr.name in NO_OP_ROOTS:
         return Fitness(value=-np.inf, complexity=complexity, rejected="redundant root")
+
+    # Fitness below reads abs(icir), so a negation anywhere it can be hoisted out is a
+    # second spelling of an alpha the search can reach directly.
+    if canonical(fold_negations(expr)) != canonical(expr):
+        return Fitness(value=-np.inf, complexity=complexity, rejected="sign duplicate")
 
     try:
         signal = evaluate_alpha(expr, ctx)

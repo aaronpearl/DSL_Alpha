@@ -230,20 +230,27 @@ def record_verdict(
     alpha_hash = record_alpha(conn, parse(verdict.expression))
     attribution = verdict.attribution
     redundancy = verdict.redundancy
+    sensitivity = getattr(verdict, "sensitivity", None)
     conn.execute(
         """
         INSERT INTO verdict
             (alpha_hash, snapshot_id, run_id, accepted, rejected_by, n_trials, oos_icir,
              deflated_sharpe, permutation_p, alpha_tstat, factor_r2, dominant_factor,
-             max_correlation, notes)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             max_correlation, notes, window_retention, window_sign_agreement,
+             walk_forward_agreement, spread_sharpe, n_trials_charged)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id) DO UPDATE SET
             accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
             n_trials = EXCLUDED.n_trials,
             oos_icir = EXCLUDED.oos_icir, deflated_sharpe = EXCLUDED.deflated_sharpe,
             permutation_p = EXCLUDED.permutation_p, alpha_tstat = EXCLUDED.alpha_tstat,
             factor_r2 = EXCLUDED.factor_r2, dominant_factor = EXCLUDED.dominant_factor,
-            max_correlation = EXCLUDED.max_correlation, notes = EXCLUDED.notes
+            max_correlation = EXCLUDED.max_correlation, notes = EXCLUDED.notes,
+            window_retention = EXCLUDED.window_retention,
+            window_sign_agreement = EXCLUDED.window_sign_agreement,
+            walk_forward_agreement = EXCLUDED.walk_forward_agreement,
+            spread_sharpe = EXCLUDED.spread_sharpe,
+            n_trials_charged = EXCLUDED.n_trials_charged
         """,
         (
             alpha_hash,
@@ -260,6 +267,11 @@ def record_verdict(
             attribution.dominant_factor() if attribution else None,
             _f(redundancy.max_correlation) if redundancy else None,
             verdict.notes,
+            _f(sensitivity.retention) if sensitivity else None,
+            _f(sensitivity.sign_agreement) if sensitivity else None,
+            _f(getattr(verdict, "walk_forward_agreement", None)),
+            _f(getattr(verdict, "spread_sharpe", None)),
+            _f(getattr(verdict, "n_trials_charged", None)),
         ),
     )
     conn.commit()

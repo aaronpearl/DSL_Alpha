@@ -12,8 +12,10 @@ the cheap ones run first.
    that many draws from noise, and the test suite shows the search reaching ICIR 0.2-0.3
    on a pure random walk.
 3. **Permutation** — an empirical p-value that assumes nothing about the distribution.
-4. **Factor attribution** — what survives the known risk premia.
-5. **Redundancy** — what the library does not already contain.
+4. **Window sensitivity** — whether the edge survives nudging the windows the search
+   chose. A real effect sits on a plateau; a fitted one is a spike at one setting.
+5. **Factor attribution** — what survives the known risk premia.
+6. **Redundancy** — what the library does not already contain.
 
 A candidate must clear every gate. The report records which one stopped it, because
 "rejected" without a reason teaches nothing about the search.
@@ -34,6 +36,7 @@ from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash
 from .attribution import Attribution, alpha_returns, attribute
 from .factors import align_factors
 from .redundancy import PCAReport, RedundancyReport, effective_trials, screen_correlation
+from .sensitivity import SensitivityReport, window_sensitivity
 
 
 @dataclass
@@ -44,6 +47,11 @@ class Thresholds:
     min_alpha_tstat: float = 2.0
     max_correlation: float = 0.7
     min_oos_dates: int = 250
+    #: Median neighbouring-window |IC| as a share of the alpha's own, below which the
+    #: edge is a spike at the chosen windows rather than a property of the signal.
+    min_window_retention: float = 0.5
+    #: Share of neighbours that must still predict in the same direction.
+    min_sign_agreement: float = 0.6
 
 
 @dataclass
@@ -60,6 +68,7 @@ class Verdict:
     attribution: Attribution | None = None
     redundancy: RedundancyReport | None = None
     walk_forward_agreement: float = float("nan")
+    sensitivity: SensitivityReport | None = None
     n_trials_charged: float = float("nan")
     notes: str = ""
 
@@ -74,6 +83,7 @@ class Verdict:
             "alpha_t": self.attribution.alpha_tstat if self.attribution else np.nan,
             "factor_r2": self.attribution.r_squared if self.attribution else np.nan,
             "max_corr": self.redundancy.max_correlation if self.redundancy else np.nan,
+            "win_retention": self.sensitivity.retention if self.sensitivity else np.nan,
         }
 
 
@@ -147,6 +157,18 @@ def validate(
     verdict.permutation_p = perm.p_value
     if perm.p_value > t.max_permutation_p:
         verdict.rejected_by = "permutation test"
+        return verdict, signal
+
+    verdict.sensitivity = window_sensitivity(
+        expr,
+        oos_ctx,
+        fwd,
+        min_retention=t.min_window_retention,
+        min_sign_agreement=t.min_sign_agreement,
+    )
+    if verdict.sensitivity.fragile:
+        verdict.rejected_by = "window-sensitive"
+        verdict.notes = verdict.sensitivity.summary()
         return verdict, signal
 
     wf = walk_forward(signal, fwd, n_folds=4)

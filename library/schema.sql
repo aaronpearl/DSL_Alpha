@@ -121,3 +121,15 @@ CREATE TABLE IF NOT EXISTS alpha_correlation (
 CREATE INDEX IF NOT EXISTS evaluation_alpha_idx ON evaluation (alpha_hash);
 CREATE INDEX IF NOT EXISTS verdict_accepted_idx ON verdict (accepted) WHERE accepted;
 CREATE INDEX IF NOT EXISTS search_result_alpha_idx ON search_result (alpha_hash);
+
+-- Columns added after the first databases were created. `CREATE TABLE IF NOT EXISTS`
+-- above leaves an existing table untouched, so new fields have to arrive this way or
+-- they never reach a database that already has rows in it.
+ALTER TABLE alpha   ADD COLUMN IF NOT EXISTS superseded_by TEXT REFERENCES alpha (alpha_hash);
+ALTER TABLE verdict ADD COLUMN IF NOT EXISTS window_retention       DOUBLE PRECISION;
+ALTER TABLE verdict ADD COLUMN IF NOT EXISTS window_sign_agreement  DOUBLE PRECISION;
+ALTER TABLE verdict ADD COLUMN IF NOT EXISTS walk_forward_agreement DOUBLE PRECISION;
+-- The two numbers that explain a multiple-testing rejection. Without them the verdict
+-- says "failed" and gives no way to see whether the alpha was weak or the bar was high.
+ALTER TABLE verdict ADD COLUMN IF NOT EXISTS spread_sharpe     DOUBLE PRECISION;
+ALTER TABLE verdict ADD COLUMN IF NOT EXISTS n_trials_charged  DOUBLE PRECISION;
