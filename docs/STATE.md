@@ -35,6 +35,26 @@ real run:
 - Scoring runs across a process pool (measured 4.5x including start-up), runs checkpoint
   every cycle, and each cycle seeds from the library so repeated runs compound.
 
+## How to run it
+```bash
+# Search. Stops a cycle once it converges, then restarts from a fresh population.
+python -m research.runner --cycles 50 --generations 15 --population 120 --patience 4
+
+# Look at what it found.
+python -m library.show                 # top candidates by search fitness
+python -m library.show --accepted      # those that cleared validation
+python -m library.show --rejections    # which gate stopped the rest
+python -m library.show --alpha 167b5e  # everything known about one alpha
+```
+A cycle ends early when it stops learning — `patience` generations without improvement,
+or population diversity collapsing. The working population is then discarded and a fresh
+one generated, while the hall of fame persists to the library. That is how the search
+leaves a local optimum without losing what it already found. `--no-restart` continues
+from the converged population instead.
+
+Alphas live in PostgreSQL (`dsl_alpha`). Tests use a separate `dsl_alpha_test` database,
+because the suite truncates.
+
 ## Next
 1. **Run the search properly.** `python -m research.runner --cycles 50 --generations 10
    --population 120`. This is the first configuration where acceptance is achievable.

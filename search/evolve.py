@@ -87,6 +87,13 @@ class EvolutionResult:
     history: pd.DataFrame = field(default_factory=pd.DataFrame)
     trials: int = 0
     cache_hits: int = 0
+    #: Why the cycle ended: "generations", "stagnated" or "collapsed".
+    stopped_because: str = "generations"
+    generations_run: int = 0
+
+    @property
+    def converged(self) -> bool:
+        return self.stopped_because != "generations"
 
     def table(self, top: int = 10) -> pd.DataFrame:
         rows = [
@@ -128,6 +135,25 @@ def shared_fitness(population: list[Individual], crowding_penalty: float) -> lis
     return shared
 
 
+def population_diversity(population: list[Individual]) -> float:
+    """Mean pairwise dissimilarity of the population, from 0 (identical) to 1.
+
+    Sampled rather than exhaustive: a full pairwise comparison is quadratic in the
+    population and this only needs to be accurate enough to notice a collapse.
+    """
+    prints = [i.fitness.fingerprint for i in population if i.fitness.fingerprint is not None]
+    if len(prints) < 2:
+        return 1.0
+    step = max(1, len(prints) // 16)
+    sample = prints[::step]
+    pairs = [
+        similarity(sample[a], sample[b])
+        for a in range(len(sample))
+        for b in range(a + 1, len(sample))
+    ]
+    return 1.0 - float(np.mean(pairs)) if pairs else 1.0
+
+
 def tournament(
     population: list[Individual],
     rng: np.random.Generator,
@@ -163,6 +189,8 @@ def evolve(
     evaluator=None,
     seed_population: list[Expr] | None = None,
     on_generation=None,
+    patience: int | None = None,
+    min_diversity: float = 0.05,
 ) -> EvolutionResult:
     """Search expression space for alphas, scoring only on `ctx`.
 
@@ -175,6 +203,13 @@ def evolve(
     than from noise, so successive runs compound instead of each beginning again.
     `on_generation` is called after every generation with the result so far, for
     checkpointing a run that may last hours.
+
+    The cycle stops early when it has stopped learning: `patience` generations without
+    the best fitness improving, or the population's diversity falling below
+    `min_diversity`. Both mean the same thing in practice — the search is refining one
+    idea rather than exploring — and continuing simply burns evaluations. The caller can
+    then restart from a fresh population, which is how a genetic search escapes a local
+    optimum it has settled into.
     """
     rng = np.random.default_rng(seed)
     fwd = forward_returns(ctx.panels["close"], horizon)
@@ -212,6 +247,10 @@ def evolve(
     population = score_batch(starting)
     hall: dict[str, Individual] = {}
     rows = []
+    stopped_because = "generations"
+    best_so_far = -np.inf
+    stagnant_for = 0
+    generation = 0
 
     for generation in range(generations):
         population.sort(key=lambda ind: ind.value, reverse=True)
@@ -220,15 +259,36 @@ def evolve(
                 hall[canonical(ind.expr)] = ind
 
         viable = [ind for ind in population if ind.fitness.viable]
+        diversity = population_diversity(population)
         rows.append(
             {
                 "generation": generation,
                 "best": population[0].value,
                 "median": float(np.median([i.value for i in viable])) if viable else np.nan,
                 "viable": len(viable),
+                "diversity": diversity,
                 "distinct_tried": cache.trials,
             }
         )
+
+        if population[0].value > best_so_far + 1e-9:
+            best_so_far = population[0].value
+            stagnant_for = 0
+        else:
+            stagnant_for += 1
+
+        if patience is not None and stagnant_for >= patience:
+            stopped_because = "stagnated"
+        elif diversity < min_diversity:
+            stopped_because = "collapsed"
+        if stopped_because != "generations":
+            if verbose:
+                print(
+                    f"  stopping: {stopped_because} "
+                    f"(no gain for {stagnant_for} gens, diversity {diversity:.3f})",
+                    flush=True,
+                )
+            break
         if verbose:
             print(
                 f"gen {generation:3d}  best={population[0].value:+.4f}  "
@@ -262,13 +322,21 @@ def evolve(
         if ind.fitness.viable:
             hall[canonical(ind.expr)] = ind
 
-    return _result(hall, rows, cache)
+    return _result(hall, rows, cache, stopped_because, generation + 1)
 
 
-def _result(hall: dict, rows: list, cache: FitnessCache) -> EvolutionResult:
+def _result(
+    hall: dict,
+    rows: list,
+    cache: FitnessCache,
+    stopped_because: str = "generations",
+    generations_run: int = 0,
+) -> EvolutionResult:
     return EvolutionResult(
         best=sorted(hall.values(), key=lambda ind: ind.value, reverse=True),
         history=pd.DataFrame(rows).set_index("generation") if rows else pd.DataFrame(),
         trials=cache.trials,
         cache_hits=cache.hits,
+        stopped_because=stopped_because,
+        generations_run=generations_run,
     )

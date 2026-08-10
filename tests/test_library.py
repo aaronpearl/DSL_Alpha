@@ -8,6 +8,8 @@ against "the data" rather than a specific version of it cannot be reproduced, an
 restates history on every corporate action.
 """
 
+import os
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -38,21 +40,27 @@ TABLES = (
 )
 
 
+#: Tests truncate, so they must never touch the working library. Overridable for CI.
+TEST_DSN = os.environ.get("DSL_ALPHA_TEST_DSN", "postgresql:///dsl_alpha_test")
+
+
 @pytest.fixture
 def conn():
-    """A clean library per test.
+    """A clean library per test, in a database reserved for tests.
 
     The store commits inside each `record_*` call, so wrapping a test in a transaction
-    and rolling back isolates nothing — the rows are already durable. Truncating up
-    front is what actually gives each test an empty database.
+    and rolling back isolates nothing — the rows are already durable. Truncating is what
+    actually gives each test an empty database, which is exactly why this must point at
+    a separate database: pointed at the working library, running the suite would destroy
+    every alpha ever found.
     """
     pytest.importorskip("psycopg")
     from library import connect, create_schema
 
     try:
-        connection = connect()
+        connection = connect(TEST_DSN)
     except LibraryError as exc:
-        pytest.skip(f"no PostgreSQL available: {exc}")
+        pytest.skip(f"no PostgreSQL test database available: {exc}")
     try:
         create_schema(connection)
         connection.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
@@ -260,3 +268,15 @@ def test_a_search_run_records_its_trial_count(conn):
     assert row["distinct_trials"] == 4321
     stored = conn.execute("SELECT count(*) AS n FROM search_result").fetchone()["n"]
     assert stored == 1
+
+
+def test_tests_never_point_at_the_working_library():
+    """A guard, because the suite truncates.
+
+    Running the tests against the working library would destroy every alpha ever found —
+    which is exactly what happened once before this separation existed.
+    """
+    from library.store import DEFAULT_DSN
+
+    assert TEST_DSN != DEFAULT_DSN
+    assert "test" in TEST_DSN

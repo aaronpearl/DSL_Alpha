@@ -47,6 +47,18 @@ class LoopConfig:
     processes: int | None = None
     #: How many library alphas to seed the next cycle's population with.
     seed_from_library: int = 30
+    #: Generations without improvement before a cycle is declared converged.
+    patience: int = 4
+    #: Population diversity below this also ends a cycle.
+    min_diversity: float = 0.05
+    #: After a cycle converges, restart from a fresh random population instead of
+    #: continuing from the converged one. The hall of fame is kept, so nothing is lost —
+    #: only the working population is discarded, which is how the search leaves a local
+    #: optimum it has settled into.
+    restart_on_convergence: bool = True
+    #: Fraction of a restarted population drawn from the library rather than at random.
+    #: Zero restarts entirely fresh; a little keeps the best ideas in play across restarts.
+    restart_library_fraction: float = 0.1
     train_fraction: float = 0.6
     validation_fraction: float = 0.2
 
@@ -59,6 +71,7 @@ class LoopState:
     best_expression: str = ""
     elapsed_seconds: float = 0.0
     accepted: int = 0
+    restarts: int = 0
     history: list = field(default_factory=list)
 
     def to_json(self) -> str:
@@ -199,6 +212,8 @@ def run_loop(
                 evaluator=evaluator if evaluator_cm is not None else None,
                 seed_population=seeds,
                 verbose=verbose,
+                patience=config.patience,
+                min_diversity=config.min_diversity,
             )
 
             state.cycle += 1
@@ -212,11 +227,27 @@ def run_loop(
                     "cycle": state.cycle,
                     "trials": result.trials,
                     "best": state.best_value,
+                    "stopped": result.stopped_because,
+                    "generations": result.generations_run,
                     "elapsed": round(state.elapsed_seconds),
                 }
             )
 
-            population = [ind.expr for ind in result.best[: config.population_size]]
+            if result.converged and config.restart_on_convergence:
+                # Discard the working population, keep the hall of fame. A converged
+                # population only produces variations on what it already found.
+                keep = int(config.population_size * config.restart_library_fraction)
+                population = [ind.expr for ind in result.best[:keep]]
+                state.restarts += 1
+                if verbose:
+                    print(
+                        f"  restarting: {result.stopped_because} after "
+                        f"{result.generations_run} generations; "
+                        f"carrying {len(population)} of the best forward",
+                        flush=True,
+                    )
+            else:
+                population = [ind.expr for ind in result.best[: config.population_size]]
             save_checkpoint(name, state, {}, population, checkpoint_dir)
             if conn is not None:
                 _persist(conn, result, train.index, config, snapshot, full)
@@ -271,6 +302,17 @@ if __name__ == "__main__":
     parser.add_argument("--processes", type=int, default=None)
     parser.add_argument("--name", default="default")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=4,
+        help="generations without improvement before a cycle restarts",
+    )
+    parser.add_argument(
+        "--no-restart",
+        action="store_true",
+        help="continue from the converged population instead of restarting",
+    )
     args = parser.parse_args()
 
     run_loop(
@@ -280,6 +322,8 @@ if __name__ == "__main__":
             population_size=args.population,
             processes=args.processes,
             seed=args.seed,
+            patience=args.patience,
+            restart_on_convergence=not args.no_restart,
         ),
         name=args.name,
     )
