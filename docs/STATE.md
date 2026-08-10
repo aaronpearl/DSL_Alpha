@@ -193,6 +193,23 @@ _Last updated: 2026-08-09_
     cap does not quietly leave the book under-invested.
   - The timing contract is enforced at this layer too: perturbing prices after a cut
     date cannot change any earlier PnL.
+- **Phase 9 — the research loop** (`research/`, `search/parallel.py`, 15 tests). What a
+  multi-hour run needs to be worth running.
+  - **Parallel scoring.** Fitness is the whole cost and is embarrassingly parallel.
+    Expressions cross the process boundary as canonical text; each worker loads the
+    pinned snapshot once at start-up so the panel is never pickled per task. Measured
+    **4.5x on a two-generation run including pool start-up**, approaching the core count
+    once that amortises. Verified to return the *same winner* as sequential — a result
+    found overnight has to be reproducible.
+  - **Checkpointing.** State and population are written every cycle; a resumed run
+    reloads rather than re-scoring. An expression that no longer parses (an operator
+    rename, say) is skipped instead of stranding the run.
+  - **Seeding from the library.** Each cycle starts from the best expressions already
+    stored, so repeated runs compound rather than being repeated samples.
+  - `python -m research.runner --cycles 50 --generations 10 --population 120`.
+  - Note: a spawned pool means any script constructing one must guard `__main__`, or
+    each worker re-imports the caller and the process tree grows without bound.
+
 ## Making the search produce survivors (2026-08-09)
 The pipeline had never accepted an alpha. Two causes, both addressed at the root rather
 than by relaxing a threshold.

@@ -1,0 +1,176 @@
+"""The long-running research loop: snapshots, checkpoints, seeding, parallel scoring.
+
+The load-bearing tests are `test_resuming_restores_the_population` — a crash six hours
+into a run must cost minutes rather than the run — and
+`test_seeding_carries_prior_work_into_the_next_cycle`, which is what makes repeated
+overnight runs accumulate instead of each starting from noise.
+"""
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from dsl import Context, canonical, parse
+from research import LoopConfig, LoopState, load_checkpoint, save_checkpoint
+from research.panels_io import PRICE_FIELDS, latest_snapshot, load_context
+from search import evolve, split_context
+from search.parallel import ParallelEvaluator
+
+
+def write_snapshot(directory, ctx: Context):
+    directory.mkdir(parents=True, exist_ok=True)
+    for field in PRICE_FIELDS:
+        ctx.panels[field].to_parquet(directory / f"{field}.parquet")
+    ctx.sectors.to_parquet(directory / "sectors.parquet")
+    pd.DataFrame(ctx.market).to_parquet(directory / "market.parquet")
+    return directory
+
+
+# --- snapshots ---------------------------------------------------------------
+
+
+def test_snapshot_round_trips(tmp_path, dsl_context):
+    """Workers rebuild the panel from disk; it must come back identical."""
+    snap = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    restored = load_context(snap, min_names_per_sector=dsl_context.min_names_per_sector)
+
+    assert restored.index.equals(dsl_context.index)
+    assert restored.columns.equals(dsl_context.columns)
+    for field in PRICE_FIELDS:
+        pd.testing.assert_frame_equal(restored.panels[field], dsl_context.panels[field])
+    pd.testing.assert_series_equal(restored.market["vix"], dsl_context.market["vix"])
+
+
+def test_latest_snapshot_picks_the_most_recent(tmp_path, dsl_context):
+    write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    write_snapshot(tmp_path / "2026-06-01", dsl_context)
+    assert latest_snapshot(tmp_path).name == "2026-06-01"
+
+
+def test_missing_snapshot_says_how_to_build_one(tmp_path):
+    with pytest.raises(FileNotFoundError, match="build_panels"):
+        latest_snapshot(tmp_path)
+
+
+def test_an_alpha_scores_the_same_from_a_snapshot(tmp_path, dsl_context):
+    """A pinned snapshot must not quietly change what an expression evaluates to."""
+    from dsl import evaluate_alpha
+
+    snap = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    restored = load_context(snap, min_names_per_sector=dsl_context.min_names_per_sector)
+    expr = parse("cs_rank(ts_returns(close, 5))")
+    pd.testing.assert_frame_equal(evaluate_alpha(expr, dsl_context), evaluate_alpha(expr, restored))
+
+
+# --- checkpointing -----------------------------------------------------------
+
+
+def test_resuming_restores_the_population(tmp_path):
+    """A crash six hours in should cost minutes, not the run."""
+    state = LoopState(cycle=4, total_trials=9000, best_value=0.31, best_expression="cs_rank(close)")
+    population = [parse("cs_rank(close)"), parse("ts_mean(volume, 20)")]
+    save_checkpoint("run", state, {}, population, tmp_path)
+
+    restored_state, restored_population = load_checkpoint("run", tmp_path)
+    assert restored_state.cycle == 4
+    assert restored_state.total_trials == 9000
+    assert restored_state.best_value == pytest.approx(0.31)
+    assert [canonical(e) for e in restored_population] == [canonical(e) for e in population]
+
+
+def test_a_fresh_run_starts_clean(tmp_path):
+    state, population = load_checkpoint("never-run", tmp_path)
+    assert state.cycle == 0 and population == []
+
+
+def test_an_unparseable_saved_expression_does_not_block_resume(tmp_path):
+    """A checkpoint written before an operator rename must not strand the run."""
+    save_checkpoint("run", LoopState(cycle=1), {}, [parse("cs_rank(close)")], tmp_path)
+    path = tmp_path / "run_population.json"
+    path.write_text(json.dumps(["cs_rank(close)", "sma(close, 20)"]))  # 'sma' was renamed
+
+    state, population = load_checkpoint("run", tmp_path)
+    assert state.cycle == 1
+    assert [canonical(e) for e in population] == ["cs_rank(close)"]
+
+
+def test_checkpoint_survives_a_round_trip_through_json(tmp_path):
+    state = LoopState(cycle=2, history=[{"cycle": 1, "best": 0.1}])
+    save_checkpoint("run", state, {}, [], tmp_path)
+    assert load_checkpoint("run", tmp_path)[0].history == [{"cycle": 1, "best": 0.1}]
+
+
+# --- seeding -----------------------------------------------------------------
+
+
+def test_seeding_carries_prior_work_into_the_next_cycle(dsl_context):
+    """Without this, ten overnight runs are ten samples rather than progress."""
+    train, _, _ = split_context(dsl_context)
+    seeds = [parse("cs_rank(ts_returns(close, 5))"), parse("cs_rank(neg(ts_returns(close, 20)))")]
+    result = evolve(
+        train, generations=1, population_size=8, seed=1, seed_population=seeds, keep_best=8
+    )
+    found = {canonical(i.expr) for i in result.best}
+    assert found & {canonical(e) for e in seeds}, "seeded expressions must be evaluated"
+
+
+def test_seeding_is_optional(dsl_context):
+    train, _, _ = split_context(dsl_context)
+    result = evolve(train, generations=1, population_size=8, seed=1, seed_population=[])
+    assert result.trials > 0
+
+
+def test_library_seed_is_empty_without_a_connection():
+    from research import library_seed
+
+    assert library_seed(None, 10) == []
+
+
+# --- parallel scoring --------------------------------------------------------
+
+
+def test_evaluator_falls_back_in_process_without_a_pool(tmp_path, dsl_context):
+    """Outside a context manager the evaluator still works, just serially."""
+    import search.parallel as parallel
+
+    train, _, _ = split_context(dsl_context)
+    from backtesting.returns import forward_returns
+
+    parallel._CONTEXT = train
+    parallel._FORWARD = forward_returns(train.panels["close"], 5)
+    parallel._KWARGS = {}
+
+    evaluator = ParallelEvaluator(tmp_path, horizon=5)
+    scored = evaluator.score([parse("cs_rank(close)"), parse("cs_rank(ts_returns(close, 5))")])
+    assert set(scored) == {"cs_rank(close)", "cs_rank(ts_returns(close, 5))"}
+    assert all(np.isfinite(f.value) or f.value == float("-inf") for f in scored.values())
+
+
+def test_evaluator_scores_nothing_for_an_empty_batch(tmp_path):
+    assert ParallelEvaluator(tmp_path).score([]) == {}
+
+
+def test_a_broken_candidate_does_not_kill_the_batch(tmp_path, dsl_context):
+    """One bad expression must not take down a pool mid-run."""
+    import search.parallel as parallel
+
+    train, _, _ = split_context(dsl_context)
+    parallel._CONTEXT = train
+    parallel._FORWARD = None  # forces evaluate_fitness to raise
+    parallel._KWARGS = {}
+
+    scored = ParallelEvaluator(tmp_path).score([parse("cs_rank(close)")])
+    assert scored["cs_rank(close)"].value == float("-inf")
+    assert scored["cs_rank(close)"].rejected
+
+
+# --- config ------------------------------------------------------------------
+
+
+def test_loop_config_defaults_are_sane():
+    config = LoopConfig()
+    assert config.train_fraction + config.validation_fraction < 1.0, "a holdout must remain"
+    assert config.seed_from_library > 0
+    assert config.crowding_penalty > 0

@@ -22,7 +22,9 @@ NAMES_PER_SECTOR = 16
 def make_context(seed: int = 0, n_dates: int = N_DATES, min_names: int = 5) -> Context:
     rng = np.random.default_rng(seed)
     tickers = [f"{s[:3].upper()}{i}" for s in SECTORS for i in range(NAMES_PER_SECTOR)]
-    dates = pd.bdate_range("2020-01-01", periods=n_dates)
+    # freq is dropped deliberately: panels built from vendor data never carry one,
+    # and parquet does not round-trip it.
+    dates = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=n_dates)))
 
     steps = rng.normal(0.0005, 0.02, size=(n_dates, len(tickers)))
     close = pd.DataFrame(100 * np.exp(np.cumsum(steps, axis=0)), index=dates, columns=tickers)
