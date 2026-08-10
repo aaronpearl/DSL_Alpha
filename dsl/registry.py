@@ -72,6 +72,13 @@ class Signature:
     lookback_offset: int = 0
     #: Reject all-scalar argument lists, which fold to a constant and carry no signal.
     require_non_scalar: bool = False
+    #: True for filters that are linear in their input. A composition of linear filters
+    #: is itself a linear filter, so nesting one directly in itself always has a simpler
+    #: equivalent — and because linear filters commute, every permutation of the nested
+    #: windows produces the *same signal* under a different canonical string. Left
+    #: unchecked that multiplies the spellings of one idea and the search mistakes each
+    #: for a discovery.
+    is_linear: bool = False
 
     @property
     def arity(self) -> int:
@@ -89,10 +96,10 @@ _SHIFTING = dict(params=("window",), lookback_offset=0)
 
 _SIGNATURES = [
     # ---- time series, unary: along dates, per asset -------------------------
-    _sig("ts_mean", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_mean", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_ROLLING),
     _sig("ts_std", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
     _sig("ts_rank", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
-    _sig("ts_sum", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_sum", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_ROLLING),
     _sig("ts_product", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
     _sig("ts_min", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
     _sig("ts_max", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
@@ -104,13 +111,13 @@ _SIGNATURES = [
     _sig("ts_skew", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
     _sig("ts_kurt", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
     # Linearly-decaying weighted mean; the paper's decay_linear.
-    _sig("ts_decay_linear", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
+    _sig("ts_decay_linear", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_ROLLING),
     # OLS slope of x against time over the window — a trend measure.
-    _sig("ts_slope", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_ROLLING),
-    _sig("ts_delay", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
+    _sig("ts_slope", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_ROLLING),
+    _sig("ts_delay", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_SHIFTING),
     _sig("ts_returns", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
     # x_t - x_{t-w}; the paper's delta, CLAUDE.md's diff.
-    _sig("ts_delta", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
+    _sig("ts_delta", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_SHIFTING),
     # ---- time series, binary -------------------------------------------------
     # corr(panel, market) is well-formed and useful: a stock's rolling beta-ish
     # relationship to VIX is a regime signal.

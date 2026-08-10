@@ -179,6 +179,37 @@ def diverse_top(
     return (chosen + skipped)[:k]
 
 
+#: Above this, two individuals are carrying the same signal and only the better is worth
+#: a place in the hall of fame.
+DUPLICATE_SIMILARITY = 0.99
+
+
+def remember(hall: dict[str, Individual], individual: Individual) -> None:
+    """Record an individual, unless the hall already holds the same signal.
+
+    The hall feeds the reported top-N, the library and the next cycle's seeds, and it was
+    keyed on canonical text alone — so one signal spelled several ways occupied several
+    slots. Keeping only the better of a duplicate pair is what makes the top of the list
+    a survey of distinct ideas rather than one idea repeated.
+    """
+    key = canonical(individual.expr)
+    if key in hall:
+        if individual.value > hall[key].value:
+            hall[key] = individual
+        return
+
+    fingerprint = individual.fitness.fingerprint
+    if fingerprint is not None:
+        for existing_key, existing in list(hall.items()):
+            if similarity(fingerprint, existing.fitness.fingerprint) < DUPLICATE_SIMILARITY:
+                continue
+            if individual.value > existing.value:
+                del hall[existing_key]
+                break
+            return
+    hall[key] = individual
+
+
 def tournament(
     population: list[Individual],
     rng: np.random.Generator,
@@ -281,7 +312,7 @@ def evolve(
         population.sort(key=lambda ind: ind.value, reverse=True)
         for ind in population[:keep_best]:
             if ind.fitness.viable:
-                hall[canonical(ind.expr)] = ind
+                remember(hall, ind)
 
         viable = [ind for ind in population if ind.fitness.viable]
         diversity = population_diversity(population)
@@ -349,7 +380,7 @@ def evolve(
     population.sort(key=lambda ind: ind.value, reverse=True)
     for ind in population[:keep_best]:
         if ind.fitness.viable:
-            hall[canonical(ind.expr)] = ind
+            remember(hall, ind)
 
     return _result(hall, rows, cache, stopped_because, generation + 1)
 

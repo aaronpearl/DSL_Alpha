@@ -420,3 +420,71 @@ def test_diverse_top_keeps_the_best_first():
         Individual(parse("high"), Fitness(value=0.5, fingerprint=rng.normal(size=256))),
     ]
     assert diverse_top(population, k=2)[0].value == 1.0
+
+
+# --- the hall of fame holds ideas, not spellings ------------------------------
+
+
+def test_the_hall_keeps_only_the_better_of_a_duplicate_signal():
+    """The hall feeds the top-N, the library and the next cycle's seeds.
+
+    Keyed on canonical text alone, one signal spelled several ways occupied several
+    slots — which is what made a top-20 listing read as one idea repeated.
+    """
+    from search import remember
+    from search.fitness import Fitness
+
+    fp = np.random.default_rng(0).normal(size=256)
+    hall: dict = {}
+    remember(hall, Individual(parse("ts_mean(close, 5)"), Fitness(value=0.5, fingerprint=fp)))
+    remember(hall, Individual(parse("ts_mean(high, 5)"), Fitness(value=0.9, fingerprint=fp)))
+
+    assert len(hall) == 1, "two spellings of one signal must not both be kept"
+    assert next(iter(hall)) == "ts_mean(high, 5)", "the better one survives"
+
+
+def test_the_hall_keeps_a_weaker_duplicate_out():
+    from search import remember
+    from search.fitness import Fitness
+
+    fp = np.random.default_rng(0).normal(size=256)
+    hall: dict = {}
+    remember(hall, Individual(parse("ts_mean(close, 5)"), Fitness(value=0.9, fingerprint=fp)))
+    remember(hall, Individual(parse("ts_mean(high, 5)"), Fitness(value=0.2, fingerprint=fp)))
+    assert list(hall) == ["ts_mean(close, 5)"]
+
+
+def test_the_hall_keeps_genuinely_distinct_signals():
+    from search import remember
+    from search.fitness import Fitness
+
+    rng = np.random.default_rng(0)
+    hall: dict = {}
+    remember(hall, Individual(parse("close"), Fitness(value=0.5, fingerprint=rng.normal(size=256))))
+    remember(hall, Individual(parse("high"), Fitness(value=0.4, fingerprint=rng.normal(size=256))))
+    assert len(hall) == 2
+
+
+def test_the_hall_upgrades_an_entry_seen_again_with_a_better_score():
+    from search import remember
+    from search.fitness import Fitness
+
+    fp = np.random.default_rng(0).normal(size=256)
+    hall: dict = {}
+    remember(hall, Individual(parse("close"), Fitness(value=0.2, fingerprint=fp)))
+    remember(hall, Individual(parse("close"), Fitness(value=0.8, fingerprint=fp)))
+    assert len(hall) == 1 and hall["close"].value == 0.8
+
+
+def test_the_search_never_builds_a_self_nested_linear_operator():
+    """The construction rule is the enforcement; generation just retries around it."""
+    import re
+
+    from search import random_alpha
+
+    rng = np.random.default_rng(0)
+    linear = ("ts_slope", "ts_mean", "ts_sum", "ts_delta", "ts_delay", "ts_decay_linear")
+    for _ in range(500):
+        text = canonical(random_alpha(rng, max_depth=4))
+        for name in linear:
+            assert not re.search(rf"{name}\(\s*{name}\(", text), text
