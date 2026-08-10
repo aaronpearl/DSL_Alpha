@@ -27,6 +27,8 @@ import pandas as pd
 from backtesting.metrics import alpha_correlation
 from dsl import Context, evaluate_alpha, parse
 
+from .progress import Progress
+
 #: Above this absolute rank correlation, two alphas are the same idea.
 DEFAULT_THRESHOLD = 0.8
 
@@ -84,6 +86,7 @@ def prune_correlated(
     threshold: float = DEFAULT_THRESHOLD,
     limit: int = 500,
     apply: bool = True,
+    show_progress: bool = False,
 ) -> PruneReport:
     """Mark every alpha too similar to a better one already kept.
 
@@ -98,8 +101,13 @@ def prune_correlated(
 
     kept: list[tuple[str, pd.DataFrame]] = []
     superseded: list[dict] = []
+    # Each candidate is evaluated against the whole panel and compared with everything
+    # kept so far, so this is slow enough to be worth reporting on.
+    bar = Progress(len(frame), label="pruning") if show_progress else None
 
-    for row in frame.itertuples():
+    for position, row in enumerate(frame.itertuples(), start=1):
+        if bar is not None:
+            bar.update(position, f"kept {len(kept)}, superseded {len(superseded)}")
         try:
             signal = evaluate_alpha(parse(row.expression), ctx)
         except Exception:  # noqa: BLE001 - an unevaluable alpha is left alone
@@ -123,6 +131,9 @@ def prune_correlated(
                     "correlation": clash[1],
                 }
             )
+
+    if bar is not None:
+        bar.close(f"kept {len(kept)}, superseded {len(superseded)}")
 
     if apply and superseded:
         for entry in superseded:
@@ -155,12 +166,19 @@ def main() -> None:
     parser.add_argument(
         "--dry-run", action="store_true", help="report what would be superseded, change nothing"
     )
+    parser.add_argument("--quiet", action="store_true", help="no progress bar")
     args = parser.parse_args()
 
     conn = connect()
+    print("loading panels...", flush=True)
     ctx = load_context(latest_snapshot())
     report = prune_correlated(
-        conn, ctx, threshold=args.threshold, limit=args.limit, apply=not args.dry_run
+        conn,
+        ctx,
+        threshold=args.threshold,
+        limit=args.limit,
+        apply=not args.dry_run,
+        show_progress=not args.quiet,
     )
     print(("would supersede — " if args.dry_run else "") + report.summary())
     if not report.pairs.empty:
