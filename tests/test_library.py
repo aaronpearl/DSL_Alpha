@@ -361,3 +361,65 @@ def test_pruning_an_empty_library_is_harmless(conn):
 
     ensure_column(conn)
     assert prune_correlated(conn, _corr_context()).superseded == 0
+
+
+# --- resetting ---------------------------------------------------------------
+
+
+def test_reset_empties_every_table(conn):
+    from library import record_alpha, record_snapshot
+    from library.reset import counts, reset_database
+
+    record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    record_alpha(conn, parse("cs_rank(close)"))
+    conn.commit()
+    assert sum(counts(conn).values()) > 0
+
+    reset_database(conn)
+    assert sum(counts(conn).values()) == 0
+
+
+def test_reset_clears_checkpoints_too(tmp_path):
+    """Clearing the database alone resets nothing.
+
+    The next run would resume mid-cycle from its saved population and write those same
+    alphas straight back.
+    """
+    from library.reset import reset_checkpoints
+
+    (tmp_path / "run_state.json").write_text("{}")
+    (tmp_path / "run_population.json").write_text("[]")
+    assert reset_checkpoints(tmp_path) == 2
+    assert not tmp_path.exists()
+
+
+def test_clearing_absent_checkpoints_is_harmless(tmp_path):
+    from library.reset import reset_checkpoints
+
+    assert reset_checkpoints(tmp_path / "never-existed") == 0
+
+
+def test_counts_survive_a_missing_table():
+    """A partially-created schema must still be reportable rather than raising."""
+    from library.reset import counts
+
+    class HalfBuilt:
+        """Answers for one table and raises for the rest, as an old schema would."""
+
+        def execute(self, sql):
+            if "alpha_correlation" in sql:
+                raise RuntimeError("relation does not exist")
+
+            class Result:
+                @staticmethod
+                def fetchone():
+                    return {"n": 7}
+
+            return Result()
+
+        def rollback(self):
+            pass
+
+    reported = counts(HalfBuilt())
+    assert reported["alpha_correlation"] == 0
+    assert reported["alpha"] == 7
