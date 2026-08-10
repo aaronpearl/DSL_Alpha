@@ -76,6 +76,17 @@ the top 100. Three compounding causes, all now addressed:
 - **Library seeds are spread across operator families**, capped at 25% per root operator,
   so the seed set surveys what has worked rather than repeating one lineage.
 
+**Linear operators may not nest directly in themselves.** `ts_slope` is a linear filter,
+so nesting it commutes — `ts_slope(ts_slope(x, 2), 10)` and `ts_slope(ts_slope(x, 10), 2)`
+are the same signal under different canonical strings, which is why some stored pairs
+correlate at exactly 1.000000. Each spelling counted as a separate discovery; 27% of
+`ts_slope` alphas in the library were nested forms of one another. `ts_mean`, `ts_sum`,
+`ts_delta`, `ts_delay` and `ts_decay_linear` share the property, so all six are marked
+`is_linear` and rejected at construction. Only a *direct* self-nest is blocked —
+`ts_slope(ts_mean(x, 5), 20)` remains reachable, and normalising indirect compositions
+away would need algebra. The hall of fame also now dedups by signal fingerprint, so one
+idea cannot occupy several slots in the reported top-N.
+
 Worth being clear that `ts_slope` was not winning through a bug: it genuinely scored
 higher on |ICIR| (0.094 against 0.073) and monotonicity, and turnover explained only
 0.0036 of a 0.0232 fitness gap. The problem was that the search never explored widely

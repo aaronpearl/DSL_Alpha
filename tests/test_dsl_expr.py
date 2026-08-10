@@ -2,7 +2,18 @@
 
 import pytest
 
-from dsl import Const, Feature, Op, Type, TypeError_, canonical, expr_hash, max_lookback, size
+from dsl import (
+    Const,
+    Feature,
+    Op,
+    Type,
+    TypeError_,
+    canonical,
+    expr_hash,
+    max_lookback,
+    parse,
+    size,
+)
 
 CLOSE = Feature("close")
 VOLUME = Feature("volume")
@@ -334,3 +345,41 @@ def test_ts_delta_consumes_full_window_like_delay():
 def test_bivariate_lookback_counts_the_window_once():
     expr = Op("ts_corr", (CLOSE, VOLUME), (20,))
     assert max_lookback(expr) == 19
+
+
+# --- linear operators may not nest in themselves ------------------------------
+
+
+@pytest.mark.parametrize(
+    "name", ["ts_slope", "ts_mean", "ts_sum", "ts_delta", "ts_delay", "ts_decay_linear"]
+)
+def test_a_linear_operator_cannot_nest_directly_in_itself(name):
+    """These commute, so every ordering of the windows is one signal under many names.
+
+    Verified directly before the rule existed:
+        ts_slope(ts_slope(x, 2), 10) == ts_slope(ts_slope(x, 10), 2)
+    Each spelling was counted as a separate discovery, and 27% of the ts_slope alphas in
+    the library were nested forms of each other.
+    """
+    inner = Op(name, (CLOSE,), (5,))
+    with pytest.raises(TypeError_, match="linear"):
+        Op(name, (inner,), (20,))
+
+
+def test_non_linear_operators_may_still_nest():
+    """ts_rank does not commute, so nesting it is a genuinely different filter."""
+    assert Op("ts_rank", (Op("ts_rank", (CLOSE,), (3,)),), (7,)).type is Type.PANEL
+    assert Op("ts_zscore", (Op("ts_zscore", (CLOSE,), (5,)),), (20,)).type is Type.PANEL
+
+
+def test_linear_operators_may_nest_through_something_else():
+    """Only a *direct* self-nest is redundant; mixed compositions stay reachable."""
+    assert canonical(parse("ts_slope(ts_mean(close, 5), 20)")) == "ts_slope(ts_mean(close, 5), 20)"
+    assert canonical(parse("ts_slope(ts_rank(high, 5), 60)")) == "ts_slope(ts_rank(high, 5), 60)"
+    # Indirect self-nesting is still allowed: normalising it away would need algebra.
+    assert parse("ts_slope(ts_rank(ts_slope(close, 5), 10), 20)").type is Type.PANEL
+
+
+def test_different_linear_operators_may_nest():
+    assert parse("ts_mean(ts_slope(close, 20), 5)").type is Type.PANEL
+    assert parse("ts_sum(ts_delta(close, 3), 10)").type is Type.PANEL

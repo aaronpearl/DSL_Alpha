@@ -86,6 +86,15 @@ class Op:
                 f"{self.name} needs at least one non-scalar argument; "
                 "an all-scalar expression folds to a constant and carries no signal"
             )
+        if sig.is_linear and any(
+            isinstance(child, Op) and child.name == self.name for child in self.children
+        ):
+            raise TypeError_(
+                f"{self.name} is linear, so nesting it directly in itself is redundant: "
+                "the composition is another linear filter with a simpler form, and "
+                "because linear filters commute every ordering of the windows produces "
+                "the same signal under a different name"
+            )
 
         if sig.returns is ReturnRule.SAME_AS_FIRST:
             rtype = arg_types[0]
