@@ -9,3 +9,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .claude/settings.local.json
+
+# Ad-hoc source dumps and scratch output
+combined_output.txt
+*_output.txt
