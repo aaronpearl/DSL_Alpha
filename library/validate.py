@@ -30,15 +30,17 @@ from __future__ import annotations
 import argparse
 import warnings
 
+import numpy as np
 import pandas as pd
 
-from backtesting.metrics import ic_summary, rank_ic
+from backtesting.metrics import ic_summary, rank_ic, sharpe
 from backtesting.returns import forward_returns
 from dsl import Context, evaluate_alpha, parse
 from search.evolve import split_context
+from validation.attribution import alpha_returns
 from validation.factors import fetch_factors
-from validation.pipeline import Thresholds, validate
-from validation.redundancy import pca_report
+from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, validate
+from validation.redundancy import PCAReport, effective_trials, pca_report
 
 from .progress import Progress
 from .store import connect, create_schema, record_evaluation, record_snapshot, record_verdict
@@ -50,11 +52,17 @@ PCA_SAMPLE = 80
 
 
 def candidates(conn, limit: int) -> pd.DataFrame:
-    """Live alphas, strongest first by the only evidence available before validation."""
+    """Live alphas, strongest first by the only evidence available before validation.
+
+    `in_sample_ic` comes along because the orientation of the alpha has to be decided on
+    data the search already saw. Choosing it out of sample would be a free sign flip
+    granted on the test segment.
+    """
     return pd.DataFrame(
         conn.execute(
             """
-            SELECT a.alpha_hash, a.expression, max(r.fitness) AS fitness
+            SELECT a.alpha_hash, a.expression, max(r.fitness) AS fitness,
+                   avg(r.ic_mean) AS in_sample_ic
             FROM alpha a JOIN search_result r USING (alpha_hash)
             WHERE a.superseded_by IS NULL
             GROUP BY a.alpha_hash, a.expression
@@ -67,13 +75,49 @@ def candidates(conn, limit: int) -> pd.DataFrame:
 
 
 def total_trials(conn) -> int:
-    """Every distinct candidate every search examined — what the DSR is charged against.
+    """Every distinct candidate every search examined, across all runs.
 
-    Not the number of alphas stored. The library keeps the winners; the multiple-testing
-    correction has to know how many draws they were the best of.
+    Reported as a cross-check rather than charged. See `charged_trials` below for what
+    the multiple-testing gate actually uses and why the two differ.
     """
     row = conn.execute("SELECT coalesce(sum(distinct_trials), 0) AS n FROM search_run").fetchone()
     return int(row["n"])
+
+
+def charged_trials(n_tested: int, population: PCAReport) -> float:
+    """How many independent hypotheses this segment has actually been asked.
+
+    Not the search's trial count. Those trials were spent on the *training* segment, and
+    selecting on training data consumes no degrees of freedom on a segment the search
+    never loaded. What inflates results here is the number of candidates scored *here* —
+    discounted, as always, by how much they repeat one another.
+
+    Charging the search's count instead was costing roughly an order of magnitude: 9,964
+    raw trials discounted to 1,625, against 300 tested that span maybe a few dozen
+    independent ideas. The bar moved from ~2.0 annualised Sharpe to ~1.5.
+    """
+    return effective_trials(max(n_tested, 1), population)
+
+
+def population_sharpe_dispersion(returns: list[pd.Series]) -> float | None:
+    """Measured spread of per-period Sharpe ratios across the tested population.
+
+    This is the quantity the deflated Sharpe ratio actually asks for. Left unset it
+    falls back to the null sampling error of a single Sharpe estimate, which describes
+    a different population — one draw's noise, rather than the observed spread of the
+    draws we made.
+    """
+    scores = []
+    for series in returns:
+        n = int(series.notna().sum())
+        if n < 3:
+            continue
+        value = sharpe(series) / np.sqrt(252)
+        if np.isfinite(value):
+            scores.append(value)
+    if len(scores) < 3:
+        return None
+    return float(np.std(scores, ddof=1))
 
 
 def _metrics(expr, ctx: Context, horizon: int) -> dict:
@@ -95,7 +139,7 @@ def validate_library(
     limit: int = 300,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
-    permutations: int = 200,
+    permutations: int = DEFAULT_PERMUTATIONS,
     factors: pd.DataFrame | None = None,
     show_progress: bool = True,
 ) -> pd.DataFrame:
@@ -115,20 +159,27 @@ def validate_library(
     factors = fetch_factors() if factors is None else factors
     n_trials = total_trials(conn)
 
-    # How much the population repeats itself, which discounts the trial count the
-    # deflated Sharpe gate charges. Estimated on the segment being judged.
+    # Two population statistics, both measured on the segment being judged and both
+    # feeding the multiple-testing gate: how much the candidates repeat one another, and
+    # how widely their Sharpe ratios actually spread.
     sample: dict[str, pd.DataFrame] = {}
+    sample_returns: list[pd.Series] = []
+    daily_fwd = forward_returns(oos.panels["close"], 1)
     bar = Progress(min(len(frame), PCA_SAMPLE), label="pca sample") if show_progress else None
     for position, row in enumerate(frame.head(PCA_SAMPLE).itertuples(), start=1):
         if bar:
             bar.update(position)
         try:
-            sample[row.expression] = evaluate_alpha(parse(row.expression), oos)
+            signal = evaluate_alpha(parse(row.expression), oos)
         except Exception:  # noqa: BLE001 - an unevaluable candidate contributes nothing
             continue
+        sample[row.expression] = signal
+        sample_returns.append(alpha_returns(signal, daily_fwd))
     if bar:
         bar.close()
     population = pca_report(sample)
+    trial_sr_std = population_sharpe_dispersion(sample_returns)
+    charged = charged_trials(len(frame), population)
 
     accepted: dict[str, pd.DataFrame] = {}
     rows: list[dict] = []
@@ -146,12 +197,15 @@ def validate_library(
             expr,
             oos,
             factors,
-            n_trials,
+            # Already discounted for redundancy, so `validate` must not discount again.
+            n_trials=max(int(round(charged)), 1),
             accepted=accepted,
             horizon=horizon,
             thresholds=thresholds,
             permutations=permutations,
-            population=population,
+            population=None,
+            in_sample_ic=getattr(row, "in_sample_ic", None),
+            trial_sr_std=trial_sr_std,
         )
         if verdict.accepted and signal is not None:
             accepted[verdict.expression] = signal
@@ -196,7 +250,7 @@ def main() -> None:
     )
     parser.add_argument("--limit", type=int, default=300, help="how many alphas to validate")
     parser.add_argument("--horizon", type=int, default=5)
-    parser.add_argument("--permutations", type=int, default=200)
+    parser.add_argument("--permutations", type=int, default=DEFAULT_PERMUTATIONS)
     parser.add_argument("--quiet", action="store_true", help="no progress bar")
     args = parser.parse_args()
 

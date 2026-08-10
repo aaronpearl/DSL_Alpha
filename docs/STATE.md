@@ -45,12 +45,23 @@ Two things are worth separating. The alphas really are weak: a median annualised
 Sharpe of 0.23 is not a portfolio. But the bar is also genuinely high, because ten
 thousand trials cost what they cost — that is the correction working, not misfiring.
 
-**An open methodological question.** The 9,964 trials were spent searching the *training*
-segment, and performance is then measured on a segment the search never loaded. Selection
-bias from those trials does not inflate an independent segment; what does is testing 300
-alphas on it. Charging the search's trial count is therefore the conservative reading, and
-charging the 300 would drop the bar to roughly 1.46 annualised. Nothing in the library
-clears either today, so the choice has not yet mattered — but it will.
+**Resolved: what the multiple-testing gate is charged.** The 9,964 trials were spent
+searching the *training* segment, and performance is measured on a segment the search never
+loaded. Selection on training data consumes no degrees of freedom on an independent
+segment; what inflates results there is the number of candidates scored *there*. The gate
+now charges the effective independent count of the tested set, with the search's count kept
+as a reported cross-check.
+
+**Fixed: the orientation leak.** The pipeline chose which way round to trade each alpha
+from its *out-of-sample* IC — a binary degree of freedom taken on the test segment, worth
+roughly a doubling of the trial count and awarded silently. Orientation now comes from the
+in-sample sign, and an alpha whose out-of-sample IC contradicts it is rejected rather than
+turned around. Where no in-sample sign is available the charged trials double.
+
+**Fixed: the seam between segments.** `split_context` cut train/validation/holdout with no
+gap, so a 5-day forward label on the last training date was built from validation prices —
+the search could see, through its own target, data it was supposed to be blind to.
+Segments are now purged by the label horizon.
 
 Earlier changes aimed at the same gap, still untested by a real run:
 - Multiple-testing correction now charges *effective* trials rather than raw ones, since a

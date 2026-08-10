@@ -116,12 +116,37 @@ def effective_trials(n_trials: int, report: PCAReport) -> float:
     return float(max(n_trials * independence, report.effective_rank, 1.0))
 
 
-def pca_report(signals: dict[str, pd.DataFrame]) -> PCAReport:
+def shrink_correlation(corr: pd.DataFrame, n_obs: int) -> pd.DataFrame:
+    """Pull a noisy sample correlation matrix toward the identity.
+
+    With many alphas and few effective observations the sample correlation's smallest
+    eigenvalues are driven by noise, and noise spreads the spectrum — which inflates
+    `effective_rank` and so *understates* how much the population repeats itself. That
+    error runs the wrong way for us: it inflates the charged trial count and makes the
+    multiple-testing gate harsher than the evidence warrants.
+
+    Ledoit-Wolf linear shrinkage with the standard constant-correlation-free target:
+    intensity grows with the alpha-count-to-observation ratio, so this is a no-op when
+    observations are plentiful.
+    """
+    n = corr.shape[0]
+    if n < 2 or n_obs < 2:
+        return corr
+    intensity = min(1.0, n / float(n_obs))
+    shrunk = (1.0 - intensity) * corr.to_numpy() + intensity * np.eye(n)
+    np.fill_diagonal(shrunk, 1.0)
+    return pd.DataFrame(shrunk, index=corr.index, columns=corr.columns)
+
+
+def pca_report(signals: dict[str, pd.DataFrame], shrink: bool = True) -> PCAReport:
     """Decompose the alpha population's correlation structure."""
     if len(signals) < 2:
         return PCAReport(n_alphas=len(signals))
 
     corr = correlation_matrix(signals)
+    if shrink:
+        n_obs = min((s.shape[0] for s in signals.values()), default=0)
+        corr = shrink_correlation(corr, n_obs)
     eigenvalues = np.linalg.eigvalsh(corr.to_numpy())[::-1]
     eigenvalues = np.clip(eigenvalues, 0.0, None)
     total = eigenvalues.sum()

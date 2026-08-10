@@ -10,6 +10,7 @@ from .redundancy import (
     effective_trials,
     pca_report,
     screen_correlation,
+    shrink_correlation,  # noqa: F401
 )
 
 __all__ = [

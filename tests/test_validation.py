@@ -379,3 +379,164 @@ def test_scaling_never_produces_a_degenerate_window():
 
     for variant in neighbours(parse("ts_mean(close, 2)"), scales=(0.1, 0.2)):
         assert all(p >= MIN_WINDOW for p in variant.params)
+
+
+# --- orientation must not be chosen on the test segment ----------------------
+
+
+def _oos_setup(seed=11, n_dates=900):
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    ctx = make_context(seed=seed, n_dates=n_dates)
+    rng = np.random.default_rng(seed)
+    factors = pd.DataFrame(
+        rng.normal(0, 0.008, (len(ctx.index), 3)),
+        index=ctx.index,
+        columns=["Mkt-RF", "SMB", "HML"],
+    )
+    return ctx, factors
+
+
+def test_orientation_comes_from_the_in_sample_sign():
+    """Flipping the sign to whichever makes the test Sharpe positive is a selection.
+
+    It is one binary degree of freedom chosen on the holdout — mild individually, and
+    exactly the class of decision every other gate in this pipeline exists to prevent.
+    """
+    from validation.pipeline import validate
+
+    ctx, factors = _oos_setup()
+    expr = parse("ts_returns(close, 5)")
+
+    positive, _ = validate(expr, ctx, factors, n_trials=10, in_sample_ic=+0.01, permutations=20)
+    negative, _ = validate(expr, ctx, factors, n_trials=10, in_sample_ic=-0.01, permutations=20)
+    assert positive.orientation == +1.0
+    assert negative.orientation == -1.0
+
+
+def test_an_alpha_that_reverses_out_of_sample_is_rejected_not_flipped():
+    """The old code turned this alpha around and scored it as a success."""
+    from backtesting.metrics import rank_ic
+    from backtesting.returns import forward_returns
+    from dsl import evaluate_alpha
+    from validation.pipeline import validate
+
+    ctx, factors = _oos_setup()
+    expr = parse("ts_returns(close, 5)")
+    oos_ic = rank_ic(evaluate_alpha(expr, ctx), forward_returns(ctx.panels["close"], 5)).mean()
+
+    # Claim the opposite sign in sample, so the out-of-sample result contradicts it.
+    verdict, _ = validate(
+        expr, ctx, factors, n_trials=10, in_sample_ic=-np.sign(oos_ic), permutations=20
+    )
+    assert verdict.rejected_by == "sign flipped out of sample"
+    assert not verdict.accepted
+    assert not verdict.sign_agrees
+
+
+def test_orienting_without_an_in_sample_sign_costs_double_the_trials():
+    """If the flip is taken on the test segment anyway, it has to be charged for."""
+    from validation.pipeline import validate
+
+    ctx, factors = _oos_setup()
+    expr = parse("ts_returns(close, 5)")
+    priced, _ = validate(expr, ctx, factors, n_trials=100, in_sample_ic=None, permutations=20)
+    known, _ = validate(expr, ctx, factors, n_trials=100, in_sample_ic=+0.01, permutations=20)
+    assert priced.n_trials_charged == pytest.approx(2 * known.n_trials_charged)
+
+
+# --- what the multiple-testing gate is charged -------------------------------
+
+
+def test_trials_are_charged_on_the_segment_actually_tested():
+    """Search trials were spent on training data, which costs nothing on a fresh segment.
+
+    What inflates results here is the number of candidates scored *here*, discounted for
+    how much they repeat one another.
+    """
+    from library.validate import charged_trials
+    from validation.redundancy import PCAReport
+
+    independent = PCAReport(
+        explained_variance_ratio=np.full(50, 1 / 50), n_alphas=50, n_components_90=45
+    )
+    assert charged_trials(300, independent) == pytest.approx(300, rel=0.05)
+
+    # A population that is really one idea cannot be charged as 300 hypotheses.
+    ratios = np.array([0.97] + [0.03 / 49] * 49)
+    redundant = PCAReport(explained_variance_ratio=ratios, n_alphas=50, n_components_90=1)
+    assert charged_trials(300, redundant) < 60
+
+
+def test_sharpe_dispersion_is_measured_not_assumed():
+    """The deflated Sharpe wants the spread of Sharpes across trials, which we can see."""
+    from library.validate import population_sharpe_dispersion
+
+    index = pd.bdate_range("2020-01-01", periods=600)
+    rng = np.random.default_rng(0)
+    tight = [pd.Series(rng.normal(0, 0.01, 600), index=index) for _ in range(20)]
+    spread = [pd.Series(rng.normal(m, 0.01, 600), index=index) for m in rng.normal(0, 0.004, 20)]
+
+    assert population_sharpe_dispersion(spread) > population_sharpe_dispersion(tight)
+    assert population_sharpe_dispersion(tight[:1]) is None
+
+
+def test_a_measured_dispersion_changes_the_verdict():
+    """Otherwise passing it through would be decoration."""
+    from backtesting.metrics import deflated_sharpe_ratio
+
+    lenient = deflated_sharpe_ratio(0.06, n_trials=500, n_obs=900, trial_sr_std=0.01)
+    strict = deflated_sharpe_ratio(0.06, n_trials=500, n_obs=900, trial_sr_std=0.05)
+    assert lenient > strict
+
+
+# --- the walk-forward result is now gated on --------------------------------
+
+
+def test_an_alpha_that_cannot_hold_its_sign_across_folds_is_rejected():
+    from validation.pipeline import Thresholds, validate
+
+    ctx, factors = _oos_setup()
+    impossible = Thresholds(min_walk_forward_agreement=1.01)
+    verdict, _ = validate(
+        parse("ts_returns(close, 5)"),
+        ctx,
+        factors,
+        n_trials=2,
+        thresholds=impossible,
+        in_sample_ic=+0.01,
+        permutations=20,
+    )
+    assert verdict.rejected_by in {"unstable across folds", "weak out-of-sample ic"}
+
+
+# --- shrinkage stops noise inflating the independent-idea count -------------
+
+
+def test_shrinkage_pulls_a_noisy_correlation_matrix_toward_the_identity():
+    """Noise spreads the eigenvalue spectrum, which understates redundancy."""
+    from validation.redundancy import shrink_correlation
+
+    rng = np.random.default_rng(0)
+    noise = rng.normal(0, 1, (40, 40))
+    corr = pd.DataFrame(np.corrcoef(noise))
+    shrunk = shrink_correlation(corr, n_obs=45)
+
+    off_diagonal = ~np.eye(40, dtype=bool)
+    assert (
+        np.abs(shrunk.to_numpy()[off_diagonal]).mean()
+        < np.abs(corr.to_numpy()[off_diagonal]).mean()
+    )
+    assert np.allclose(np.diag(shrunk.to_numpy()), 1.0)
+
+
+def test_shrinkage_is_a_no_op_when_observations_are_plentiful():
+    from validation.redundancy import shrink_correlation
+
+    corr = pd.DataFrame([[1.0, 0.5], [0.5, 1.0]])
+    assert shrink_correlation(corr, n_obs=100_000).to_numpy() == pytest.approx(
+        corr.to_numpy(), abs=1e-4
+    )

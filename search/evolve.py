@@ -34,6 +34,10 @@ from .generate import initial_population, random_alpha
 from .operators import crossover, mutate
 
 #: train, validation, holdout. The middle segment exists to absorb threshold tuning.
+#: Dates dropped from the end of each segment so a forward label cannot straddle the
+#: seam. Matches the default 5-day horizon; raise it with the horizon.
+DEFAULT_PURGE = 5
+
 DEFAULT_SPLIT = (0.6, 0.2)
 
 
@@ -46,18 +50,28 @@ def slice_context(ctx: Context, lo: int, hi: int) -> Context:
     )
 
 
-def split_context(ctx: Context, *fractions: float) -> tuple[Context, ...]:
-    """Cut the panel into consecutive date segments.
+def split_context(
+    ctx: Context, *fractions: float, purge: int = DEFAULT_PURGE
+) -> tuple[Context, ...]:
+    """Cut the panel into consecutive date segments, purged at the seams.
 
     Each fraction is the share of the whole panel taken by that segment; the final
     segment takes whatever remains. `split_context(ctx, 0.6, 0.2)` gives train,
     validation and holdout; `split_context(ctx, 0.7)` gives the two-way split.
 
-    Segments are contiguous and ordered, so no later data can leak into an earlier one.
+    Segments are contiguous and ordered, so no later data can leak into an earlier one
+    — but contiguity alone is not enough. A 5-day forward label computed on the last
+    training date is made of prices from the first days of validation, so the search
+    can see, through its own target, data it is supposed to be blind to. `purge` drops
+    that many dates from the end of every segment but the last, which is the same
+    correction `ensemble/cv.py` already applies between folds. It must be at least the
+    label horizon; leaving it at 0 reproduces the old, leaky behaviour.
     """
     fractions = fractions or DEFAULT_SPLIT
     if any(f <= 0 for f in fractions) or sum(fractions) >= 1:
         raise ValueError(f"fractions must be positive and sum to < 1, got {fractions}")
+    if purge < 0:
+        raise ValueError(f"purge must not be negative, got {purge}")
 
     n = len(ctx.index)
     bounds, cursor = [], 0
@@ -68,7 +82,13 @@ def split_context(ctx: Context, *fractions: float) -> tuple[Context, ...]:
         bounds.append((cursor, cut))
         cursor = cut
     bounds.append((cursor, n))
-    return tuple(slice_context(ctx, lo, hi) for lo, hi in bounds)
+
+    # Trim the tail of every segment that is followed by another one. The last segment
+    # runs to the end of the panel, where the labels are NaN anyway.
+    purged = [(lo, hi - purge) for lo, hi in bounds[:-1]] + [bounds[-1]]
+    if any(hi <= lo for lo, hi in purged):
+        raise ValueError(f"purge of {purge} dates leaves a segment empty")
+    return tuple(slice_context(ctx, lo, hi) for lo, hi in purged)
 
 
 @dataclass
@@ -230,11 +250,11 @@ def tournament(
 def evolve(
     ctx: Context,
     generations: int = 20,
-    population_size: int = 80,
+    population_size: int = 2000,
     horizon: int = 5,
-    elite: int = 4,
+    elite: int = 40,
     crossover_rate: float = 0.6,
-    mutation_rate: float = 0.3,
+    mutation_rate: float = 0.45,
     tournament_k: int = 3,
     seed: int = 0,
     max_depth: int = 4,
@@ -353,10 +373,14 @@ def evolve(
             )
 
         selection = shared_fitness(population, crowding_penalty)
+        # Elites must leave room for offspring. A default tuned for a large population
+        # (40 of 2000) would otherwise consume a small one entirely, and a generation
+        # made only of survivors evolves nothing.
+        n_elite = max(1, min(elite, population_size // 4))
         # crowding_penalty == 0 disables diversity pressure everywhere, elites included,
         # so the two cannot silently disagree about whether it is switched on.
         elites = (
-            diverse_top(population, elite) if crowding_penalty > 0 else list(population[:elite])
+            diverse_top(population, n_elite) if crowding_penalty > 0 else list(population[:n_elite])
         )
         offspring_exprs: list[Expr] = []
         while len(elites) + len(offspring_exprs) < population_size:

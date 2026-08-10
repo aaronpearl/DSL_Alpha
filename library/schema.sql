@@ -133,3 +133,8 @@ ALTER TABLE verdict ADD COLUMN IF NOT EXISTS walk_forward_agreement DOUBLE PRECI
 -- says "failed" and gives no way to see whether the alpha was weak or the bar was high.
 ALTER TABLE verdict ADD COLUMN IF NOT EXISTS spread_sharpe     DOUBLE PRECISION;
 ALTER TABLE verdict ADD COLUMN IF NOT EXISTS n_trials_charged  DOUBLE PRECISION;
+-- Which way round the alpha trades, decided in sample, and whether the out-of-sample IC
+-- kept that sign. Storing the orientation is what makes the verdict reproducible.
+ALTER TABLE verdict ADD COLUMN IF NOT EXISTS orientation         DOUBLE PRECISION;
+ALTER TABLE verdict ADD COLUMN IF NOT EXISTS sign_agrees         BOOLEAN;
+ALTER TABLE verdict ADD COLUMN IF NOT EXISTS walk_forward_decay  DOUBLE PRECISION;

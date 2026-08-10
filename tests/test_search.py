@@ -30,7 +30,7 @@ from search import (
     split_context,
     tournament,
 )
-from search.evolve import Individual
+from search.evolve import DEFAULT_PURGE, Individual
 
 
 @pytest.fixture
@@ -165,7 +165,7 @@ def test_fitness_cache_counts_distinct_candidates():
 
 def test_split_context_gives_the_search_no_access_to_the_holdout(dsl_context):
     """Without this, every out-of-sample number downstream is meaningless."""
-    is_ctx, oos_ctx = split_context(dsl_context, 0.7)
+    is_ctx, oos_ctx = split_context(dsl_context, 0.7, purge=0)
     assert len(is_ctx.index) + len(oos_ctx.index) == len(dsl_context.index)
     assert is_ctx.index.max() < oos_ctx.index.min()
     for name, panel in is_ctx.panels.items():
@@ -185,7 +185,8 @@ def test_default_split_is_three_way_and_ordered(dsl_context):
     assert train.index.max() < validation.index.min()
     assert validation.index.max() < holdout.index.min()
     total = len(train.index) + len(validation.index) + len(holdout.index)
-    assert total == len(dsl_context.index)
+    # Two seams, each purged by the label horizon, so the segments no longer tile.
+    assert total == len(dsl_context.index) - 2 * DEFAULT_PURGE
     assert len(train.index) > len(holdout.index), "most history should go to the search"
 
 
@@ -556,3 +557,63 @@ def test_the_search_never_builds_a_pointless_self_nest():
         text = canonical(random_alpha(rng, max_depth=4))
         for name in names:
             assert not re.search(rf"{name}\(\s*{name}\(", text), text
+
+
+# --- purging the seams -------------------------------------------------------
+
+
+def test_the_seam_is_purged_by_the_label_horizon(dsl_context):
+    """A forward label on the last training date is built from validation prices.
+
+    Contiguity stops data flowing backwards through the panel, but not through the
+    target. Without a purge the search sees, via its own labels, the first `horizon`
+    days of the segment it is supposed to be blind to.
+    """
+    horizon = 5
+    train, validation, _ = split_context(dsl_context, purge=horizon)
+
+    gap = validation.index.min() - train.index.max()
+    assert gap.days >= horizon, "the label window must not straddle the seam"
+
+    unpurged, _, _ = split_context(dsl_context, purge=0)
+    assert len(train.index) == len(unpurged.index) - horizon
+
+
+def test_purging_drops_dates_from_every_segment_but_the_last(dsl_context):
+    """The final segment runs to the end of the panel, where labels are NaN anyway."""
+    purged = split_context(dsl_context, purge=5)
+    unpurged = split_context(dsl_context, purge=0)
+    assert [len(s.index) for s in purged[:-1]] == [len(s.index) - 5 for s in unpurged[:-1]]
+    assert len(purged[-1].index) == len(unpurged[-1].index)
+
+
+def test_the_default_purge_matches_the_default_horizon():
+    """A purge shorter than the label horizon leaks a little, which is the worst kind."""
+    from search.evolve import DEFAULT_PURGE
+
+    assert DEFAULT_PURGE == 5
+
+
+def test_an_impossible_purge_is_refused(dsl_context):
+    with pytest.raises(ValueError, match="purge"):
+        split_context(dsl_context, 0.6, 0.2, purge=10_000)
+    with pytest.raises(ValueError, match="purge"):
+        split_context(dsl_context, purge=-1)
+
+
+def test_elites_never_consume_the_whole_population():
+    """A default tuned for a large population must not sterilise a small one.
+
+    With `elite` at or above `population_size` every survivor is an elite, no offspring
+    are produced, and the generation loop stops evolving while still reporting progress.
+    """
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    result = evolve(
+        make_context(seed=3, n_dates=400), generations=3, population_size=12, elite=40, seed=1
+    )
+    assert result.trials > 12, "offspring must still be generated"
+    assert result.cache_hits >= 0

@@ -237,8 +237,10 @@ def record_verdict(
             (alpha_hash, snapshot_id, run_id, accepted, rejected_by, n_trials, oos_icir,
              deflated_sharpe, permutation_p, alpha_tstat, factor_r2, dominant_factor,
              max_correlation, notes, window_retention, window_sign_agreement,
-             walk_forward_agreement, spread_sharpe, n_trials_charged)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             walk_forward_agreement, spread_sharpe, n_trials_charged,
+             orientation, sign_agrees, walk_forward_decay)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id) DO UPDATE SET
             accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
             n_trials = EXCLUDED.n_trials,
@@ -250,7 +252,9 @@ def record_verdict(
             window_sign_agreement = EXCLUDED.window_sign_agreement,
             walk_forward_agreement = EXCLUDED.walk_forward_agreement,
             spread_sharpe = EXCLUDED.spread_sharpe,
-            n_trials_charged = EXCLUDED.n_trials_charged
+            n_trials_charged = EXCLUDED.n_trials_charged,
+            orientation = EXCLUDED.orientation, sign_agrees = EXCLUDED.sign_agrees,
+            walk_forward_decay = EXCLUDED.walk_forward_decay
         """,
         (
             alpha_hash,
@@ -272,6 +276,9 @@ def record_verdict(
             _f(getattr(verdict, "walk_forward_agreement", None)),
             _f(getattr(verdict, "spread_sharpe", None)),
             _f(getattr(verdict, "n_trials_charged", None)),
+            _f(getattr(verdict, "orientation", None)),
+            getattr(verdict, "sign_agrees", None),
+            _f(getattr(verdict, "walk_forward_decay", None)),
         ),
     )
     conn.commit()

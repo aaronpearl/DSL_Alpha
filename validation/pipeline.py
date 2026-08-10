@@ -38,6 +38,10 @@ from .factors import align_factors
 from .redundancy import PCAReport, RedundancyReport, effective_trials, screen_correlation
 from .sensitivity import SensitivityReport, window_sensitivity
 
+#: Permutation iterations. 200 resolves a p-value only to about 0.005, which cannot
+#: separate p=0.04 from p=0.06 — the range where the decision actually sits.
+DEFAULT_PERMUTATIONS = 1000
+
 
 @dataclass
 class Thresholds:
@@ -52,6 +56,9 @@ class Thresholds:
     min_window_retention: float = 0.5
     #: Share of neighbours that must still predict in the same direction.
     min_sign_agreement: float = 0.6
+    #: Share of walk-forward folds whose out-of-sample IC must keep the in-sample sign.
+    #: Computed but never gated on until now, which wasted the measurement.
+    min_walk_forward_agreement: float = 0.5
 
 
 @dataclass
@@ -69,6 +76,11 @@ class Verdict:
     redundancy: RedundancyReport | None = None
     walk_forward_agreement: float = float("nan")
     sensitivity: SensitivityReport | None = None
+    #: +1 or -1: which way round the alpha is traded, decided in sample.
+    orientation: float = float("nan")
+    #: Whether the out-of-sample IC kept the sign it had in training.
+    sign_agrees: bool = True
+    walk_forward_decay: float = float("nan")
     n_trials_charged: float = float("nan")
     notes: str = ""
 
@@ -95,9 +107,11 @@ def validate(
     accepted: dict[str, pd.DataFrame] | None = None,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
-    permutations: int = 200,
+    permutations: int = DEFAULT_PERMUTATIONS,
     seed: int = 0,
     population: PCAReport | None = None,
+    in_sample_ic: float | None = None,
+    trial_sr_std: float | None = None,
 ) -> tuple[Verdict, pd.DataFrame | None]:
     """Run one candidate through every gate. Returns the verdict and its OOS signal.
 
@@ -105,6 +119,15 @@ def validate(
     supplied, the trial count charged by the multiple-testing gate is discounted to the
     number of genuinely independent draws, because the deflated Sharpe ratio assumes
     independence and a converging search does not deliver it.
+
+    `in_sample_ic` decides which way round the alpha trades. Passing it matters: chosen
+    from the out-of-sample IC instead, the orientation is a decision made on the test
+    segment, and picking whichever sign makes the test Sharpe positive is exactly the
+    selection this pipeline exists to prevent.
+
+    `trial_sr_std` is the measured dispersion of Sharpe ratios across the candidate
+    population, which is what the deflated Sharpe formula asks for. Without it the null
+    sampling error stands in, which is a different and generally smaller quantity.
     """
     t = thresholds or Thresholds()
     accepted = accepted or {}
@@ -134,13 +157,34 @@ def validate(
     # The alpha's own long-short return stream, used for both the Sharpe-based
     # multiple-testing gate and the factor regression.
     daily = alpha_returns(signal, forward_returns(close, 1))
-    # Sign-agnostic: the search treats an inverted alpha as equally valuable.
-    oriented = daily if summary["mean"] >= 0 else -daily
+
+    # Which way round to trade it. The search scores abs(icir), so the expression alone
+    # does not say — but the answer has to come from data the search already saw. Taken
+    # from `summary` (the out-of-sample IC) this would be a free flip granted on the
+    # test segment, worth roughly a doubling of the trial count and awarded silently.
+    if in_sample_ic is not None and np.isfinite(in_sample_ic) and in_sample_ic != 0:
+        verdict.orientation = 1.0 if in_sample_ic > 0 else -1.0
+        verdict.sign_agrees = bool(np.sign(summary["mean"]) == np.sign(in_sample_ic))
+        if not verdict.sign_agrees:
+            # The alpha predicts the opposite of what it predicted in training. That is
+            # a failed forecast, not an alpha to be turned around and kept.
+            verdict.rejected_by = "sign flipped out of sample"
+            return verdict, signal
+    else:
+        # No in-sample sign available. Orienting on the test segment spends a binary
+        # degree of freedom, so charge it: the trial count doubles below.
+        verdict.orientation = 1.0 if summary["mean"] >= 0 else -1.0
+        verdict.sign_agrees = True
+        verdict.notes = "oriented out of sample; trials doubled"
+
+    oriented = daily * verdict.orientation
     verdict.spread_sharpe = sharpe(oriented)
 
     charged_trials = (
         effective_trials(n_trials, population) if population is not None else float(n_trials)
     )
+    if in_sample_ic is None:
+        charged_trials *= 2.0  # the orientation was chosen on the test segment
     verdict.n_trials_charged = charged_trials
     verdict.deflated_sharpe = deflated_sharpe_ratio(
         observed_sr=verdict.spread_sharpe / np.sqrt(252),  # per-period, as the formula expects
@@ -148,6 +192,7 @@ def validate(
         n_obs=int(oriented.notna().sum()),
         skew=float(oriented.skew()),
         kurtosis=float(oriented.kurtosis() + 3.0),
+        trial_sr_std=trial_sr_std,
     )
     if not np.isfinite(verdict.deflated_sharpe) or verdict.deflated_sharpe < t.min_deflated_sharpe:
         verdict.rejected_by = "fails multiple-testing correction"
@@ -173,6 +218,12 @@ def validate(
 
     wf = walk_forward(signal, fwd, n_folds=4)
     verdict.walk_forward_agreement = wf.oos_hit_rate
+    verdict.walk_forward_decay = wf.decay_ratio
+    # An alpha that only holds its direction in half its folds is not a forecast.
+    if np.isfinite(wf.oos_hit_rate) and wf.oos_hit_rate < t.min_walk_forward_agreement:
+        verdict.rejected_by = "unstable across folds"
+        verdict.notes = f"sign held in {wf.oos_hit_rate:.0%} of folds"
+        return verdict, signal
 
     verdict.attribution = attribute(oriented, align_factors(factors, oriented.index))
     if verdict.attribution.explained_by_factors(t.min_alpha_tstat):
@@ -213,7 +264,7 @@ def build_library(
     n_trials: int,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
-    permutations: int = 200,
+    permutations: int = DEFAULT_PERMUTATIONS,
     seed: int = 0,
     population: PCAReport | None = None,
 ) -> LibraryResult:
