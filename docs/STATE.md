@@ -49,6 +49,10 @@ python -m library show --alpha 167b5e  # everything known about one alpha
 # Collapse alphas that merely restate one another.
 python -m library prune --dry-run      # see what would be superseded
 python -m library prune --threshold 0.8
+
+# Start over. Clears the database and the run checkpoints together — clearing one
+# without the other does not reset anything.
+python -m library reset
 ```
 A cycle ends early when it stops learning — `patience` generations without improvement,
 or population diversity collapsing. The working population is then discarded and a fresh

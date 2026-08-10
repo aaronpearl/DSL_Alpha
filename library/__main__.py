@@ -22,6 +22,8 @@ def main() -> None:
         from .show import main as run
     elif command == "prune":
         from .prune import main as run
+    elif command == "reset":
+        from .reset import main as run
     else:
         print(f"unknown command {command!r}\n{__doc__}")
         return
