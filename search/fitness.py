@@ -33,7 +33,7 @@ from backtesting.metrics import (
     quantile_turnover,
     rank_ic,
 )
-from dsl import Context, Expr, canonical, evaluate_alpha, size
+from dsl import Context, Expr, Op, canonical, evaluate_alpha, size
 
 #: |ICIR| below this is not worth paying for the quantile terms. A screened candidate
 #: is scored with the worst-case assumptions below, so screening can only ever
@@ -44,6 +44,14 @@ ICIR_SCREEN = 0.02
 MIN_SCORED_DATES = 100
 #: Below this coverage the alpha is defined on too little of the cross-section.
 MIN_COVERAGE = 0.20
+
+#: Root operators whose effect the evaluator's sector-neutral normalisation already
+#: performs. `evaluate_alpha` demeans and L1-normalises within (date, sector), which
+#: subsumes all three exactly — measured byte-identical output with and without them.
+#: They remain useful *inside* a tree, so this is a search rule rather than a language
+#: rule. `cs_rank` is deliberately absent: ranking is non-affine and does change the
+#: signal, even though it rarely improves it.
+NO_OP_ROOTS = frozenset({"cs_zscore", "cs_demean", "cs_scale"})
 
 
 #: Cells sampled from a signal to fingerprint it. Enough to estimate a correlation,
@@ -115,6 +123,10 @@ def evaluate_fitness(
     complexity = size(expr)
     if complexity > max_complexity:
         return Fitness(value=-np.inf, complexity=complexity, rejected="too complex")
+
+    # Structural, so the panel evaluation is never paid for at all.
+    if isinstance(expr, Op) and expr.name in NO_OP_ROOTS:
+        return Fitness(value=-np.inf, complexity=complexity, rejected="redundant root")
 
     try:
         signal = evaluate_alpha(expr, ctx)

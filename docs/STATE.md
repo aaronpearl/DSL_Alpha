@@ -76,13 +76,17 @@ the top 100. Three compounding causes, all now addressed:
 - **Library seeds are spread across operator families**, capped at 25% per root operator,
   so the seed set surveys what has worked rather than repeating one lineage.
 
-**Linear operators may not nest directly in themselves.** `ts_slope` is a linear filter,
+**No operator may nest directly in itself when doing so provably changes nothing.** `ts_slope` is a linear filter,
 so nesting it commutes — `ts_slope(ts_slope(x, 2), 10)` and `ts_slope(ts_slope(x, 10), 2)`
 are the same signal under different canonical strings, which is why some stored pairs
 correlate at exactly 1.000000. Each spelling counted as a separate discovery; 27% of
 `ts_slope` alphas in the library were nested forms of one another. `ts_mean`, `ts_sum`,
 `ts_delta`, `ts_delay` and `ts_decay_linear` share the property, so all six are marked
-`is_linear` and rejected at construction. Only a *direct* self-nest is blocked —
+`is_linear` and rejected at construction. Two further classes were found the same way and
+are rejected on the same grounds: **idempotent** operators, where `f(f(x)) == f(x)` —
+`abs`, `sign`, `cs_rank`, `cs_zscore`, `cs_demean`, `cs_scale` — and **involutions**, where
+`f(f(x)) == x` so the nested pair is a two-node way of writing its own input — `neg`,
+`inverse`. Fourteen operators in total. Only a *direct* self-nest is blocked —
 `ts_slope(ts_mean(x, 5), 20)` remains reachable, and normalising indirect compositions
 away would need algebra. The hall of fame also now dedups by signal fingerprint, so one
 idea cannot occupy several slots in the reported top-N.
@@ -91,6 +95,21 @@ Worth being clear that `ts_slope` was not winning through a bug: it genuinely sc
 higher on |ICIR| (0.094 against 0.073) and monotonicity, and turnover explained only
 0.0036 of a 0.0232 fitness gap. The problem was that the search never explored widely
 enough to find out what else was there.
+
+**Three cross-sectional operators do nothing at the root.** `evaluate_alpha` already
+demeans and L1-normalises every alpha within `(date, sector)`, which subsumes `cs_zscore`,
+`cs_demean` and `cs_scale` exactly — output measured byte-identical with and without them.
+Around 5% of random alphas were rooted in one, each paying a full panel evaluation for zero
+effect; `search/fitness.py` now rejects them structurally, before evaluating, as
+`"redundant root"`. They stay legal and useful *inside* a tree, so this is a search rule
+rather than a language rule.
+
+`cs_rank` is deliberately not in that set: ranking is non-affine and genuinely changes the
+signal (correlation 0.9613 against the bare alpha). It is also not encouraged. Wrapping
+five real alphas in it *lowered* IC in four of five, because it discards the magnitude the
+raw signal carries. The Alpha101 convention of wrapping everything in `rank(...)` exists
+because that framework has no automatic normalisation; ours does, so the convention does
+not carry over.
 
 Correlated alphas are **marked superseded, not deleted**. The deflated Sharpe ratio needs
 the true count of candidates examined; deleting the losers of each comparison would

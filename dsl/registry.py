@@ -79,10 +79,27 @@ class Signature:
     #: unchecked that multiplies the spellings of one idea and the search mistakes each
     #: for a discovery.
     is_linear: bool = False
+    #: True when applying the operator twice is the same as applying it once,
+    #: `f(f(x)) == f(x)`. Ranking a rank, or taking the absolute value of an absolute
+    #: value, changes nothing — so a self-nested form is only a longer spelling.
+    is_idempotent: bool = False
+    #: True when the operator undoes itself, `f(f(x)) == x`. A self-nested pair is not
+    #: merely redundant but a two-node way of writing the input unchanged.
+    is_involution: bool = False
 
     @property
     def arity(self) -> int:
         return len(self.arg_types)
+
+    @property
+    def rejects_self_nesting(self) -> bool:
+        """Whether nesting this operator directly in itself is provably pointless.
+
+        Three different identities, one consequence: the nested form is always
+        reachable more simply, so allowing it only multiplies the spellings of one
+        signal and the search mistakes each for a discovery.
+        """
+        return self.is_linear or self.is_idempotent or self.is_involution
 
 
 def _sig(name: str, arg_types, returns, **kw) -> Signature:
@@ -124,19 +141,19 @@ _SIGNATURES = [
     _sig("ts_corr", [TIME_SERIES] * 2, ReturnRule.BROADCAST, **_ROLLING),
     _sig("ts_cov", [TIME_SERIES] * 2, ReturnRule.BROADCAST, **_ROLLING),
     # ---- cross section: within (date, sector), panel only --------------------
-    _sig("cs_rank", [PANEL_ONLY], Type.PANEL),
-    _sig("cs_zscore", [PANEL_ONLY], Type.PANEL),
-    _sig("cs_demean", [PANEL_ONLY], Type.PANEL),
-    _sig("cs_scale", [PANEL_ONLY], Type.PANEL),
+    _sig("cs_rank", [PANEL_ONLY], Type.PANEL, is_idempotent=True),
+    _sig("cs_zscore", [PANEL_ONLY], Type.PANEL, is_idempotent=True),
+    _sig("cs_demean", [PANEL_ONLY], Type.PANEL, is_idempotent=True),
+    _sig("cs_scale", [PANEL_ONLY], Type.PANEL, is_idempotent=True),
     # Clip to +/- max_std standard deviations within the group.
     _sig("cs_winsorize", [PANEL_ONLY], Type.PANEL, params=("max_std",)),
     # ---- elementwise, unary --------------------------------------------------
-    _sig("abs", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    _sig("abs", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_idempotent=True),
     _sig("log", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
-    _sig("sign", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    _sig("sign", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_idempotent=True),
     _sig("sqrt", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
-    _sig("neg", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
-    _sig("inverse", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
+    _sig("neg", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_involution=True),
+    _sig("inverse", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_involution=True),
     # Soft winsoriser, bounded in (-1, 1).
     _sig("tanh", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
     # sign(x) * |x|**exponent; the paper's signedpower.
