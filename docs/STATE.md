@@ -2,7 +2,7 @@
 _Last updated: 2026-08-09_
 
 All nine phases are built and merged. 441 tests, lint and format clean, CI green.
-`python -m research.runner` is the entry point.
+`python -m research` is the entry point.
 
 ## What exists
 
@@ -35,9 +35,55 @@ real run:
 - Scoring runs across a process pool (measured 4.5x including start-up), runs checkpoint
   every cycle, and each cycle seeds from the library so repeated runs compound.
 
+## How to run it
+```bash
+# Search. Stops a cycle once it converges, then restarts from a fresh population.
+python -m research --cycles 50 --generations 15 --population 120 --patience 4 --random-fraction 0.75
+
+# Look at what it found.
+python -m library show                 # top candidates by search fitness
+python -m library show --accepted      # those that cleared validation
+python -m library show --rejections    # which gate stopped the rest
+python -m library show --alpha 167b5e  # everything known about one alpha
+
+# Collapse alphas that merely restate one another.
+python -m library prune --dry-run      # see what would be superseded
+python -m library prune --threshold 0.8
+```
+A cycle ends early when it stops learning — `patience` generations without improvement,
+or population diversity collapsing. The working population is then discarded and a fresh
+one generated, while the hall of fame persists to the library. That is how the search
+leaves a local optimum without losing what it already found. `--no-restart` continues
+from the converged population instead.
+
+Alphas live in PostgreSQL (`dsl_alpha`). Tests use a separate `dsl_alpha_test` database,
+because the suite truncates.
+
+### Keeping the search broad
+The first long run ended with **49% of 1,460 candidates rooted in `ts_slope`** — 83 of
+the top 100. Three compounding causes, all now addressed:
+- **Seeding was a feedback loop.** Every cycle started from the best-known alphas, which
+  were whatever won last time, so each cycle began inside the same family and confirmed
+  it. `--random-fraction 0.75` now starts three cycles in four from a completely fresh
+  random population; the seeded minority exists to refine what blind search turns up.
+- **Elites were the top k by raw fitness**, which quietly undid the crowding penalty:
+  selection was discouraged from favouring one family while the elites carried it into
+  every following generation regardless. Elites are now chosen for diversity.
+- **Library seeds are spread across operator families**, capped at 25% per root operator,
+  so the seed set surveys what has worked rather than repeating one lineage.
+
+Worth being clear that `ts_slope` was not winning through a bug: it genuinely scored
+higher on |ICIR| (0.094 against 0.073) and monotonicity, and turnover explained only
+0.0036 of a 0.0232 fitness gap. The problem was that the search never explored widely
+enough to find out what else was there.
+
+Correlated alphas are **marked superseded, not deleted**. The deflated Sharpe ratio needs
+the true count of candidates examined; deleting the losers of each comparison would
+shrink that count and make every survivor look more significant than it is.
+
 ## Next
-1. **Run the search properly.** `python -m research.runner --cycles 50 --generations 10
-   --population 120`. This is the first configuration where acceptance is achievable.
+1. **Run the search properly.** `python -m research --cycles 50 --generations 15
+   --population 120 --random-fraction 0.75`. This is the first configuration where acceptance is achievable.
 2. **Push survivors through the pipeline** — validation, library, ensemble, backtest. That
    is the first genuine end-to-end pass and the first net-of-costs number.
 3. **If it still finds nothing**, the remaining lever is the feature set. Only six inputs

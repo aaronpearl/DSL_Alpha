@@ -26,6 +26,7 @@ from search import (
     nodes,
     random_alpha,
     replace_at,
+    similarity,
     split_context,
     tournament,
 )
@@ -367,22 +368,55 @@ def test_crowding_can_be_disabled():
     assert shared_fitness(pop, crowding_penalty=0.0) == [1.0, 0.9]
 
 
-def test_diversity_pressure_widens_the_surviving_population(planted_context):
-    """The measured problem: the search converged onto one idea and stopped improving."""
-    from validation import pca_report
+def test_diverse_elites_do_not_all_come_from_one_family():
+    """Elites were the top k by raw fitness, which quietly undid the crowding penalty.
 
-    is_ctx, _ = split_context(planted_context, 0.7)
-    kwargs = dict(generations=6, population_size=30, seed=21, keep_best=8)
-    converged = evolve(is_ctx, crowding_penalty=0.0, **kwargs)
-    diverse = evolve(is_ctx, crowding_penalty=0.5, **kwargs)
+    Selection was discouraged from favouring one family while the elites carried that
+    family into every following generation anyway. The first long run ended with 49% of
+    1,460 candidates rooted in a single operator.
 
-    from dsl import evaluate_alpha
+    Asserted on the mechanism rather than on the search's emergent diversity: measured
+    over ten seeds, crowding lifts the top-8 effective rank from 1.61 to 1.78 and wins
+    6 times in 10, which is a real effect but far too noisy to assert from one run.
+    """
+    from search import diverse_top
+    from search.fitness import Fitness
 
-    def rank(result):
-        top = result.best[:6]
-        if len(top) < 3:
-            return 0.0
-        sigs = {canonical(i.expr): evaluate_alpha(i.expr, is_ctx) for i in top}
-        return pca_report(sigs).effective_rank
+    rng = np.random.default_rng(0)
+    family = rng.normal(size=256)
+    outsider = rng.normal(size=256)
 
-    assert rank(diverse) >= rank(converged)
+    population = [
+        Individual(parse("close"), Fitness(value=1.00, fingerprint=family)),
+        Individual(parse("high"), Fitness(value=0.99, fingerprint=family + 1e-9)),
+        Individual(parse("low"), Fitness(value=0.98, fingerprint=family + 2e-9)),
+        Individual(parse("volume"), Fitness(value=0.50, fingerprint=outsider)),
+    ]
+    chosen = diverse_top(population, k=2)
+    prints = [i.fitness.fingerprint for i in chosen]
+    assert len(chosen) == 2
+    assert similarity(prints[0], prints[1]) < 0.9, "both elites came from one family"
+
+
+def test_diverse_top_backfills_when_everything_is_alike():
+    """A population with no variety must still fill every elite slot."""
+    from search import diverse_top
+    from search.fitness import Fitness
+
+    fp = np.random.default_rng(0).normal(size=256)
+    population = [
+        Individual(parse("close"), Fitness(value=1.0 - i / 10, fingerprint=fp)) for i in range(5)
+    ]
+    assert len(diverse_top(population, k=3)) == 3
+
+
+def test_diverse_top_keeps_the_best_first():
+    from search import diverse_top
+    from search.fitness import Fitness
+
+    rng = np.random.default_rng(0)
+    population = [
+        Individual(parse("close"), Fitness(value=1.0, fingerprint=rng.normal(size=256))),
+        Individual(parse("high"), Fitness(value=0.5, fingerprint=rng.normal(size=256))),
+    ]
+    assert diverse_top(population, k=2)[0].value == 1.0

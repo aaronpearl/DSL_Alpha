@@ -29,7 +29,11 @@ CREATE TABLE IF NOT EXISTS alpha (
     expression    TEXT        NOT NULL UNIQUE,
     complexity    INTEGER     NOT NULL,
     lookback      INTEGER     NOT NULL,
-    first_seen    TIMESTAMPTZ NOT NULL DEFAULT now()
+    first_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Set when a better, near-identical alpha supersedes this one. Marked rather than
+    -- deleted: the deflated Sharpe ratio needs the true count of candidates examined,
+    -- and removing the losers would make every survivor look more significant than it is.
+    superseded_by TEXT        REFERENCES alpha (alpha_hash)
 );
 
 -- Provenance: which search produced a candidate, and how many others it examined.

@@ -23,6 +23,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from dsl import Expr, canonical, parse
@@ -47,6 +48,25 @@ class LoopConfig:
     processes: int | None = None
     #: How many library alphas to seed the next cycle's population with.
     seed_from_library: int = 30
+    #: Generations without improvement before a cycle is declared converged.
+    patience: int = 4
+    #: Population diversity below this also ends a cycle.
+    min_diversity: float = 0.05
+    #: After a cycle converges, restart from a fresh random population instead of
+    #: continuing from the converged one. The hall of fame is kept, so nothing is lost —
+    #: only the working population is discarded, which is how the search leaves a local
+    #: optimum it has settled into.
+    restart_on_convergence: bool = True
+    #: Fraction of a restarted population drawn from the library rather than at random.
+    #: Zero restarts entirely fresh; a little keeps the best ideas in play across restarts.
+    restart_library_fraction: float = 0.1
+    #: Share of cycles that begin from a completely fresh random population, ignoring
+    #: everything found so far. Seeding every cycle from the best-known alphas is a
+    #: feedback loop: the seeds are whatever won last time, so the next cycle starts
+    #: inside the same family and confirms it. The first long run ended with 49% of all
+    #: candidates rooted in one operator. Most cycles therefore start blind, and the
+    #: minority that are seeded exist to refine what blind search turns up.
+    random_cycle_fraction: float = 0.75
     train_fraction: float = 0.6
     validation_fraction: float = 0.2
 
@@ -59,6 +79,7 @@ class LoopState:
     best_expression: str = ""
     elapsed_seconds: float = 0.0
     accepted: int = 0
+    restarts: int = 0
     history: list = field(default_factory=list)
 
     def to_json(self) -> str:
@@ -108,11 +129,17 @@ def load_checkpoint(name: str, directory: Path = CHECKPOINT_DIR) -> tuple[LoopSt
     return state, population
 
 
-def library_seed(conn, limit: int) -> list[Expr]:
-    """Best expressions the library already holds, as a starting population.
+#: No more than this share of seeds may share a root operator.
+MAX_SEED_SHARE_PER_OPERATOR = 0.25
 
-    Accepted alphas first, then the strongest search results. Seeding from prior work is
-    what makes a second run better than the first rather than merely another sample.
+
+def library_seed(conn, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATOR) -> list[Expr]:
+    """Best expressions the library holds, spread across operator families.
+
+    Taking the top `limit` by fitness returns one family: the strongest candidates are
+    near-duplicates of each other by construction, since that is what a converging
+    search produces. Capping how many seeds may share a root operator turns the seed set
+    into a survey of what has worked rather than a single lineage repeated.
     """
     if conn is None or limit <= 0:
         return []
@@ -122,19 +149,30 @@ def library_seed(conn, limit: int) -> list[Expr]:
         FROM alpha a
         LEFT JOIN verdict v USING (alpha_hash)
         LEFT JOIN search_result r USING (alpha_hash)
+        WHERE a.superseded_by IS NULL
         GROUP BY a.expression
         ORDER BY bool_or(coalesce(v.accepted, false)) DESC,
                  max(coalesce(r.fitness, -1e9)) DESC
         LIMIT %s
         """,
-        (limit,),
+        (limit * 20,),
     ).fetchall()
-    seeds = []
+
+    cap = max(1, int(limit * max_share))
+    per_family: dict[str, int] = {}
+    seeds: list[Expr] = []
     for row in rows:
+        if len(seeds) >= limit:
+            break
+        text = row["expression"]
+        family = text.split("(")[0]
+        if per_family.get(family, 0) >= cap:
+            continue
         try:
-            seeds.append(parse(row["expression"]))
+            seeds.append(parse(text))
         except Exception:  # noqa: BLE001 - the library may predate an operator rename
             continue
+        per_family[family] = per_family.get(family, 0) + 1
     return seeds
 
 
@@ -185,8 +223,14 @@ def run_loop(
 
     started = time.time()
     with evaluator_cm if evaluator_cm is not None else _NullContext() as evaluator:
+        rng = np.random.default_rng(config.seed)
         while state.cycle < config.cycles:
-            seeds = population or library_seed(conn, config.seed_from_library)
+            # Most cycles start blind. A seeded minority refines what blind search finds.
+            explore = rng.random() < config.random_cycle_fraction
+            seeds = [] if explore else (population or library_seed(conn, config.seed_from_library))
+            if verbose:
+                mode = "fresh random" if explore else f"seeded ({len(seeds)})"
+                print(f"\ncycle {state.cycle + 1}/{config.cycles}  start: {mode}", flush=True)
             result = evolve(
                 train,
                 generations=config.generations_per_cycle,
@@ -199,6 +243,8 @@ def run_loop(
                 evaluator=evaluator if evaluator_cm is not None else None,
                 seed_population=seeds,
                 verbose=verbose,
+                patience=config.patience,
+                min_diversity=config.min_diversity,
             )
 
             state.cycle += 1
@@ -212,11 +258,27 @@ def run_loop(
                     "cycle": state.cycle,
                     "trials": result.trials,
                     "best": state.best_value,
+                    "stopped": result.stopped_because,
+                    "generations": result.generations_run,
                     "elapsed": round(state.elapsed_seconds),
                 }
             )
 
-            population = [ind.expr for ind in result.best[: config.population_size]]
+            if result.converged and config.restart_on_convergence:
+                # Discard the working population, keep the hall of fame. A converged
+                # population only produces variations on what it already found.
+                keep = int(config.population_size * config.restart_library_fraction)
+                population = [ind.expr for ind in result.best[:keep]]
+                state.restarts += 1
+                if verbose:
+                    print(
+                        f"  restarting: {result.stopped_because} after "
+                        f"{result.generations_run} generations; "
+                        f"carrying {len(population)} of the best forward",
+                        flush=True,
+                    )
+            else:
+                population = [ind.expr for ind in result.best[: config.population_size]]
             save_checkpoint(name, state, {}, population, checkpoint_dir)
             if conn is not None:
                 _persist(conn, result, train.index, config, snapshot, full)
@@ -259,27 +321,3 @@ class _NullContext:
 
     def __exit__(self, *exc):
         return False
-
-
-if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Run the alpha research loop.")
-    parser.add_argument("--cycles", type=int, default=20)
-    parser.add_argument("--generations", type=int, default=10)
-    parser.add_argument("--population", type=int, default=120)
-    parser.add_argument("--processes", type=int, default=None)
-    parser.add_argument("--name", default="default")
-    parser.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args()
-
-    run_loop(
-        LoopConfig(
-            cycles=args.cycles,
-            generations_per_cycle=args.generations,
-            population_size=args.population,
-            processes=args.processes,
-            seed=args.seed,
-        ),
-        name=args.name,
-    )
