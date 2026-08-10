@@ -154,6 +154,31 @@ def population_diversity(population: list[Individual]) -> float:
     return 1.0 - float(np.mean(pairs)) if pairs else 1.0
 
 
+def diverse_top(
+    population: list[Individual], k: int, max_similarity: float = 0.9
+) -> list[Individual]:
+    """The best `k` individuals, skipping ones that duplicate a better choice.
+
+    Elites were previously the top `k` by raw fitness, which quietly undid the crowding
+    penalty: selection was discouraged from favouring one family, but the elites carried
+    that same family into every subsequent generation regardless. In the first long run
+    that produced 719 of 1,460 candidates rooted in a single operator.
+
+    Greedy rather than optimal — the aim is only to stop one lineage occupying every
+    elite slot, and an exact solution would cost more than it is worth.
+    """
+    chosen: list[Individual] = []
+    skipped: list[Individual] = []
+    for individual in population:
+        if len(chosen) >= k:
+            break
+        fp = individual.fitness.fingerprint
+        crowded = any(similarity(fp, c.fitness.fingerprint) > max_similarity for c in chosen)
+        (skipped if crowded else chosen).append(individual)
+    # Backfill from the skipped ones if diversity left slots empty.
+    return (chosen + skipped)[:k]
+
+
 def tournament(
     population: list[Individual],
     rng: np.random.Generator,
@@ -297,7 +322,11 @@ def evolve(
             )
 
         selection = shared_fitness(population, crowding_penalty)
-        elites = list(population[:elite])
+        # crowding_penalty == 0 disables diversity pressure everywhere, elites included,
+        # so the two cannot silently disagree about whether it is switched on.
+        elites = (
+            diverse_top(population, elite) if crowding_penalty > 0 else list(population[:elite])
+        )
         offspring_exprs: list[Expr] = []
         while len(elites) + len(offspring_exprs) < population_size:
             draw = rng.random()

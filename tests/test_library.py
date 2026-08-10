@@ -280,3 +280,84 @@ def test_tests_never_point_at_the_working_library():
 
     assert TEST_DSN != DEFAULT_DSN
     assert "test" in TEST_DSN
+
+
+# --- pruning correlated alphas -----------------------------------------------
+
+
+def _corr_context(seed=0, n_dates=260):
+    """A panel small enough to evaluate quickly in a test."""
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    return make_context(seed=seed, n_dates=n_dates)
+
+
+def test_pruning_supersedes_the_weaker_of_a_correlated_pair(conn):
+    """A converging search produces families; the library should keep one of each."""
+    from library import record_alpha
+    from library.prune import ensure_column, prune_correlated
+
+    ctx = _corr_context()
+    ensure_column(conn)
+    # Two windows of the same idea: highly correlated. Plus one unrelated alpha.
+    strong = record_alpha(conn, parse("cs_rank(ts_mean(close, 20))"))
+    twin = record_alpha(conn, parse("cs_rank(ts_mean(close, 21))"))
+    other = record_alpha(conn, parse("cs_rank(ts_returns(volume, 5))"))
+    conn.commit()
+
+    report = prune_correlated(conn, ctx, threshold=0.8)
+    assert report.superseded >= 1, "near-duplicate windows should collapse"
+
+    rows = {
+        r["alpha_hash"]: r["superseded_by"]
+        for r in conn.execute("SELECT alpha_hash, superseded_by FROM alpha").fetchall()
+    }
+    assert rows[other] is None, "an unrelated alpha must survive"
+    survivors = [h for h, s in rows.items() if s is None]
+    assert strong in survivors or twin in survivors, "one of the pair is kept"
+    assert not (rows[strong] and rows[twin]), "both of a pair must not be removed"
+
+
+def test_pruning_is_reversible_because_it_marks_rather_than_deletes(conn):
+    """Deleting the losers would shrink the trial count and inflate every survivor."""
+    from library import record_alpha
+    from library.prune import ensure_column, prune_correlated
+
+    ctx = _corr_context()
+    ensure_column(conn)
+    record_alpha(conn, parse("cs_rank(ts_mean(close, 20))"))
+    record_alpha(conn, parse("cs_rank(ts_mean(close, 21))"))
+    conn.commit()
+
+    before = conn.execute("SELECT count(*) AS n FROM alpha").fetchone()["n"]
+    prune_correlated(conn, ctx, threshold=0.8)
+    after = conn.execute("SELECT count(*) AS n FROM alpha").fetchone()["n"]
+    assert after == before, "rows must survive so the trial count stays honest"
+
+
+def test_dry_run_changes_nothing(conn):
+    from library import record_alpha
+    from library.prune import ensure_column, prune_correlated
+
+    ctx = _corr_context()
+    ensure_column(conn)
+    record_alpha(conn, parse("cs_rank(ts_mean(close, 20))"))
+    record_alpha(conn, parse("cs_rank(ts_mean(close, 21))"))
+    conn.commit()
+
+    report = prune_correlated(conn, ctx, threshold=0.8, apply=False)
+    marked = conn.execute(
+        "SELECT count(*) AS n FROM alpha WHERE superseded_by IS NOT NULL"
+    ).fetchone()["n"]
+    assert marked == 0
+    assert report.superseded >= 1, "a dry run still reports what it would do"
+
+
+def test_pruning_an_empty_library_is_harmless(conn):
+    from library.prune import ensure_column, prune_correlated
+
+    ensure_column(conn)
+    assert prune_correlated(conn, _corr_context()).superseded == 0

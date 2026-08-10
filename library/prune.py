@@ -1,0 +1,172 @@
+"""Removing alphas that merely restate one another.
+
+A converging search produces families: the top candidates are near-duplicates by
+construction, differing only in a window or a price field. A library full of them looks
+larger than it is, seeds the next search back into the same corner, and hands the
+ensemble collinearity to overfit.
+
+Pruning keeps the better of any correlated pair. "Better" is the out-of-sample verdict
+where one exists and search fitness otherwise, so a validated alpha is never displaced
+by an unvalidated one that merely scored well in-sample.
+
+**Superseded alphas are marked, not deleted.** The deflated Sharpe ratio needs to know
+how many candidates were examined — that is the whole basis of the multiple-testing
+correction. Deleting the losers of each comparison would shrink the recorded trial count
+and make every surviving alpha look more significant than it is, which is precisely the
+error the correction exists to prevent. Marking removes them from seeding, listing and
+the ensemble while keeping the count honest.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from backtesting.metrics import alpha_correlation
+from dsl import Context, evaluate_alpha, parse
+
+#: Above this absolute rank correlation, two alphas are the same idea.
+DEFAULT_THRESHOLD = 0.8
+
+ADD_COLUMN = """
+ALTER TABLE alpha ADD COLUMN IF NOT EXISTS superseded_by TEXT
+    REFERENCES alpha (alpha_hash);
+"""
+
+
+@dataclass(frozen=True)
+class PruneReport:
+    considered: int = 0
+    superseded: int = 0
+    kept: int = 0
+    pairs: pd.DataFrame = None  # type: ignore[assignment]
+
+    def summary(self) -> str:
+        return (
+            f"considered {self.considered} alphas, kept {self.kept}, superseded {self.superseded}"
+        )
+
+
+def ensure_column(conn) -> None:
+    conn.execute(ADD_COLUMN)
+    conn.commit()
+
+
+def candidates(conn, limit: int = 500) -> pd.DataFrame:
+    """Live alphas, best first. Already-superseded ones are not reconsidered."""
+    return pd.DataFrame(
+        conn.execute(
+            """
+            SELECT a.alpha_hash, a.expression,
+                   coalesce(max(v.oos_icir), 0) AS oos_icir,
+                   bool_or(coalesce(v.accepted, false)) AS accepted,
+                   max(coalesce(r.fitness, -1e9)) AS fitness
+            FROM alpha a
+            LEFT JOIN verdict v USING (alpha_hash)
+            LEFT JOIN search_result r USING (alpha_hash)
+            WHERE a.superseded_by IS NULL
+            GROUP BY a.alpha_hash, a.expression
+            ORDER BY bool_or(coalesce(v.accepted, false)) DESC,
+                     abs(coalesce(max(v.oos_icir), 0)) DESC,
+                     max(coalesce(r.fitness, -1e9)) DESC
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+    )
+
+
+def prune_correlated(
+    conn,
+    ctx: Context,
+    threshold: float = DEFAULT_THRESHOLD,
+    limit: int = 500,
+    apply: bool = True,
+) -> PruneReport:
+    """Mark every alpha too similar to a better one already kept.
+
+    Candidates are walked best-first, so the survivor of each comparison is always the
+    stronger of the two. Correlation is absolute: an inverted alpha is the same idea with
+    the sign flipped, which the search treats as equivalent and so must this.
+    """
+    ensure_column(conn)
+    frame = candidates(conn, limit)
+    if frame.empty:
+        return PruneReport(pairs=pd.DataFrame())
+
+    kept: list[tuple[str, pd.DataFrame]] = []
+    superseded: list[dict] = []
+
+    for row in frame.itertuples():
+        try:
+            signal = evaluate_alpha(parse(row.expression), ctx)
+        except Exception:  # noqa: BLE001 - an unevaluable alpha is left alone
+            continue
+
+        clash = None
+        for keeper_hash, keeper_signal in kept:
+            correlation = abs(alpha_correlation(signal, keeper_signal))
+            if np.isfinite(correlation) and correlation >= threshold:
+                clash = (keeper_hash, correlation)
+                break
+
+        if clash is None:
+            kept.append((row.alpha_hash, signal))
+        else:
+            superseded.append(
+                {
+                    "alpha_hash": row.alpha_hash,
+                    "expression": row.expression,
+                    "superseded_by": clash[0],
+                    "correlation": clash[1],
+                }
+            )
+
+    if apply and superseded:
+        for entry in superseded:
+            conn.execute(
+                "UPDATE alpha SET superseded_by = %s WHERE alpha_hash = %s",
+                (entry["superseded_by"], entry["alpha_hash"]),
+            )
+        conn.commit()
+
+    return PruneReport(
+        considered=len(frame),
+        superseded=len(superseded),
+        kept=len(kept),
+        pairs=pd.DataFrame(superseded),
+    )
+
+
+def main() -> None:
+    import argparse
+    import warnings
+
+    warnings.filterwarnings("ignore")
+    from research.panels_io import latest_snapshot, load_context
+
+    from .store import connect
+
+    parser = argparse.ArgumentParser(description="Remove alphas that restate one another.")
+    parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
+    parser.add_argument("--limit", type=int, default=500, help="how many alphas to consider")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="report what would be superseded, change nothing"
+    )
+    args = parser.parse_args()
+
+    conn = connect()
+    ctx = load_context(latest_snapshot())
+    report = prune_correlated(
+        conn, ctx, threshold=args.threshold, limit=args.limit, apply=not args.dry_run
+    )
+    print(("would supersede — " if args.dry_run else "") + report.summary())
+    if not report.pairs.empty:
+        pd.set_option("display.max_colwidth", 60)
+        print(report.pairs.head(20).to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()

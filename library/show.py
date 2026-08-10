@@ -33,6 +33,7 @@ def top_alphas(conn, limit: int = 20) -> pd.DataFrame:
                    max(r.monotonicity) AS monotonicity, min(r.turnover) AS turnover,
                    count(DISTINCT r.run_id) AS runs
             FROM search_result r JOIN alpha a USING (alpha_hash)
+            WHERE a.superseded_by IS NULL
             GROUP BY a.expression, a.complexity, a.lookback
             ORDER BY max(r.fitness) DESC NULLS LAST
             LIMIT %s
@@ -153,13 +154,15 @@ def main() -> None:
         _show("Search runs", runs(conn, args.limit))
     else:
         counts = conn.execute(
-            "SELECT (SELECT count(*) FROM alpha) AS alphas, "
+            "SELECT (SELECT count(*) FROM alpha WHERE superseded_by IS NULL) AS alphas, "
+            "(SELECT count(*) FROM alpha WHERE superseded_by IS NOT NULL) AS superseded, "
             "(SELECT count(*) FROM verdict WHERE accepted) AS accepted, "
             "(SELECT count(*) FROM search_run) AS runs"
         ).fetchone()
         print(
-            f"\nlibrary: {counts['alphas']} alphas, {counts['accepted']} accepted, "
-            f"{counts['runs']} search runs"
+            f"\nlibrary: {counts['alphas']} live alphas "
+            f"({counts['superseded']} superseded as duplicates), "
+            f"{counts['accepted']} accepted, {counts['runs']} search runs"
         )
         _show(f"Top {args.limit} by search fitness", top_alphas(conn, args.limit))
         print("\n  --accepted for validated alphas, --rejections for what stopped the rest")

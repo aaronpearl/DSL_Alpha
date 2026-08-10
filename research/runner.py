@@ -23,6 +23,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from dsl import Expr, canonical, parse
@@ -59,6 +60,13 @@ class LoopConfig:
     #: Fraction of a restarted population drawn from the library rather than at random.
     #: Zero restarts entirely fresh; a little keeps the best ideas in play across restarts.
     restart_library_fraction: float = 0.1
+    #: Share of cycles that begin from a completely fresh random population, ignoring
+    #: everything found so far. Seeding every cycle from the best-known alphas is a
+    #: feedback loop: the seeds are whatever won last time, so the next cycle starts
+    #: inside the same family and confirms it. The first long run ended with 49% of all
+    #: candidates rooted in one operator. Most cycles therefore start blind, and the
+    #: minority that are seeded exist to refine what blind search turns up.
+    random_cycle_fraction: float = 0.75
     train_fraction: float = 0.6
     validation_fraction: float = 0.2
 
@@ -121,11 +129,17 @@ def load_checkpoint(name: str, directory: Path = CHECKPOINT_DIR) -> tuple[LoopSt
     return state, population
 
 
-def library_seed(conn, limit: int) -> list[Expr]:
-    """Best expressions the library already holds, as a starting population.
+#: No more than this share of seeds may share a root operator.
+MAX_SEED_SHARE_PER_OPERATOR = 0.25
 
-    Accepted alphas first, then the strongest search results. Seeding from prior work is
-    what makes a second run better than the first rather than merely another sample.
+
+def library_seed(conn, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATOR) -> list[Expr]:
+    """Best expressions the library holds, spread across operator families.
+
+    Taking the top `limit` by fitness returns one family: the strongest candidates are
+    near-duplicates of each other by construction, since that is what a converging
+    search produces. Capping how many seeds may share a root operator turns the seed set
+    into a survey of what has worked rather than a single lineage repeated.
     """
     if conn is None or limit <= 0:
         return []
@@ -135,19 +149,30 @@ def library_seed(conn, limit: int) -> list[Expr]:
         FROM alpha a
         LEFT JOIN verdict v USING (alpha_hash)
         LEFT JOIN search_result r USING (alpha_hash)
+        WHERE a.superseded_by IS NULL
         GROUP BY a.expression
         ORDER BY bool_or(coalesce(v.accepted, false)) DESC,
                  max(coalesce(r.fitness, -1e9)) DESC
         LIMIT %s
         """,
-        (limit,),
+        (limit * 20,),
     ).fetchall()
-    seeds = []
+
+    cap = max(1, int(limit * max_share))
+    per_family: dict[str, int] = {}
+    seeds: list[Expr] = []
     for row in rows:
+        if len(seeds) >= limit:
+            break
+        text = row["expression"]
+        family = text.split("(")[0]
+        if per_family.get(family, 0) >= cap:
+            continue
         try:
-            seeds.append(parse(row["expression"]))
+            seeds.append(parse(text))
         except Exception:  # noqa: BLE001 - the library may predate an operator rename
             continue
+        per_family[family] = per_family.get(family, 0) + 1
     return seeds
 
 
@@ -198,8 +223,14 @@ def run_loop(
 
     started = time.time()
     with evaluator_cm if evaluator_cm is not None else _NullContext() as evaluator:
+        rng = np.random.default_rng(config.seed)
         while state.cycle < config.cycles:
-            seeds = population or library_seed(conn, config.seed_from_library)
+            # Most cycles start blind. A seeded minority refines what blind search finds.
+            explore = rng.random() < config.random_cycle_fraction
+            seeds = [] if explore else (population or library_seed(conn, config.seed_from_library))
+            if verbose:
+                mode = "fresh random" if explore else f"seeded ({len(seeds)})"
+                print(f"\ncycle {state.cycle + 1}/{config.cycles}  start: {mode}", flush=True)
             result = evolve(
                 train,
                 generations=config.generations_per_cycle,
@@ -324,6 +355,7 @@ if __name__ == "__main__":
             seed=args.seed,
             patience=args.patience,
             restart_on_convergence=not args.no_restart,
+            random_cycle_fraction=args.random_fraction,
         ),
         name=args.name,
     )
