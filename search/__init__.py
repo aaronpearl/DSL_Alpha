@@ -5,11 +5,12 @@ from .evolve import (
     EvolutionResult,
     Individual,
     evolve,
+    shared_fitness,
     slice_context,
     split_context,
     tournament,
 )
-from .fitness import Fitness, FitnessCache, evaluate_fitness
+from .fitness import Fitness, FitnessCache, evaluate_fitness, fingerprint, similarity
 from .generate import initial_population, random_alpha, random_expr, random_leaf
 from .operators import (
     crossover,
@@ -30,6 +31,7 @@ __all__ = [
     "crossover",
     "evaluate_fitness",
     "evolve",
+    "fingerprint",
     "initial_population",
     "mutate",
     "mutate_leaf",
@@ -40,6 +42,8 @@ __all__ = [
     "random_expr",
     "random_leaf",
     "replace_at",
+    "shared_fitness",
+    "similarity",
     "slice_context",
     "split_context",
     "tournament",

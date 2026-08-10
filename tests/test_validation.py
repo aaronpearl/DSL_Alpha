@@ -259,3 +259,44 @@ def test_library_grows_only_with_accepted_alphas(dsl_context, factors):
         permutations=10,
     )
     assert len(result.signals) == len(result.accepted)
+
+
+# --- effective trial count ---------------------------------------------------
+
+
+def test_effective_trials_discounts_a_correlated_population():
+    """The deflated Sharpe assumes independent draws; a GA does not produce them."""
+    from validation import effective_trials
+
+    rng = np.random.default_rng(0)
+    core = _signal(rng)
+    clones = {f"c{i}": _signal(rng, base=core, noise=0.15) for i in range(7)}
+    independent = {f"i{i}": _signal(rng) for i in range(7)}
+
+    discounted = effective_trials(251, pca_report(clones))
+    undiscounted = effective_trials(251, pca_report(independent))
+    assert discounted < 100, "seven restatements are not seven trials"
+    assert undiscounted > 240, "genuinely independent trials must not be discounted"
+
+
+def test_effective_trials_never_falls_below_the_independent_directions():
+    from validation import effective_trials
+
+    rng = np.random.default_rng(0)
+    core = _signal(rng)
+    clones = {f"c{i}": _signal(rng, base=core, noise=0.05) for i in range(5)}
+    report = pca_report(clones)
+    assert effective_trials(10, report) >= report.effective_rank
+
+
+def test_effective_trials_passes_through_without_a_population():
+    from validation import PCAReport, effective_trials
+
+    assert effective_trials(500, PCAReport(n_alphas=0)) == 500.0
+
+
+def test_discounting_trials_makes_a_borderline_alpha_reachable():
+    """The point of the correction: the gate must be clearable at realistic effect sizes."""
+    raw = deflated_sharpe_ratio(0.08, n_trials=5000, n_obs=1706)
+    discounted = deflated_sharpe_ratio(0.08, n_trials=1000, n_obs=1706)
+    assert discounted > raw

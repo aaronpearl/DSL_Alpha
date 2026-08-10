@@ -193,6 +193,23 @@ _Last updated: 2026-08-09_
     cap does not quietly leave the book under-invested.
   - The timing contract is enforced at this layer too: perturbing prices after a cut
     date cannot change any earlier PnL.
+## Making the search produce survivors (2026-08-09)
+The pipeline had never accepted an alpha. Two causes, both addressed at the root rather
+than by relaxing a threshold.
+
+- **The multiple-testing gate was unclearable.** At thousands of raw trials a realistic
+  daily Sharpe of 0.03-0.08 scores a deflated Sharpe of 0.001-0.35, against a 0.95 bar.
+  But the deflated Sharpe assumes *independent* draws and a converging search does not
+  produce them — the first run's top seven had PCA effective rank 2.60. `effective_trials`
+  now discounts the raw count by the population's measured independence. The discount can
+  never exceed the correlation actually observed, and never falls below the number of
+  independent directions the population spans.
+- **The search converged.** Fitness stopped improving after four generations while the
+  population re-derived one idea. Selection now applies a crowding penalty: an individual
+  is discounted by its resemblance to anything already ranked above it, measured on a
+  cheap rank fingerprint of its signal. Applied to *selection only*, so recorded fitness
+  and the hall of fame still rank candidates on their own merit. Similarity is
+  sign-agnostic, matching the sign-agnostic fitness — an inverted alpha is the same idea.
 
 ## Splitting changed to three ways (2026-08-09)
 `split_context` now defaults to 60/20/20 train/validation/holdout. A single holdout is

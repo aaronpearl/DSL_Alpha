@@ -29,7 +29,7 @@ import pandas as pd
 from backtesting.returns import forward_returns
 from dsl import Context, Expr, canonical, expr_hash
 
-from .fitness import Fitness, FitnessCache, evaluate_fitness
+from .fitness import Fitness, FitnessCache, evaluate_fitness, similarity
 from .generate import initial_population, random_alpha
 from .operators import crossover, mutate
 
@@ -105,7 +105,35 @@ class EvolutionResult:
         return pd.DataFrame(rows)
 
 
-def tournament(population: list[Individual], rng: np.random.Generator, k: int = 3) -> Individual:
+def shared_fitness(population: list[Individual], crowding_penalty: float) -> list[float]:
+    """Discount each individual by how much it resembles something already better.
+
+    Without this the search converges: the first real run returned seven top candidates
+    whose PCA effective rank was 2.60, and its fitness stopped improving after four
+    generations. Selection pressure alone rewards refining one idea, so the population
+    spends its budget rediscovering it. Penalising resemblance to higher-ranked
+    individuals keeps distinct lineages alive long enough to be explored.
+
+    The penalty applies to *selection only*. Recorded fitness stays untouched, so the
+    hall of fame still ranks candidates on their own merit.
+    """
+    if crowding_penalty <= 0:
+        return [ind.value for ind in population]
+    shared, seen = [], []
+    for ind in population:
+        crowding = max((similarity(ind.fitness.fingerprint, f) for f in seen), default=0.0)
+        shared.append(ind.value - crowding_penalty * crowding)
+        if ind.fitness.fingerprint is not None:
+            seen.append(ind.fitness.fingerprint)
+    return shared
+
+
+def tournament(
+    population: list[Individual],
+    rng: np.random.Generator,
+    k: int = 3,
+    values: list[float] | None = None,
+) -> Individual:
     """Pick the best of `k` random individuals.
 
     Tournament rather than fitness-proportionate selection because fitness here can be
@@ -113,7 +141,8 @@ def tournament(population: list[Individual], rng: np.random.Generator, k: int = 
     tournament pressure is tunable through `k` alone.
     """
     picks = rng.integers(len(population), size=k)
-    return max((population[int(i)] for i in picks), key=lambda ind: ind.value)
+    score = (lambda i: values[i]) if values is not None else (lambda i: population[i].value)
+    return population[max((int(i) for i in picks), key=score)]
 
 
 def evolve(
@@ -128,6 +157,7 @@ def evolve(
     seed: int = 0,
     max_depth: int = 4,
     keep_best: int = 25,
+    crowding_penalty: float = 0.25,
     verbose: bool = False,
     fitness_kwargs: dict | None = None,
 ) -> EvolutionResult:
@@ -174,17 +204,18 @@ def evolve(
                 flush=True,
             )
 
+        selection = shared_fitness(population, crowding_penalty)
         offspring = list(population[:elite])
         while len(offspring) < population_size:
             draw = rng.random()
             if draw < crossover_rate:
                 child = crossover(
-                    tournament(population, rng, tournament_k).expr,
-                    tournament(population, rng, tournament_k).expr,
+                    tournament(population, rng, tournament_k, selection).expr,
+                    tournament(population, rng, tournament_k, selection).expr,
                     rng,
                 )
             elif draw < crossover_rate + mutation_rate:
-                child = mutate(tournament(population, rng, tournament_k).expr, rng)
+                child = mutate(tournament(population, rng, tournament_k, selection).expr, rng)
             else:
                 child = random_alpha(rng, max_depth=max_depth)
             offspring.append(Individual(child, score(child)))

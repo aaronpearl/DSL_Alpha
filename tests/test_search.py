@@ -299,3 +299,90 @@ def test_in_sample_success_on_noise_does_not_survive_the_holdout(make_ctx):
         f"noise-fitted alpha held up out of sample: {canonical(best.expr)} "
         f"IS={best.fitness.icir:+.3f} OOS={oos.icir:+.3f}"
     )
+
+
+# --- diversity pressure ------------------------------------------------------
+
+
+def test_fingerprint_tracks_signal_similarity():
+    """A cheap stand-in for comparing full panels pairwise every generation."""
+    from search import fingerprint, similarity
+
+    rng = np.random.default_rng(0)
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=100)))
+    cols = [f"T{i}" for i in range(20)]
+    a = pd.DataFrame(rng.normal(size=(100, 20)), index=idx, columns=cols)
+    twin = a + rng.normal(0, 0.05, a.shape)
+    other = pd.DataFrame(rng.normal(size=(100, 20)), index=idx, columns=cols)
+
+    assert similarity(fingerprint(a), fingerprint(a)) == pytest.approx(1.0)
+    assert similarity(fingerprint(a), fingerprint(twin)) > 0.8
+    assert similarity(fingerprint(a), fingerprint(other)) < 0.3
+
+
+def test_similarity_is_safe_on_degenerate_input():
+    from search import similarity
+
+    assert similarity(None, np.ones(10)) == 0.0
+    assert similarity(np.ones(10), np.ones(10)) == 0.0
+
+
+def test_crowding_penalises_a_duplicate_of_something_better():
+    from search import shared_fitness
+    from search.fitness import Fitness
+
+    rng = np.random.default_rng(0)
+    fp = rng.normal(size=256)
+    unrelated = rng.normal(size=256)
+    population = [
+        Individual(parse("close"), Fitness(value=1.0, fingerprint=fp)),
+        Individual(parse("volume"), Fitness(value=0.9, fingerprint=fp)),  # a clone
+        Individual(parse("high"), Fitness(value=0.8, fingerprint=unrelated)),
+    ]
+    shared = shared_fitness(population, crowding_penalty=0.5)
+    assert shared[0] == 1.0, "the best individual is never penalised"
+    assert shared[1] == pytest.approx(0.4), "an exact duplicate takes the full penalty"
+    assert shared[2] > shared[1], "a distinct idea outranks a duplicate"
+
+
+def test_an_inverted_alpha_counts_as_the_same_idea():
+    """Similarity is sign-agnostic, matching the sign-agnostic fitness.
+
+    An alpha that predicts reliably backwards is the same idea with the sign flipped, so
+    the search must not treat it as a fresh discovery.
+    """
+    from search import similarity
+
+    rng = np.random.default_rng(0)
+    fp = rng.normal(size=256)
+    assert similarity(fp, -fp) == pytest.approx(1.0)
+
+
+def test_crowding_can_be_disabled():
+    from search import shared_fitness
+    from search.fitness import Fitness
+
+    fp = np.linspace(0, 1, 64)
+    pop = [Individual(parse("close"), Fitness(value=v, fingerprint=fp)) for v in (1.0, 0.9)]
+    assert shared_fitness(pop, crowding_penalty=0.0) == [1.0, 0.9]
+
+
+def test_diversity_pressure_widens_the_surviving_population(planted_context):
+    """The measured problem: the search converged onto one idea and stopped improving."""
+    from validation import pca_report
+
+    is_ctx, _ = split_context(planted_context, 0.7)
+    kwargs = dict(generations=6, population_size=30, seed=21, keep_best=8)
+    converged = evolve(is_ctx, crowding_penalty=0.0, **kwargs)
+    diverse = evolve(is_ctx, crowding_penalty=0.5, **kwargs)
+
+    from dsl import evaluate_alpha
+
+    def rank(result):
+        top = result.best[:6]
+        if len(top) < 3:
+            return 0.0
+        sigs = {canonical(i.expr): evaluate_alpha(i.expr, is_ctx) for i in top}
+        return pca_report(sigs).effective_rank
+
+    assert rank(diverse) >= rank(converged)

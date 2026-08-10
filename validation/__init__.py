@@ -7,6 +7,7 @@ from .redundancy import (
     PCAReport,
     RedundancyReport,
     correlation_matrix,
+    effective_trials,
     pca_report,
     screen_correlation,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "attribute",
     "build_library",
     "correlation_matrix",
+    "effective_trials",
     "fetch_factors",
     "kalman_betas",
     "pca_report",
