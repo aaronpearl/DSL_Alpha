@@ -71,10 +71,11 @@
 
 ## DSL operator spec
 
-47 operators. The set follows Kakushadze, "101 Formulaic Alphas" (arXiv:1601.00991) for
-the time-series and elementwise primitives, and the group-operator conventions of
-WorldQuant BRAIN and Microsoft Qlib for the cross-sectional ones. The authoritative
-signatures live in `dsl/registry.py`; this table is the summary.
+57 operators over 30 panel features and 1 market series. The set follows Kakushadze,
+"101 Formulaic Alphas" (arXiv:1601.00991) for the time-series and elementwise
+primitives, and the group-operator conventions of WorldQuant BRAIN and Microsoft Qlib
+for the cross-sectional ones. The authoritative signatures live in `dsl/registry.py`;
+this table is the summary.
 
 **Naming.** `ts_` marks the time axis (along dates, per asset), `cs_` the cross-section
 (within `(date, sector)`), and no prefix means elementwise. The prefix makes the axis an
@@ -91,10 +92,38 @@ are written in function form — `add`, `sub`, `mul`, `div`, `gt`, `lt` rather t
 | Elementwise, binary | `add` `sub` `mul` `div` `maximum` `minimum` |
 | Comparison `-> Bool` | `gt` `lt` `ge` `le` |
 | Logical | `and` `or` `not` |
-| Selection | `where(Bool, T, T) -> T` |
+| Selection | `where(Bool, T, T) -> T` `trade_when(Bool, Panel, Bool) -> Panel` |
+| Exponential smoothing `(T, window:int) -> T` | `ts_ewma` `ts_dema` `ts_tema` `ts_hull` |
+| Residual and shape `(T, window:int)` | `ts_resid(T, T, window)` `ts_entropy` |
+| Turnover control | `hump(Panel, min_move:int) -> Panel` |
+| Continuous neutralisation | `vector_neut(Panel, Panel) -> Panel` |
+| Logical, extra | `xor` |
 
 `T` is `Panel` or `MarketSeries`; shape is preserved, and a panel combined with a market
 series broadcasts to a panel.
+
+### Features
+
+The DSL began with five price panels plus VIX. Twenty-five more are derived from adjusted
+OHLCV at load time, so existing pinned snapshots gain them without a re-ingest.
+
+| Group | Features | Computed in |
+|---|---|---|
+| Raw | `open` `high` `low` `close` `volume` | vendor |
+| Price and turnover | `typical_price` `dollar_volume` `overnight_ret` `intraday_ret` `amihud_illiq` | `data/derived.py` |
+| Daily variance | `pk_var` `gk_var` `rs_var` `yz_var` | `data/derived.py` |
+| Technical indicators | `rsi` `macd_norm` `bollinger_pct_b` `bollinger_width` `atr_norm` `stochastic_k` `cci` `williams_r` `adx` `mfi` `cmf` `ultimate_osc` `aroon_osc` `donchian_pos` `obv_norm` `trix` | `data/indicators.py` |
+| Market | `vix` | CBOE |
+
+**Daily estimators are features; smoothing is the search's job.** Nothing derived takes a
+window — the search supplies one with the window mutation it already has. That keeps the
+operator set orthogonal, which is what makes the redundancy rules provable rather than
+approximate. Recursive indicators (Wilder-smoothed RSI, ATR, ADX) are precomputed because
+re-running their recursion inside a mutating tree is both slow and pointless.
+
+Unbounded indicators are normalised before they reach the DSL — OBV by turnover, MACD and
+ATR by price — because a `cs_rank` over a raw running total would rank market
+capitalisation rather than accumulation.
 
 ### Admission rules
 1. **Causal only.** Every time-series operator reads `[t-w+1, t]` and nothing later.
@@ -169,6 +198,14 @@ than avoid the operators.
   mutual fund NAVs and carries no index data, so VIX is sourced independently.
 
 ## Sector reference data
+
+**Sectors are time-varying.** The September 2018 GICS restructure created Communication
+Services and moved twenty-three names into it from Information Technology and Consumer
+Discretionary, alongside the whole of Telecommunication Services — Alphabet, Facebook,
+Disney, Comcast and Netflix among them. A static map labels those names Communication
+Services back to 2004, which ranks them against a peer group that did not exist and
+leaves their real sectors short of members. The movers are recorded in
+`data/reference/gics_2018_restructure.csv` and applied by `data/panels.py:sector_frame`.
 
 Implemented in `data/universe.py` (+ `data/sic_gics.py`), producing committed reference
 tables under `data/reference/`. Sectors resolve through three tiers, and **every row
