@@ -835,3 +835,51 @@ def test_normalisation_stacks_never_reach_the_search():
         for outer in ("ts_rank", "ts_zscore"):
             for inner in ("ts_rank", "ts_zscore"):
                 assert not re.search(rf"{outer}\(\s*{inner}\(", text), text
+
+
+def test_the_cost_penalties_do_not_swamp_a_small_edge():
+    """Flat penalties made every candidate score negative once fitness measured the
+    factor residual, which is an order of magnitude smaller than the raw ICIR. The
+    search then ranked by cheapness: its best result was a bare three-node feature."""
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    from search.fitness import evaluate_fitness
+
+    ctx = make_context(seed=6, n_dates=700)
+    fwd = forward_returns(ctx.panels["close"], 5)
+    daily = forward_returns(ctx.panels["close"], 1)
+    rng = np.random.default_rng(0)
+    factors = rng.normal(0, 0.008, (len(ctx.index), 3))
+
+    real = evaluate_fitness(
+        parse("cs_rank(ts_slope(close, 20))"), ctx, fwd, factors=factors, daily_fwd=daily
+    )
+    trivial = evaluate_fitness(parse("cmf"), ctx, fwd, factors=factors, daily_fwd=daily)
+
+    assert real.value >= 0.0, "an alpha with an edge must not score negative"
+    assert trivial.value >= 0.0
+    # Cheapness alone must not beat predictive power.
+    if abs(real.residual_icir) > abs(trivial.residual_icir):
+        assert real.value > trivial.value
+
+
+def test_cost_is_charged_as_a_share_of_the_edge():
+    """Scale-invariant, so the trade-off means the same thing at any signal size."""
+    import sys
+
+    from search.fitness import evaluate_fitness
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    ctx = make_context(seed=7, n_dates=600)
+    fwd = forward_returns(ctx.panels["close"], 5)
+    expr = parse("cs_rank(ts_returns(close, 5))")
+
+    cheap = evaluate_fitness(expr, ctx, fwd, turnover_penalty=0.0, complexity_penalty=0.0)
+    charged = evaluate_fitness(expr, ctx, fwd, turnover_penalty=0.3, complexity_penalty=0.01)
+
+    assert cheap.value >= charged.value >= 0.0

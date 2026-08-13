@@ -185,6 +185,14 @@ def library_seed(conn, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATO
     return seeds
 
 
+def context_bytes(ctx) -> int:
+    """Roughly how much memory one loaded context occupies.
+
+    Measured rather than assumed, because it grew fivefold when the feature set did.
+    """
+    return int(sum(panel.memory_usage(deep=True).sum() for panel in ctx.panels.values()))
+
+
 def load_factor_matrix(index: pd.DatetimeIndex) -> np.ndarray | None:
     """Fama-French factor returns aligned to the training dates, or None if unavailable.
 
@@ -234,6 +242,10 @@ def run_loop(
             flush=True,
         )
 
+    # Each worker holds its own copy of the panel, so the pool's memory is
+    # (workers x context). The context grew fivefold when the feature set did.
+    per_worker = context_bytes(full)
+
     fitness_kwargs: dict = {}
     if config.factor_orthogonal:
         factors = load_factor_matrix(train.index)
@@ -247,15 +259,23 @@ def run_loop(
 
     evaluator_cm = None
     try:
-        from search.parallel import ParallelEvaluator
+        from search.parallel import ParallelEvaluator, default_processes
 
         evaluator_cm = ParallelEvaluator(
             snapshot,
             horizon=config.horizon,
             train_fraction=config.train_fraction,
             processes=config.processes,
+            context_bytes=per_worker,
             fitness_kwargs=fitness_kwargs,
         )
+        if verbose:
+            chosen = config.processes or default_processes(per_worker)
+            print(
+                f"{chosen} workers x {per_worker / 1e9:.1f} GB "
+                f"= {chosen * per_worker / 1e9:.1f} GB",
+                flush=True,
+            )
     except Exception:  # noqa: BLE001 - fall back to in-process scoring
         evaluator_cm = None
 

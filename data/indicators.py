@@ -24,6 +24,8 @@ than seeded from a future value.
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -80,20 +82,19 @@ def wilder(x: pd.DataFrame, period: int) -> pd.DataFrame:
 def _true_range(high: pd.DataFrame, low: pd.DataFrame, close: pd.DataFrame) -> pd.DataFrame:
     """Max of the three ranges, elementwise. Written with numpy to stay per-cell."""
     previous = close.shift(1)
-    return pd.DataFrame(
-        np.nanmax(
-            np.stack(
-                [
-                    (high - low).to_numpy(),
-                    (high - previous).abs().to_numpy(),
-                    (low - previous).abs().to_numpy(),
-                ]
-            ),
-            axis=0,
-        ),
-        index=close.index,
-        columns=close.columns,
+    stacked = np.stack(
+        [
+            (high - low).to_numpy(),
+            (high - previous).abs().to_numpy(),
+            (low - previous).abs().to_numpy(),
+        ]
     )
+    with warnings.catch_warnings():
+        # A bar with no data at all has no true range. Expected on any date before a
+        # name lists, and it would otherwise warn once per column per call.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        largest = np.nanmax(stacked, axis=0)
+    return pd.DataFrame(largest, index=close.index, columns=close.columns)
 
 
 def rsi(close: pd.DataFrame, period: int = 14) -> pd.DataFrame:

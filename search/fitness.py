@@ -272,15 +272,30 @@ def evaluate_fitness(
     stability = block_stability(ic)
 
     # Predictive power, discounted by how much of it comes from a monotone ordering
-    # rather than one extreme bucket, then by how unevenly it is spread across the
-    # training window, then charged for churn and for size.
-    value = (
+    # rather than one extreme bucket, and by how unevenly it is spread across the
+    # training window.
+    edge = (
         abs(icir)
         * (0.5 + 0.5 * max(directional_mono, 0.0))
         * (1.0 - stability_weight + stability_weight * stability)
-        - turnover_penalty * churn
-        - complexity_penalty * complexity
     )
+
+    # Churn and size are charged as *fractions of the edge*, not subtracted from it.
+    #
+    # They used to be flat subtractions, which worked only while the first term was the
+    # raw |ICIR| — around 0.1 to 0.2. Scoring the factor residual instead dropped that
+    # term by an order of magnitude, to roughly 0.005-0.05, while the penalties kept
+    # their old scale: 0.30 x churn is about 0.15, and 0.01 per node is 0.05 on a
+    # five-node tree. Both dwarfed the signal, so every candidate scored negative and
+    # the search quietly stopped ranking alphas by predictive power and started ranking
+    # them by cheapness. The first run after the change returned a bare `cmf` — no
+    # windows, three nodes, minimal turnover, and no edge — as its best result.
+    #
+    # As fractions the trade-off means the same thing at any signal scale: an alpha may
+    # give up this share of its edge to trade less, or to be simpler.
+    churn_factor = max(0.0, 1.0 - turnover_penalty * churn)
+    size_factor = max(0.0, 1.0 - complexity_penalty * complexity)
+    value = edge * churn_factor * size_factor
 
     return Fitness(
         value=float(value),

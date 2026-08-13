@@ -62,8 +62,11 @@ def test_the_pipeline_runs_end_to_end(panel):
 
     # 4. The ensemble combines them into one forecast.
     combined = fit_ensemble(signals, validation, compute_importances=False)
-    assert combined.alpha_names == sorted(signals)
-    predicted = forecast(combined, signals, validation)
+    # A subset, not necessarily all of them: an alpha whose lookback exceeds the
+    # segment has no values here and is dropped rather than handed to the booster.
+    assert combined.alpha_names, "at least one alpha must survive"
+    assert set(combined.alpha_names) <= set(signals)
+    predicted = forecast(combined, {n: signals[n] for n in combined.alpha_names}, validation)
     assert predicted.shape == (len(validation.index), len(validation.columns))
 
     # 5. The forecast is tradeable and the backtest returns a usable result.

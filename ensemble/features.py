@@ -117,6 +117,17 @@ def build_design(
     keep = frame["target"].notna() & (frame[names].notna().sum(axis=1) >= min_features)
     frame = frame[keep]
 
+    # An alpha whose lookback exceeds the segment evaluates to nothing at all. Keeping
+    # the empty column lets it reach the booster, which then tries to compute binning
+    # thresholds for a feature with no values and fails deep inside sklearn with an
+    # error that names neither the alpha nor the segment.
+    names = [n for n in names if frame[n].notna().any()]
+    if not names:
+        raise ValueError(
+            "no alpha has a single value on this segment; the segment is probably "
+            "shorter than their lookbacks"
+        )
+
     index = frame.index
     dates = pd.DatetimeIndex(index.get_level_values(0))
     assets = index.get_level_values(1)

@@ -363,3 +363,25 @@ def test_the_lightgbm_backend_is_optional():
     assert default_model(0) is not None
     if lightgbm_available():
         assert default_model(0, backend="lightgbm") is not None
+
+
+def test_an_alpha_with_no_values_on_this_segment_is_dropped(dsl_context):
+    """Its lookback can exceed the segment. Kept, it reaches the booster's binning code
+    and fails there with an error naming neither the alpha nor the segment."""
+    from ensemble.features import build_design
+
+    rng = np.random.default_rng(0)
+    usable = _panel(rng, dsl_context)
+    empty = pd.DataFrame(np.nan, index=dsl_context.index, columns=dsl_context.columns)
+
+    design = build_design({"good": usable, "empty": empty}, dsl_context)
+    assert design.alpha_names == ["good"]
+    assert "empty" not in design.feature_names
+
+
+def test_a_design_with_nothing_usable_says_why(dsl_context):
+    from ensemble.features import build_design
+
+    empty = pd.DataFrame(np.nan, index=dsl_context.index, columns=dsl_context.columns)
+    with pytest.raises(ValueError, match="lookback"):
+        build_design({"a": empty}, dsl_context)

@@ -29,6 +29,39 @@ _KWARGS: dict = {}
 _DAILY_FORWARD = None
 
 
+#: Share of physical memory the worker pool may occupy. Deliberately modest: the rest
+#: has to hold the parent process, the operating system, and whatever the person running
+#: this has open at the time. An overcommitted machine swaps, and swapping is far slower
+#: than the cores it bought. Raise it with `--processes` if the machine is dedicated.
+MEMORY_BUDGET = 0.35
+
+
+def total_memory_bytes() -> int | None:
+    """Physical RAM, or None where the platform will not say."""
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def default_processes(context_bytes: int | None = None) -> int:
+    """How many workers to run, given that each holds its own copy of the panel.
+
+    Every worker loads the full context — that is the point, since pickling panels per
+    task would cost more than it saves — so the pool's memory is (workers x context).
+    Sizing the pool by core count alone was safe when the DSL had six features and each
+    context was ~225 MB. It has thirty now, the context is ~1.1 GB, and ten workers ask
+    for 11 GB on a machine that may not have it. Thrashing an overcommitted machine is
+    far slower than running fewer workers.
+    """
+    cores = max(1, (os.cpu_count() or 2) - 1)
+    total = total_memory_bytes()
+    if not context_bytes or not total:
+        return cores
+    affordable = int(total * MEMORY_BUDGET // context_bytes)
+    return max(1, min(cores, affordable))
+
+
 def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dict) -> None:
     """Load the panel once per worker, then slice it to the training segment."""
     global _CONTEXT, _FORWARD, _KWARGS
@@ -79,12 +112,13 @@ class ParallelEvaluator:
         horizon: int = 5,
         train_fraction: float = 0.6,
         processes: int | None = None,
+        context_bytes: int | None = None,
         fitness_kwargs: dict | None = None,
     ) -> None:
         self.snapshot = Path(snapshot)
         self.horizon = horizon
         self.train_fraction = train_fraction
-        self.processes = processes or max(1, (os.cpu_count() or 2) - 1)
+        self.processes = processes or default_processes(context_bytes)
         self.fitness_kwargs = fitness_kwargs or {}
         self._pool = None
 
