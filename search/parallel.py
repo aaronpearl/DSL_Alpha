@@ -29,11 +29,15 @@ _KWARGS: dict = {}
 _DAILY_FORWARD = None
 
 
-#: Share of physical memory the worker pool may occupy. Deliberately modest: the rest
-#: has to hold the parent process, the operating system, and whatever the person running
-#: this has open at the time. An overcommitted machine swaps, and swapping is far slower
-#: than the cores it bought. Raise it with `--processes` if the machine is dedicated.
-MEMORY_BUDGET = 0.35
+#: Share of *currently free* memory the pool may take. Not a share of total: the machine
+#: this runs on has other things open, and the number that matters is what is actually
+#: spare right now.
+MEMORY_BUDGET = 0.60
+
+#: Each worker needs more than one context. Evaluating a tree allocates an intermediate
+#: panel per node, and pandas does not return that memory to the OS promptly. Measured
+#: against steady-state RSS this multiplier is conservative.
+TRANSIENT_FACTOR = 1.8
 
 
 def total_memory_bytes() -> int | None:
@@ -44,22 +48,69 @@ def total_memory_bytes() -> int | None:
         return None
 
 
+def available_memory_bytes() -> int | None:
+    """Memory that is actually free right now, not the size of the machine.
+
+    Budgeting against total RAM is what made an earlier attempt at this useless: the
+    machine had 19 GB and 9 GB free, and a pool sized against 19 GB swapped the moment
+    it started. Reads `MemAvailable` on Linux and `vm_stat` on macOS; falls back to
+    total, which is better than nothing but is why the caller should still be able to
+    override.
+    """
+    try:
+        with open("/proc/meminfo") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+
+    try:
+        import subprocess
+
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+        page = int(out.split("page size of")[1].split("bytes")[0].strip())
+        free = 0
+        for label in ("Pages free", "Pages inactive", "Pages speculative"):
+            for line in out.splitlines():
+                if line.startswith(label):
+                    free += int(line.split(":")[1].strip().rstrip("."))
+        return free * page
+    except Exception:  # noqa: BLE001 - any failure falls through to total
+        return total_memory_bytes()
+
+
 def default_processes(context_bytes: int | None = None) -> int:
     """How many workers to run, given that each holds its own copy of the panel.
 
     Every worker loads the full context — that is the point, since pickling panels per
-    task would cost more than it saves — so the pool's memory is (workers x context).
-    Sizing the pool by core count alone was safe when the DSL had six features and each
-    context was ~225 MB. It has thirty now, the context is ~1.1 GB, and ten workers ask
-    for 11 GB on a machine that may not have it. Thrashing an overcommitted machine is
-    far slower than running fewer workers.
+    task would cost more than it saves — so the pool's memory is roughly
+    (workers x context x transients), *on top of* the parent's own copy.
+
+    Sizing by core count alone was safe when the DSL had six features and a context was
+    ~225 MB. At thirty features it is not, and getting this wrong does not degrade
+    performance gracefully: the machine swaps and then dies.
     """
     cores = max(1, (os.cpu_count() or 2) - 1)
-    total = total_memory_bytes()
-    if not context_bytes or not total:
+    available = available_memory_bytes()
+    if not context_bytes or not available:
         return cores
-    affordable = int(total * MEMORY_BUDGET // context_bytes)
+
+    # The parent holds a context too, and it is already resident.
+    spare = available * MEMORY_BUDGET - context_bytes
+    affordable = int(spare // (context_bytes * TRANSIENT_FACTOR))
     return max(1, min(cores, affordable))
+
+
+def memory_plan(context_bytes: int, processes: int) -> str:
+    """One line describing what the run intends to occupy, for printing before it does."""
+    available = available_memory_bytes() or 0
+    projected = context_bytes * (1 + processes * TRANSIENT_FACTOR)
+    return (
+        f"{processes} workers x {context_bytes / 1e9:.2f} GB "
+        f"(+{TRANSIENT_FACTOR:.1f}x transients) + parent "
+        f"= ~{projected / 1e9:.1f} GB of {available / 1e9:.1f} GB free"
+    )
 
 
 def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dict) -> None:

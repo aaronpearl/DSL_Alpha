@@ -259,7 +259,7 @@ def run_loop(
 
     evaluator_cm = None
     try:
-        from search.parallel import ParallelEvaluator, default_processes
+        from search.parallel import ParallelEvaluator, default_processes, memory_plan
 
         evaluator_cm = ParallelEvaluator(
             snapshot,
@@ -271,11 +271,7 @@ def run_loop(
         )
         if verbose:
             chosen = config.processes or default_processes(per_worker)
-            print(
-                f"{chosen} workers x {per_worker / 1e9:.1f} GB "
-                f"= {chosen * per_worker / 1e9:.1f} GB",
-                flush=True,
-            )
+            print(memory_plan(per_worker, chosen), flush=True)
     except Exception:  # noqa: BLE001 - fall back to in-process scoring
         evaluator_cm = None
 

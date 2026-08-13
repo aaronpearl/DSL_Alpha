@@ -32,15 +32,67 @@ def write_snapshot(directory, ctx: Context):
 
 
 def test_snapshot_round_trips(tmp_path, dsl_context):
-    """Workers rebuild the panel from disk; it must come back identical."""
+    """Workers rebuild the panel from disk; it must come back with the same values."""
     snap = write_snapshot(tmp_path / "2026-01-01", dsl_context)
-    restored = load_context(snap, min_names_per_sector=dsl_context.min_names_per_sector)
+    restored = load_context(snap, min_names_per_sector=dsl_context.min_names_per_sector, dtype=None)
 
     assert restored.index.equals(dsl_context.index)
     assert restored.columns.equals(dsl_context.columns)
     for field in PRICE_FIELDS:
         pd.testing.assert_frame_equal(restored.panels[field], dsl_context.panels[field])
     pd.testing.assert_series_equal(restored.market["vix"], dsl_context.market["vix"])
+
+
+def test_panels_are_narrowed_to_float32_except_close(tmp_path, dsl_context):
+    """Thirty features at float64 is 1.1 GB, and every pool worker holds a copy.
+
+    Everything the DSL does with these is scale-free — ranks within a sector,
+    correlations, ratios — so seven significant digits is ample. `close` is the
+    exception: it is used as a *level*, for forward returns and position drift, and
+    those compound.
+    """
+    from data.panels_io import EXACT_PANELS, PANEL_DTYPE
+
+    snap = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    restored = load_context(snap, min_names_per_sector=dsl_context.min_names_per_sector)
+
+    assert str(restored.panels["close"].dtypes.iloc[0]) == "float64"
+    assert "close" in EXACT_PANELS
+    for name, frame in restored.panels.items():
+        if name not in EXACT_PANELS:
+            assert str(frame.dtypes.iloc[0]) == PANEL_DTYPE, name
+
+
+def test_narrowing_does_not_move_the_values(tmp_path, dsl_context):
+    """Halving the memory must not change what the search sees, only its precision."""
+    snap = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    exact = load_context(snap, dtype=None)
+    narrowed = load_context(snap)
+
+    for field in PRICE_FIELDS:
+        pd.testing.assert_frame_equal(
+            narrowed.panels[field].astype("float64"),
+            exact.panels[field],
+            check_exact=False,
+            rtol=1e-6,
+        )
+
+
+def test_parent_and_workers_agree_on_precision():
+    """Both go through `load_context`, so a candidate scores the same wherever it lands.
+
+    If the parent held float64 and the workers float32, the same expression could get a
+    different fitness depending on which process happened to score it — and the cache
+    keys on the expression, so the result would depend on scheduling.
+    """
+    import inspect
+
+    from search import parallel
+
+    assert "load_context" in inspect.getsource(parallel._init_worker)
+    assert "dtype" not in inspect.getsource(parallel._init_worker), (
+        "the worker must not override the default precision"
+    )
 
 
 def test_latest_snapshot_picks_the_most_recent(tmp_path, dsl_context):
