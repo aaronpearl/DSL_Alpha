@@ -353,3 +353,121 @@ def test_recycled_exclusion_removes_the_foreign_history(tmp_path, monkeypatch):
     assert "RCY" in set(ps.recycled["ticker"])
     assert ps.panels["close"]["RCY"].isna().all()
     assert ps.panels["close"]["OK"].notna().any()
+
+
+# --- sectors change over time -------------------------------------------------
+
+
+def test_the_2018_gics_restructure_is_honoured():
+    """Communication Services did not exist before 2018-09-24.
+
+    Labelling Alphabet or Disney with it back to 2004 ranks them against a peer group
+    that did not exist, and leaves the sectors they really belonged to without them.
+    Sector-neutrality is only as good as the peer groups.
+    """
+    from data.panels import sector_frame
+
+    index = pd.DatetimeIndex(list(pd.bdate_range("2015-01-01", "2020-01-01")))
+    frame = sector_frame(index, pd.Index(["GOOGL", "DIS", "T", "AAPL"]))
+
+    before, after = pd.Timestamp("2018-09-20"), pd.Timestamp("2018-09-25")
+    assert frame.loc[before, "GOOGL"] == "Information Technology"
+    assert frame.loc[after, "GOOGL"] == "Communication Services"
+    assert frame.loc[before, "DIS"] == "Consumer Discretionary"
+    assert frame.loc[after, "DIS"] == "Communication Services"
+    assert frame.loc[before, "T"] == "Telecommunication Services"
+    assert frame.loc[after, "T"] == "Communication Services"
+
+
+def test_a_name_that_never_moved_keeps_one_sector():
+    from data.panels import sector_frame
+
+    index = pd.DatetimeIndex(list(pd.bdate_range("2015-01-01", "2020-01-01")))
+    apple = sector_frame(index, pd.Index(["AAPL"]))["AAPL"]
+    assert apple.nunique() == 1
+
+
+def test_communication_services_appears_only_after_the_restructure():
+    from data.panels import load_restructure, sector_frame
+
+    index = pd.DatetimeIndex(list(pd.bdate_range("2010-01-01", "2020-01-01")))
+    movers = list(load_restructure()["ticker"])
+    frame = sector_frame(index, pd.Index(movers))
+
+    effective = pd.Timestamp("2018-09-24")
+    early = frame.loc[frame.index < effective]
+    assert not (early == "Communication Services").to_numpy().any()
+
+    # CTL and CBS left the index and carry no sector in the reference tables at all.
+    # They stay unknown rather than being guessed at, which is the house rule: a wrong
+    # sector silently ranks a name against the wrong peers, a missing one is visible.
+    known = frame.columns[frame.notna().any()]
+    after = frame.loc[frame.index >= effective, known]
+    assert (after == "Communication Services").to_numpy().all()
+
+
+def test_the_restructure_table_covers_the_names_that_actually_moved():
+    """A partial list would be worse than none: it would look correct."""
+    from data.panels import load_restructure
+
+    movers = set(load_restructure()["ticker"])
+    assert {"GOOGL", "GOOG", "FB", "DIS", "CMCSA", "NFLX", "T", "VZ"} <= movers
+    assert len(movers) >= 25
+
+
+# --- illiquid names and bad prints -------------------------------------------
+
+
+def _price_frame(n=80, names=8, seed=0):
+    rng = np.random.default_rng(seed)
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=n)))
+    cols = [f"T{i}" for i in range(names)]
+    close = pd.DataFrame(
+        100 * np.exp(np.cumsum(rng.normal(0, 0.01, (n, names)), axis=0)), index=idx, columns=cols
+    )
+    volume = pd.DataFrame(1e6, index=idx, columns=cols)
+    return close, volume
+
+
+def test_the_thinnest_names_leave_the_tradeable_universe():
+    """A cross-sectional alpha holds the tails, so the tails must be holdable."""
+    from data.panels import liquidity_mask
+
+    close, volume = _price_frame()
+    volume["T0"] = 1.0  # essentially untraded
+    mask = liquidity_mask(close, volume)
+    assert not mask["T0"].iloc[40:].any()
+    assert mask["T5"].iloc[40:].all()
+
+
+def test_a_reversing_spike_is_dropped_as_a_bad_print():
+    from data.panels import outlier_mask
+
+    close, _ = _price_frame()
+    close.iloc[40, 0] *= 5.0  # a typo: jumps and comes straight back
+    mask = outlier_mask(close)
+    assert not mask.iloc[40, 0]
+
+
+def test_a_genuine_repricing_is_kept():
+    """Requiring the reversal is what keeps real crash and takeover days in the panel."""
+    from data.panels import outlier_mask
+
+    close, _ = _price_frame()
+    close.iloc[40:, 0] *= 0.4  # halved and stayed there
+    assert outlier_mask(close).iloc[40:, 0].all()
+
+
+def test_the_vix_is_read_from_cache_by_default(monkeypatch):
+    """Pinning a panel should not depend on a live fetch."""
+    import data.panels as panels_module
+
+    calls = []
+    monkeypatch.setattr(
+        panels_module,
+        "requests",
+        type("R", (), {"get": staticmethod(lambda *a, **k: calls.append(1))})(),
+    )
+    if panels_module.VIX_CACHE.exists():
+        panels_module.fetch_vix()
+        assert not calls, "a cached VIX must not be refetched"

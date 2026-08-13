@@ -28,6 +28,7 @@ from .tiingo import CACHE_DIR, read_stored
 REFERENCE_DIR = Path(__file__).parent / "reference"
 PANEL_DIR = Path(__file__).parent / "cache" / "panels"
 MEMBERSHIP_TABLE = REFERENCE_DIR / "sp500_membership.csv"
+RESTRUCTURE_TABLE = REFERENCE_DIR / "gics_2018_restructure.csv"
 SECTOR_TABLE = REFERENCE_DIR / "sp500_sectors.csv"
 VIX_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
 VIX_CACHE = Path(__file__).parent / "cache" / "vix.csv"
@@ -37,6 +38,12 @@ PRICE_FIELDS = ("open", "high", "low", "close", "volume")
 MIN_COVERAGE = 0.5
 #: Membership intervals starting here carry a reconstruction floor, not a real join date.
 START_FLOOR = "2004-01-01"
+#: Trailing window for the liquidity screen, and the within-date percentile below which
+#: a name is treated as untradeable.
+LIQUIDITY_WINDOW = 20
+MIN_LIQUIDITY_PCT = 0.10
+#: A one-day move beyond this that reverses the next day is a bad print, not a price.
+MAX_DAILY_MOVE = 0.50
 
 
 class PanelError(Exception):
@@ -51,6 +58,25 @@ class PanelSet:
     as_of: pd.Timestamp
     #: Intervals excluded because the ticker had been reassigned to another company.
     recycled: pd.DataFrame = field(default_factory=pd.DataFrame)
+
+    def summary(self) -> pd.DataFrame:
+        """Coverage by year, so a data problem is visible before it distorts a search.
+
+        This existed as prose in the blueprint and nowhere as code, which meant nobody
+        looked at it.
+        """
+        close = self.panels["close"]
+        by_year = close.notna().sum(axis=1).groupby(close.index.year)
+        sectors = self.sectors.nunique(axis=1).groupby(close.index.year)
+        return pd.DataFrame(
+            {
+                "dates": close.notna().any(axis=1).groupby(close.index.year).sum(),
+                "mean_names": by_year.mean().round(1),
+                "min_names": by_year.min(),
+                "max_names": by_year.max(),
+                "sectors": sectors.max(),
+            }
+        )
 
     def to_context(self, min_names_per_sector: int = 5) -> Context:
         return Context(
@@ -69,8 +95,65 @@ def load_membership(path: Path = MEMBERSHIP_TABLE) -> pd.DataFrame:
 
 
 def load_sectors(path: Path = SECTOR_TABLE) -> pd.Series:
+    """Flat ticker -> sector, as classified today.
+
+    Kept because several callers want the current label, but it is *not* what the panel
+    is built from. See `sector_frame`, which is time-varying.
+    """
     df = pd.read_csv(path)
     return pd.Series(df["sector"].values, index=df["ticker"].values)
+
+
+def load_restructure(path: Path = RESTRUCTURE_TABLE) -> pd.DataFrame:
+    """Reclassifications that took effect on a date, rather than retroactively."""
+    if not path.exists():
+        return pd.DataFrame(columns=["ticker", "old_sector", "new_sector", "effective_date"])
+    df = pd.read_csv(path)
+    df["effective_date"] = pd.to_datetime(df["effective_date"])
+    return df
+
+
+def sector_frame(
+    index: pd.DatetimeIndex,
+    columns: pd.Index,
+    sectors: pd.Series | None = None,
+    restructure: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """A date x ticker frame of sector labels, honouring reclassification dates.
+
+    The reference tables carry `valid_from`/`valid_to`, but the panel was built by
+    broadcasting one label across all dates — so every name that has ever been
+    reclassified was ranked against the wrong peer group for the whole history.
+
+    The September 2018 GICS restructure makes that concrete. Communication Services did
+    not exist before 2018-09-24; on that date the whole Telecommunication Services sector
+    was renamed into it and twenty-three names moved across from Information Technology
+    and Consumer Discretionary — including Alphabet, Facebook, Disney, Comcast and
+    Netflix, which is to say several of the largest weights in the index. A static map
+    labels them Communication Services back to 2004, which is wrong twice over: those
+    names are ranked against a peer group that did not exist, and the sectors they
+    actually belonged to are left without them.
+
+    Sector-neutrality is the invariant this whole system is built on, and it is only as
+    good as the peer groups. This is not a refinement.
+    """
+    sectors = load_sectors() if sectors is None else sectors
+    restructure = load_restructure() if restructure is None else restructure
+
+    frame = pd.DataFrame({t: sectors.get(t, pd.NA) for t in columns}, index=index, columns=columns)
+    for row in restructure.itertuples():
+        if row.ticker not in frame.columns:
+            continue
+        # Only correct a name we can currently classify. Backfilling an old sector onto
+        # a ticker with no reference entry would leave it labelled before the effective
+        # date and unknown after it — half-classified, which is worse than unclassified:
+        # the early half would silently join a peer group and the late half would not.
+        if frame[row.ticker].isna().all():
+            continue
+        # The reference tables record where a name sits *now*, so the correction runs
+        # backwards: before the effective date it belonged to the old sector.
+        frame.loc[index < row.effective_date, row.ticker] = row.old_sector
+    return frame
 
 
 def fetch_vix(cache: Path = VIX_CACHE, refresh: bool = False) -> pd.Series:
@@ -146,12 +229,53 @@ def recycled_intervals(
     )
 
 
+def liquidity_mask(
+    close: pd.DataFrame,
+    volume: pd.DataFrame,
+    window: int = LIQUIDITY_WINDOW,
+    percentile: float = MIN_LIQUIDITY_PCT,
+) -> pd.DataFrame:
+    """False where a name is too thinly traded to hold a position in.
+
+    The zombie filter catches prices that stopped moving; this catches names that still
+    move but cannot absorb a trade. It matters more than the raw count suggests, because
+    a cross-sectional alpha puts all of its capital in the tails of the ranking — so the
+    least liquid names are exactly the ones it wants to hold most.
+
+    The threshold is a within-date percentile of trailing median dollar volume, so it
+    adapts to two decades of secular volume growth instead of drifting into
+    meaninglessness the way a fixed dollar floor would.
+    """
+    dollar_volume = (close * volume).rolling(window, min_periods=window // 2).median()
+    floor = dollar_volume.quantile(percentile, axis=1)
+    return dollar_volume.ge(floor, axis=0) | dollar_volume.isna()
+
+
+def outlier_mask(close: pd.DataFrame, max_move: float = MAX_DAILY_MOVE) -> pd.DataFrame:
+    """False on a bar whose move is too large to be a price and too isolated to be news.
+
+    A single bad print propagates through every operator that touches that date, and
+    `cs_winsorize` lives inside the DSL, which is far too late — by then the bad value
+    has already set the cross-sectional mean and standard deviation that everything else
+    is measured against. Rank IC lives in the tails, so a handful of bad prints can
+    dominate it.
+
+    Only moves that reverse are dropped. A genuine repricing stays put; a typo does not,
+    and requiring the reversal is what keeps real crash days in the panel.
+    """
+    returns = close.pct_change()
+    spike = returns.abs() > max_move
+    reverses = (returns * returns.shift(-1)) < -(max_move**2)
+    return ~(spike & reverses)
+
+
 def build_panels(
     tickers: list[str] | None = None,
     cache_dir: Path = CACHE_DIR,
     stale_run: int = STALE_RUN_DAYS,
     min_coverage: float = MIN_COVERAGE,
     vix: pd.Series | None = None,
+    refresh_vix: bool = False,
 ) -> PanelSet:
     """Assemble point-in-time panels from whatever the raw store holds."""
     membership = load_membership()
@@ -199,13 +323,15 @@ def build_panels(
         {t: stale[t].reindex(index).fillna(True) for t in columns}, index=index, columns=columns
     ).astype(bool)
     tradeable &= ~stale_frame
+    tradeable &= liquidity_mask(panels["close"], panels["volume"])
+    tradeable &= outlier_mask(panels["close"])
     panels = {field: frame.where(tradeable) for field, frame in panels.items()}
 
-    sectors = pd.DataFrame(
-        {t: sector_by_ticker.get(t, pd.NA) for t in columns}, index=index, columns=columns
-    ).where(tradeable)
+    sectors = sector_frame(index, columns, sector_by_ticker).where(tradeable)
 
-    vix_series = fetch_vix() if vix is None else vix
+    # Cached by default. Reaching for the live CBOE file on every build made the panel
+    # depend on a network call that has nothing to do with the pinning it exists for.
+    vix_series = fetch_vix(refresh=refresh_vix) if vix is None else vix
     market = {"vix": vix_series.reindex(index).ffill()}
 
     return PanelSet(

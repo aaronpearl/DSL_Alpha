@@ -180,6 +180,25 @@ rejected before they cost a panel evaluation:
   `ts_slope(close, 20)` under another name — both were in the library, at ICIR ∓0.1368.
   A negation below a linear operator hoists out, because a linear filter is odd.
 
+### Sectors are time-varying now
+`build_panels` loaded one sector per ticker and broadcast it across twenty years, even
+though the reference tables carry `valid_from`/`valid_to`. The September 2018 GICS
+restructure makes the cost concrete: Communication Services did not exist before
+2018-09-24, when the whole Telecommunication Services sector was renamed into it and
+twenty-three names moved across from Information Technology and Consumer Discretionary —
+Alphabet, Facebook, Disney, Comcast, Netflix among them, several of the largest weights
+in the index.
+
+A static map labelled those names Communication Services back to 2004. That is wrong
+twice: they were ranked against a peer group that did not exist, and the sectors they
+actually belonged to were left without them. Sector-neutrality is the invariant the whole
+system rests on and it is only as good as the peer groups, so this was not a refinement.
+The movers are recorded in `data/reference/gics_2018_restructure.csv` and applied by
+`sector_frame`.
+
+A name with no sector in the reference tables stays unclassified rather than being half
+corrected — `CTL` and `CBS` are the two current cases.
+
 ### The feature set
 The DSL ran on six inputs — OHLCV and VIX — which is a rich operator set applied to
 almost nothing. `data/derived.py` adds nine more, computed from adjusted OHLCV at load

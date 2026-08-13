@@ -15,6 +15,7 @@ refetch.
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,27 @@ import pandas as pd
 import requests
 
 CACHE_DIR = Path(__file__).parent / "cache" / "tiingo"
+#: Minimum seconds between requests. Tiingo's free tier caps hourly requests strictly
+#: and a bare loop over ~900 symbols trips it; the paid tiers are far more generous, so
+#: this is deliberately small and adjustable rather than conservative.
+MIN_REQUEST_INTERVAL = float(os.environ.get("TIINGO_MIN_INTERVAL", "0.2"))
+#: Statuses worth retrying: the rate limiter, and transient upstream failures.
+RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+MAX_RETRIES = 4
+RETRY_BACKOFF = 2.0
+
+_last_request = 0.0
+
+
+def _throttle() -> None:
+    """Space requests out, so a long ingest does not trip the hourly cap."""
+    global _last_request
+    wait = MIN_REQUEST_INTERVAL - (time.monotonic() - _last_request)
+    if wait > 0:
+        time.sleep(wait)
+    _last_request = time.monotonic()
+
+
 BASE_URL = "https://api.tiingo.com/tiingo/daily"
 START_DATE = "2004-01-01"
 
@@ -99,10 +121,21 @@ def fetch(
     params = {"token": api_token(), "startDate": start}
     if end:
         params["endDate"] = end
-    try:
-        response = session.get(f"{BASE_URL}/{symbol}/prices", params=params, timeout=30)
-    except requests.RequestException as exc:
-        return FetchResult(symbol, _to_frame([]), "error", type(exc).__name__)
+
+    for attempt in range(MAX_RETRIES):
+        _throttle()
+        try:
+            response = session.get(f"{BASE_URL}/{symbol}/prices", params=params, timeout=30)
+        except requests.RequestException as exc:
+            return FetchResult(symbol, _to_frame([]), "error", type(exc).__name__)
+        # 429 is the rate limiter, and 5xx is usually transient. Both are worth waiting
+        # out: an ingest of ~900 symbols that gives up on the first throttle leaves the
+        # panel silently short of names rather than failing loudly.
+        if response.status_code in RETRY_STATUS and attempt < MAX_RETRIES - 1:
+            time.sleep(RETRY_BACKOFF * (2**attempt))
+            continue
+        break
+
     if response.status_code != 200:
         return FetchResult(symbol, _to_frame([]), "error", f"http{response.status_code}")
     payload = response.json()
