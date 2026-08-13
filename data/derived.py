@@ -112,4 +112,6 @@ def derive(panels: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
 
 def with_derived(panels: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     """The panels plus everything derivable from them, without mutating the input."""
-    return {**panels, **derive(panels)}
+    from .indicators import compute as compute_indicators
+
+    return {**panels, **derive(panels), **compute_indicators(panels)}

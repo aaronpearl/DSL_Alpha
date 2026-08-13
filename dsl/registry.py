@@ -259,6 +259,28 @@ FEATURES: dict[str, Type] = {
     "gk_var": Type.PANEL,
     "rs_var": Type.PANEL,
     "yz_var": Type.PANEL,
+    # --- derived: technical indicators ---------------------------------------
+    # Precomputed because most are recursive (Wilder smoothing carries state across
+    # time) and re-running that recursion inside a mutating tree is both slow and
+    # pointless. The unbounded ones are normalised by price or turnover in
+    # `data/indicators.py`, so a cross-sectional rank compares like with like rather
+    # than ranking market capitalisation.
+    "rsi": Type.PANEL,
+    "macd_norm": Type.PANEL,
+    "bollinger_pct_b": Type.PANEL,
+    "bollinger_width": Type.PANEL,
+    "atr_norm": Type.PANEL,
+    "stochastic_k": Type.PANEL,
+    "cci": Type.PANEL,
+    "williams_r": Type.PANEL,
+    "adx": Type.PANEL,
+    "mfi": Type.PANEL,
+    "cmf": Type.PANEL,
+    "ultimate_osc": Type.PANEL,
+    "aroon_osc": Type.PANEL,
+    "donchian_pos": Type.PANEL,
+    "obv_norm": Type.PANEL,
+    "trix": Type.PANEL,
     # --- market context ------------------------------------------------------
     "vix": Type.MARKET,
 }

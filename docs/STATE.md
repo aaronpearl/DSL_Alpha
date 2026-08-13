@@ -327,6 +327,25 @@ percentage of the signal's level. The obvious version held back exactly nothing 
 `cs_rank` output in [0, 1]; rebased on the typical move it cuts churn from 0.151 to
 0.042 across its parameter range.
 
+### Technical indicators
+Sixteen more, in `data/indicators.py`, bringing the DSL from 5 panel features to 30. They
+are features rather than operators for a specific reason: RSI, ATR and ADX are built on
+Wilder smoothing, which is *recursive* — today's value depends on yesterday's value of
+the indicator itself. Re-running that recursion inside a mutating tree is slow and
+pointless, since it has no free parameter worth evolving.
+
+What matters more than the formulas is making them comparable across the cross-section.
+The bounded oscillators — RSI, %K, Williams %R, MFI, %b, CMF, Ultimate, Aroon, Donchian
+position, ADX — already are. The unbounded ones are not, and are normalised here: OBV is
+a running total whose scale follows share count and listing age, so a `cs_rank` on raw
+OBV would rank market capitalisation; MACD and ATR are divided by price.
+
+Wilder smoothing needed care. `ewm(adjust=False)` starts the recursion from the first
+observation, while the published formula starts from the simple mean of the first
+`period` bars — a fixed offset, largest exactly where the indicator first becomes
+readable. Each column is seeded at its own first valid bar, since names join the panel on
+different dates.
+
 ### Macros, and what is deliberately not an operator
 `ts_volatility(x, w)` **is** `ts_std(ts_returns(x, 1), w)`. Registering it would give one
 signal two spellings and let the search count each as a discovery. It is instead a

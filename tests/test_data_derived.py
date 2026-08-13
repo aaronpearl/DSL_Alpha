@@ -173,5 +173,7 @@ def test_with_derived_leaves_the_input_alone():
     p = _panels()
     before = set(p)
     merged = with_derived(p)
+    from data.indicators import INDICATOR_FEATURES
+
     assert set(p) == before, "the caller's dict must not be mutated"
-    assert set(merged) == before | set(DERIVED_FEATURES)
+    assert set(merged) == before | set(DERIVED_FEATURES) | set(INDICATOR_FEATURES)

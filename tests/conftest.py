@@ -37,8 +37,11 @@ def make_context(seed: int = 0, n_dates: int = N_DATES, min_names: int = 5) -> C
         # every overnight return exactly zero, which normalises to all-NaN and would
         # have quietly made the overnight features untestable.
         "open": (close.shift(1) * (1 + rng.normal(0, 0.004, close.shape))).fillna(close.iloc[0]),
+        # Deliberately asymmetric around the close. Making the bar symmetric drives
+        # every money-flow multiplier to exactly zero, which silently made CMF — and
+        # anything else keyed on where the close sits inside the bar — untestable.
         "high": close * (1 + spread),
-        "low": close * (1 - spread),
+        "low": close * (1 - spread * 0.6),
         "volume": pd.DataFrame(
             rng.lognormal(13, 0.5, close.shape).round(), index=dates, columns=tickers
         ),
