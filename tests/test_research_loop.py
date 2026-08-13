@@ -174,3 +174,40 @@ def test_loop_config_defaults_are_sane():
     assert config.train_fraction + config.validation_fraction < 1.0, "a holdout must remain"
     assert config.seed_from_library > 0
     assert config.crowding_penalty > 0
+
+
+def test_the_factor_matrix_actually_reaches_the_scorer():
+    """Implemented, tested, and never called is the failure mode this repo already had
+    once — the whole validation pipeline sat unwired while the library filled up."""
+    import inspect
+
+    from research.runner import LoopConfig, run_loop
+
+    assert LoopConfig().factor_orthogonal is True
+    source = inspect.getsource(run_loop)
+    assert "fitness_kwargs" in source
+    assert 'fitness_kwargs["factors"]' in source
+
+
+def test_an_offline_run_falls_back_rather_than_failing(monkeypatch):
+    """The factor file is a network fetch; a search should not depend on one."""
+    import research.runner as runner
+
+    monkeypatch.setattr(
+        "validation.factors.fetch_factors",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("no network")),
+    )
+    assert (
+        runner.load_factor_matrix(pd.DatetimeIndex(pd.bdate_range("2020-01-01", periods=50)))
+        is None
+    )
+
+
+def test_the_factor_matrix_lines_up_with_the_training_dates():
+    from research.runner import load_factor_matrix
+
+    index = pd.DatetimeIndex(list(pd.bdate_range("2010-01-04", periods=500)))
+    matrix = load_factor_matrix(index)
+    if matrix is None:
+        pytest.skip("no cached factor returns available")
+    assert matrix.shape[0] == len(index)

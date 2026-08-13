@@ -72,6 +72,12 @@ class LoopConfig:
     random_cycle_fraction: float = 0.75
     train_fraction: float = 0.6
     validation_fraction: float = 0.2
+    #: Score each candidate on the return stream the known risk premia cannot explain,
+    #: rather than on its raw IC. Without this the search spends thousands of trials
+    #: rediscovering momentum — which it did, producing a top twenty that was one idea
+    #: printed twenty times. Falls back silently to raw IC if the factor file is
+    #: unavailable, since an offline run is better than no run.
+    factor_orthogonal: bool = True
 
 
 @dataclass
@@ -179,6 +185,23 @@ def library_seed(conn, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATO
     return seeds
 
 
+def load_factor_matrix(index: pd.DatetimeIndex) -> np.ndarray | None:
+    """Fama-French factor returns aligned to the training dates, or None if unavailable.
+
+    Returned as a plain array rather than a frame because it is passed to every worker
+    in the pool and then into the inner scoring loop, where a DataFrame lookup per
+    candidate would be pure overhead.
+    """
+    try:
+        from validation.factors import align_factors, fetch_factors
+
+        aligned = align_factors(fetch_factors(), index)
+    except Exception:  # noqa: BLE001 - an offline run is better than no run
+        return None
+    values = aligned.to_numpy(dtype=float)
+    return values if np.isfinite(values).any() else None
+
+
 def run_loop(
     config: LoopConfig | None = None,
     name: str = "default",
@@ -211,6 +234,17 @@ def run_loop(
             flush=True,
         )
 
+    fitness_kwargs: dict = {}
+    if config.factor_orthogonal:
+        factors = load_factor_matrix(train.index)
+        if factors is None:
+            if verbose:
+                print("factor returns unavailable; scoring raw IC", flush=True)
+        else:
+            fitness_kwargs["factors"] = factors
+            if verbose:
+                print(f"scoring residual of {factors.shape[1]} risk factors", flush=True)
+
     evaluator_cm = None
     try:
         from search.parallel import ParallelEvaluator
@@ -220,6 +254,7 @@ def run_loop(
             horizon=config.horizon,
             train_fraction=config.train_fraction,
             processes=config.processes,
+            fitness_kwargs=fitness_kwargs,
         )
     except Exception:  # noqa: BLE001 - fall back to in-process scoring
         evaluator_cm = None
@@ -248,6 +283,7 @@ def run_loop(
                 verbose=verbose,
                 patience=config.patience,
                 min_diversity=config.min_diversity,
+                fitness_kwargs=fitness_kwargs,
             )
 
             state.cycle += 1
