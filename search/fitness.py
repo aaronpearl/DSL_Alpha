@@ -33,7 +33,7 @@ from backtesting.metrics import (
     quantile_turnover,
     rank_ic,
 )
-from dsl import Context, Expr, Op, canonical, evaluate_alpha, fold_negations, size
+from dsl import Context, Expr, Op, canonical, evaluate_alpha, fold_negations, size, walk
 
 #: |ICIR| below this is not worth paying for the quantile terms. A screened candidate
 #: is scored with the worst-case assumptions below, so screening can only ever
@@ -52,6 +52,16 @@ MIN_COVERAGE = 0.20
 #: rule. `cs_rank` is deliberately absent: ranking is non-affine and does change the
 #: signal, even though it rarely improves it.
 NO_OP_ROOTS = frozenset({"cs_zscore", "cs_demean", "cs_scale"})
+
+#: Operators that branch on a condition. Deep nests of these are the main overfitting
+#: vector in formulaic genetic programming: each one carves the history into cases, and
+#: enough of them can memorise which specific episodes to trade rather than learning
+#: anything. Arithmetic bloat is charged for by the complexity penalty; this is charged
+#: for separately because a logical node buys far more overfitting per node than an
+#: arithmetic one.
+LOGICAL_OPS = frozenset({"and", "or", "not", "xor", "gt", "lt", "ge", "le", "where", "trade_when"})
+#: More than this many logical nodes in one tree and it is carving, not forecasting.
+MAX_LOGICAL_NODES = 2
 
 
 #: Cells sampled from a signal to fingerprint it. Enough to estimate a correlation,
@@ -104,6 +114,11 @@ class Fitness:
 REJECTED = Fitness(value=-np.inf)
 
 
+def logical_nodes(expr: Expr) -> int:
+    """How many nodes in the tree branch on a condition."""
+    return sum(1 for node in walk(expr) if isinstance(node, Op) and node.name in LOGICAL_OPS)
+
+
 def evaluate_fitness(
     expr: Expr,
     ctx: Context,
@@ -132,6 +147,9 @@ def evaluate_fitness(
     # second spelling of an alpha the search can reach directly.
     if canonical(fold_negations(expr)) != canonical(expr):
         return Fitness(value=-np.inf, complexity=complexity, rejected="sign duplicate")
+
+    if logical_nodes(expr) > MAX_LOGICAL_NODES:
+        return Fitness(value=-np.inf, complexity=complexity, rejected="too conditional")
 
     try:
         signal = evaluate_alpha(expr, ctx)

@@ -46,13 +46,14 @@ def test_generated_alphas_are_always_valid_panels(rng):
         assert random_alpha(rng, max_depth=4).type is Type.PANEL
 
 
+def tree_depth(e):
+    from dsl import Op
+
+    return 1 + max((tree_depth(c) for c in e.children), default=0) if isinstance(e, Op) else 0
+
+
 def test_generation_respects_the_depth_budget(rng):
-    def depth(e):
-        from dsl import Op
-
-        return 1 + max((depth(c) for c in e.children), default=0) if isinstance(e, Op) else 0
-
-    assert all(depth(random_alpha(rng, max_depth=3)) <= 3 for _ in range(100))
+    assert all(tree_depth(random_alpha(rng, max_depth=3)) <= 3 for _ in range(100))
 
 
 def test_initial_population_is_deduplicated(rng):
@@ -551,7 +552,9 @@ def test_the_search_never_builds_a_pointless_self_nest():
     from search import random_alpha
 
     names = [n for n, s in OPERATORS.items() if s.rejects_self_nesting]
-    assert len(names) == 14
+    # Six linear filters, the four exponential smoothers, six idempotent operators and
+    # two involutions. The point of the assertion is that the set is deliberate.
+    assert len(names) == 18
     rng = np.random.default_rng(0)
     for _ in range(600):
         text = canonical(random_alpha(rng, max_depth=4))
@@ -617,3 +620,74 @@ def test_elites_never_consume_the_whole_population():
     )
     assert result.trials > 12, "offspring must still be generated"
     assert result.cache_hits >= 0
+
+
+# --- macros: common idioms drawn as one choice, stored as their expansion ------
+
+
+def test_a_macro_never_survives_as_an_operator_name():
+    """Macros expand at generation time, so the canonical form and hash stay unique.
+
+    Registering `ts_volatility` as an operator would give one signal two spellings and
+    let the search count each as a discovery — the exact failure the redundancy rules
+    exist to prevent.
+    """
+    from dsl import OPERATORS
+    from search.generate import MACROS, random_alpha
+
+    assert not set(MACROS) & set(OPERATORS), "a macro must not also be an operator"
+    rng = np.random.default_rng(4)
+    for _ in range(500):
+        text = canonical(random_alpha(rng, max_depth=4))
+        assert not any(name in text for name in MACROS)
+
+
+def test_the_volatility_idiom_becomes_reachable():
+    """Three specific nestings in a row is not something blind search finds often."""
+    from search.generate import random_alpha
+
+    rng = np.random.default_rng(3)
+    found = sum(
+        "ts_std(ts_returns(" in canonical(random_alpha(rng, max_depth=4)) for _ in range(2000)
+    )
+    assert found > 100, "macros exist so this pattern is drawn, not stumbled upon"
+
+
+def test_a_macro_is_charged_its_full_expanded_depth():
+    """Costing one level while expanding three would break the depth budget silently."""
+    from search.generate import random_expr
+
+    rng = np.random.default_rng(9)
+    for _ in range(800):
+        assert tree_depth(random_expr(rng, max_depth=3)) <= 3
+
+
+# --- conditional nesting is the main overfitting vector -----------------------
+
+
+def test_a_tree_that_is_mostly_conditions_is_rejected(dsl_context):
+    """Each logical node carves the history into cases; enough of them memorise it."""
+    from search.fitness import MAX_LOGICAL_NODES, evaluate_fitness, logical_nodes
+
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    over = parse(
+        "where(and(gt(close, open), lt(volume, dollar_volume)), "
+        "where(gt(high, low), ts_returns(close, 5), 0.0), 0.0)"
+    )
+    assert logical_nodes(over) > MAX_LOGICAL_NODES
+    assert evaluate_fitness(over, dsl_context, fwd).rejected == "too conditional"
+
+
+def test_a_single_regime_condition_is_still_allowed(dsl_context):
+    """The cap exists to stop carving, not to ban conditioning."""
+    from search.fitness import evaluate_fitness
+
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    modest = parse("where(gt(vix, 20.0), ts_returns(close, 5), ts_returns(close, 20))")
+    assert evaluate_fitness(modest, dsl_context, fwd).rejected == ""
+
+
+def test_arithmetic_depth_is_not_charged_as_conditional(dsl_context):
+    from search.fitness import logical_nodes
+
+    assert logical_nodes(parse("ts_slope(ts_rank(ts_mean(close, 5), 20), 60)")) == 0

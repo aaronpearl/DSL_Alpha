@@ -14,6 +14,8 @@ depends on its arguments, not on the operator.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 
 from dsl import FEATURES, OPERATORS, Const, Expr, Feature, Op, Type, TypeError_
@@ -45,6 +47,56 @@ def random_leaf(rng: np.random.Generator, market_weight: float = 0.12) -> Expr:
     return Feature(str(rng.choice(PANEL_FEATURES)))
 
 
+#: Compositions common enough to be worth drawing as a single choice, expanded on the
+#: spot into the tree they stand for.
+#:
+#: They are not operators. `ts_volatility(x, w)` *is* `ts_std(ts_returns(x, 1), w)` —
+#: adding it to the registry would give one signal two spellings and let the search
+#: count each as a discovery, which is precisely what the redundancy rules exist to
+#: stop. Expanding at generation time keeps the canonical form and the hash unique
+#: while making a three-node idiom cost one draw instead of three lucky ones.
+#: Each entry is (height, builder). The height is how many levels the expansion adds,
+#: and it is charged against the depth budget — a macro that expanded three levels while
+#: costing one would quietly let every tree grow past the limit the search was given.
+MACROS: dict[str, tuple[int, Callable[..., Expr]]] = {
+    # Realised volatility. The most common pattern in the literature, and one the
+    # search reaches only by stumbling on the right nesting.
+    "ts_volatility": (
+        2,
+        lambda child, window: Op("ts_std", (Op("ts_returns", (child,), (1,)),), (window,)),
+    ),
+    # Volatility-scaled return: the move, in units of how much this name usually moves.
+    "ts_sharpe": (
+        3,
+        lambda child, window: Op(
+            "div",
+            (
+                Op("ts_mean", (Op("ts_returns", (child,), (1,)),), (window,)),
+                Op("ts_std", (Op("ts_returns", (child,), (1,)),), (window,)),
+            ),
+        ),
+    ),
+}
+
+#: Share of operator draws that instead draw a macro.
+MACRO_RATE = 0.08
+
+
+def random_macro(
+    rng: np.random.Generator, max_depth: int, p_leaf: float, attempts: int
+) -> Expr | None:
+    """Expand a randomly chosen macro, or None if it will not fit or will not type."""
+    name = list(MACROS)[int(rng.integers(len(MACROS)))]
+    height, build = MACROS[name]
+    if max_depth < height:
+        return None
+    child = random_expr(rng, max_depth - height, p_leaf, attempts)
+    try:
+        return build(child, random_param(rng, "window"))
+    except TypeError_:
+        return None
+
+
 def random_expr(
     rng: np.random.Generator,
     max_depth: int = 4,
@@ -62,6 +114,10 @@ def random_expr(
 
     names = list(OPERATORS)
     for _ in range(attempts):
+        if rng.random() < MACRO_RATE:
+            expanded = random_macro(rng, max_depth, p_leaf, attempts)
+            if expanded is not None:
+                return expanded
         name = names[int(rng.integers(len(names)))]
         sig = OPERATORS[name]
         children = tuple(

@@ -16,9 +16,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from data.derived import with_derived
 from dsl import Context
 
 PANEL_DIR = Path(__file__).parent.parent / "data" / "cache" / "panels"
+#: Fields pinned on disk. Everything else the DSL can name is derived from these at
+#: load time, which keeps the snapshot the raw record and lets a new derived feature
+#: reach existing snapshots without a re-ingest.
 PRICE_FIELDS = ("open", "high", "low", "close", "volume")
 
 
@@ -37,7 +41,7 @@ def latest_snapshot(directory: Path = PANEL_DIR) -> Path:
 def load_context(snapshot: Path | None = None, min_names_per_sector: int = 5) -> Context:
     """Rebuild a Context from a pinned snapshot."""
     snapshot = snapshot or latest_snapshot()
-    panels = {f: pd.read_parquet(snapshot / f"{f}.parquet") for f in PRICE_FIELDS}
+    panels = with_derived({f: pd.read_parquet(snapshot / f"{f}.parquet") for f in PRICE_FIELDS})
     sectors = pd.read_parquet(snapshot / "sectors.parquet")
     market = pd.read_parquet(snapshot / "market.parquet")
     return Context(

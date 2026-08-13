@@ -289,6 +289,167 @@ def normalize_sector_neutral(x: pd.DataFrame, ctx: Context) -> pd.DataFrame:
 # dispatch table
 # --------------------------------------------------------------------------
 
+
+def ts_ewma(x: Series, window: int) -> Series:
+    """Exponentially weighted mean, span = `window`, alpha = 2/(window+1).
+
+    `adjust=True` computes a properly normalised weighted average of everything seen so
+    far rather than seeding the recursion with an arbitrary first value, so there is no
+    seed bias to decay away. `min_periods` blanks the warm-up: without it the first bar
+    would be reported as its own mean, which is a real number computed from one
+    observation and reads as signal.
+    """
+    return x.ewm(span=window, adjust=True, min_periods=window).mean()
+
+
+def ts_dema(x: Series, window: int) -> Series:
+    """Double EMA: 2*EMA - EMA(EMA). Same smoothing, roughly half the lag."""
+    first = ts_ewma(x, window)
+    return 2.0 * first - ts_ewma(first, window)
+
+
+def ts_tema(x: Series, window: int) -> Series:
+    """Triple EMA: 3*E1 - 3*E2 + E3. Less lag again, more overshoot."""
+    e1 = ts_ewma(x, window)
+    e2 = ts_ewma(e1, window)
+    return 3.0 * e1 - 3.0 * e2 + ts_ewma(e2, window)
+
+
+def ts_hull(x: Series, window: int) -> Series:
+    """Hull moving average, built from the linear-weighted mean already in the DSL.
+
+    HMA(n) = WMA(2*WMA(n/2) - WMA(n), sqrt(n)). `ts_decay_linear` *is* the weighted
+    moving average, which is why no separate WMA operator is needed.
+    """
+    half = max(2, int(round(window / 2)))
+    root = max(2, int(round(np.sqrt(window))))
+    raw = 2.0 * ts_decay_linear(x, half) - ts_decay_linear(x, window)
+    return ts_decay_linear(raw, root)
+
+
+def ts_resid(x: Series, y: Series, window: int) -> Series:
+    """Residual of a rolling ordinary least squares of x on y.
+
+    Computed from rolling moments rather than by fitting per window: beta is
+    cov(x,y)/var(y) and the intercept follows, so the whole thing is four rolling means
+    and no Python loop. A zero-variance window leaves the residual undefined rather than
+    dividing by it.
+    """
+    a, b = broadcast_pair(x, y)
+    var = _roll(b, window).var()
+    beta = _drop_inf(_roll(a, window).cov(b) / var.where(var > 0))
+    intercept = _roll(a, window).mean() - beta * _roll(b, window).mean()
+    return a - (intercept + beta * b)
+
+
+#: Bins used to quantise a window before measuring its entropy. Few enough that each
+#: bin is populated at short windows, many enough to distinguish shapes.
+ENTROPY_BINS = 5
+
+
+def _window_entropy(values: np.ndarray) -> np.ndarray:
+    """Shannon entropy of each window, in nats, after quantising to ENTROPY_BINS."""
+    lo = np.nanmin(values, axis=-1, keepdims=True)
+    hi = np.nanmax(values, axis=-1, keepdims=True)
+    # A window with no spread puts every observation in one bin, which is entropy zero.
+    # Treating it as undefined would report the most orderly case as missing.
+    span = np.where(hi > lo, hi - lo, 1.0)
+    scaled = (values - lo) / span
+    # The maximum lands exactly on the upper edge; fold it into the last bin.
+    binned = np.clip((scaled * ENTROPY_BINS).astype(float), 0, ENTROPY_BINS - 1e-9)
+    binned = np.where(np.isfinite(scaled), np.floor(binned), np.nan)
+
+    out = np.zeros(values.shape[:-1])
+    total = np.count_nonzero(np.isfinite(binned), axis=-1)
+    for b in range(ENTROPY_BINS):
+        count = np.count_nonzero(binned == b, axis=-1)
+        share = np.where(total > 0, count / np.maximum(total, 1), 0.0)
+        out -= np.where(share > 0, share * np.log(np.where(share > 0, share, 1.0)), 0.0)
+    return np.where(total > 0, out, np.nan)
+
+
+def ts_entropy(x: Series, window: int) -> Series:
+    return _windowed_reduce(x, window, _window_entropy)
+
+
+def hump(x: pd.DataFrame, ctx: Context, min_move: int, **_) -> pd.DataFrame:
+    """Carry yesterday's value forward unless the signal moved unusually far today.
+
+    The threshold is `min_move` multiples of *today's typical move* — the cross-sectional
+    mean absolute change across names on that date. Measuring against the typical move
+    rather than the typical level is what makes the operator usable anywhere in a tree:
+    a percentage of the level is meaningless for a rank in [0, 1], where a 4% band held
+    back exactly nothing, while "moved more than twice as much as the average name"
+    means the same thing whatever reaches it.
+
+    That scale compares today against yesterday and nothing later, so it stays causal —
+    which the operator-wide property test enforces.
+
+    Sequential by nature: today's output depends on today's *output*, not merely on
+    today's input. It is the one operator that cannot be a vectorised expression.
+    """
+    values = x.to_numpy(dtype=float)
+    with warnings.catch_warnings():
+        # A date where nothing moved, or nothing is defined, has no scale; the guard in
+        # the loop turns that into holding nothing.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        moves = np.abs(np.diff(values, axis=0, prepend=np.nan))
+        scale = np.nanmean(moves, axis=1) * float(min_move)
+    out = np.full(values.shape, np.nan)
+    previous = np.full(values.shape[1], np.nan)
+    for i in range(values.shape[0]):
+        row = values[i]
+        limit = scale[i] if np.isfinite(scale[i]) else 0.0
+        present = np.isfinite(row)
+        # Hold only where there is something to hold and the move was small. A name with
+        # no data today is not tradeable today, so it must not inherit yesterday's
+        # signal — holding through NaN would resurrect delisted names indefinitely.
+        held = present & np.isfinite(previous) & (np.abs(row - previous) <= limit)
+        previous = np.where(present & ~held, row, previous)
+        out[i] = np.where(present, previous, np.nan)
+    return pd.DataFrame(out, index=x.index, columns=x.columns)
+
+
+def trade_when(cond, alpha, exit_cond, **_):
+    """Hold `alpha` while `cond`, blank it when `exit_cond`, otherwise keep yesterday's.
+
+    A regime gate with memory. `where` re-decides every day and so churns the book on
+    every flicker of the condition; this holds the position until told to leave.
+    """
+    frame = _as_frame_like(alpha, alpha)
+    entering = _as_frame_like(cond, frame) > 0
+    leaving = _as_frame_like(exit_cond, frame) > 0
+    held = frame.where(entering)
+    held = held.ffill()
+    return held.where(~leaving)
+
+
+def vector_neut(x, v, ctx: Context, **_):
+    """Project x off v within each (date, sector) group.
+
+    `cs_demean` removes a categorical exposure; a continuous one — beta, size, a
+    volatility loading — needs the projection instead, and no combination of the
+    categorical operators reproduces it.
+    """
+    a, b = broadcast_pair(x, v)
+    xv = a.to_numpy(dtype=float)
+    vv = b.to_numpy(dtype=float)
+    out = np.full(xv.shape, np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        for mask in ctx.sector_mask_arrays:
+            gx = np.where(mask, xv, np.nan)
+            gv = np.where(mask, vv, np.nan)
+            counts = np.count_nonzero(np.isfinite(gx) & np.isfinite(gv), axis=1)
+            dot = np.nansum(gx * gv, axis=1)
+            norm = np.nansum(gv * gv, axis=1)
+            coefficient = np.where(norm > 0, dot / np.where(norm > 0, norm, 1.0), np.nan)
+            result = gx - coefficient[:, None] * gv
+            result = np.where((counts >= ctx.min_names_per_sector)[:, None], result, np.nan)
+            np.copyto(out, result, where=mask & np.isfinite(result))
+    return pd.DataFrame(out, index=a.index, columns=a.columns)
+
+
 IMPLEMENTATIONS: dict[str, Callable] = {
     # --- time series, unary -------------------------------------------------
     "ts_mean": lambda x, window, **_: _roll(x, window).mean(),
@@ -354,6 +515,18 @@ IMPLEMENTATIONS: dict[str, Callable] = {
     "and": _binary(lambda a, b: a * b),
     "or": _binary(lambda a, b: _keep_unknown(a + b > 0, a + b)),
     "not": lambda x, **_: 1.0 - x,
+    "xor": _binary(lambda a, b: _keep_unknown((a + b) == 1, a + b)),
     # --- selection ----------------------------------------------------------
     "where": lambda cond, a, b, **_: _select(cond, a, b),
+    "trade_when": trade_when,
+    # --- exponential smoothing ----------------------------------------------
+    "ts_ewma": lambda x, window, **_: ts_ewma(x, window),
+    "ts_dema": lambda x, window, **_: ts_dema(x, window),
+    "ts_tema": lambda x, window, **_: ts_tema(x, window),
+    "ts_hull": lambda x, window, **_: ts_hull(x, window),
+    # --- residualisation and shape ------------------------------------------
+    "ts_resid": lambda a, b, window, **_: ts_resid(a, b, window),
+    "ts_entropy": lambda x, window, **_: ts_entropy(x, window),
+    "hump": hump,
+    "vector_neut": vector_neut,
 }

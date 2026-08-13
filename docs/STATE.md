@@ -180,6 +180,52 @@ rejected before they cost a panel evaluation:
   `ts_slope(close, 20)` under another name — both were in the library, at ICIR ∓0.1368.
   A negation below a linear operator hoists out, because a linear filter is odd.
 
+### The feature set
+The DSL ran on six inputs — OHLCV and VIX — which is a rich operator set applied to
+almost nothing. `data/derived.py` adds nine more, computed from adjusted OHLCV at load
+time so existing pinned snapshots gain them without a re-ingest:
+
+| Feature | Why it could not be reached before |
+|---|---|
+| `typical_price` | Seven nodes to express, and the complexity penalty charges for all seven |
+| `dollar_volume` | The `adv{d}` base of ~20 Alpha101 formulas; also the stationary form of `volume` |
+| `overnight_ret`, `intraday_ret` | **Unreachable at any cost**: no composition pairs today's open with yesterday's close |
+| `pk_var`, `gk_var`, `rs_var`, `yz_var` | Daily range-based variance; up to ~14x the efficiency of close-to-close |
+| `amihud_illiq` | Priced illiquidity |
+
+Daily estimators, not windowed operators — the search supplies the window with the same
+mutation it uses everywhere else, which keeps the operator set orthogonal and the
+redundancy rules provable.
+
+Eleven operators joined them: `ts_ewma`/`ts_dema`/`ts_tema`/`ts_hull` (infinite-impulse
+filters, genuinely outside the reach of the rolling windows), `ts_resid` (the part of a
+move a rolling regression on another series cannot explain), `vector_neut` (projection
+off a *continuous* risk vector, where `cs_demean` only removes a categorical one),
+`ts_entropy`, `hump` and `trade_when` (turnover brakes), and `xor`.
+
+`hump` is worth a note: its threshold is a multiple of *today's typical move*, not a
+percentage of the signal's level. The obvious version held back exactly nothing on a
+`cs_rank` output in [0, 1]; rebased on the typical move it cuts churn from 0.151 to
+0.042 across its parameter range.
+
+### Macros, and what is deliberately not an operator
+`ts_volatility(x, w)` **is** `ts_std(ts_returns(x, 1), w)`. Registering it would give one
+signal two spellings and let the search count each as a discovery. It is instead a
+*macro*: drawn as one choice and expanded before hashing, so a three-node idiom costs one
+draw rather than three lucky ones, while the canonical form stays unique. Random alphas
+containing the volatility idiom went from near-zero to ~20%.
+
+Also skipped on purpose: `clip` (`cs_winsorize` already is it), a `ts_wma` operator
+(`ts_decay_linear` already is the weighted moving average), and fractional differencing
+(`cs_rank` and the root contract already absorb the scale it preserves).
+
+### Conditional nesting is capped
+Deep `where`/boolean trees are the main overfitting vector in formulaic genetic
+programming: each logical node carves history into cases, and enough of them memorise
+which episodes to trade. Arithmetic bloat is charged by the complexity penalty; logical
+nodes are now capped separately at two per tree, because a logical node buys far more
+overfitting per node than an arithmetic one.
+
 ### The window-sensitivity gate
 A real effect sits on a plateau: nudge the window and it weakens smoothly. An overfit one
 is a spike at whichever value happened to fit the training noise. `validation/sensitivity.py`

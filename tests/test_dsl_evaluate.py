@@ -270,3 +270,161 @@ def test_market_feature_supplied_as_a_panel_is_rejected():
             market={},
             sectors=pd.DataFrame("S1", index=a.index, columns=a.columns),
         )
+
+
+# --- exponential smoothing ---------------------------------------------------
+
+
+def test_ewma_blanks_its_warm_up(ctx):
+    """The first bar is its own mean — a real number from one observation, which reads
+    as signal. min_periods must suppress it."""
+    from dsl.operators import ts_ewma
+
+    out = ts_ewma(ctx.panels["close"], 20)
+    assert out.iloc[:19].isna().all().all()
+    assert out.iloc[19:].notna().any().any()
+
+
+def test_ewma_is_not_a_rolling_mean(ctx):
+    """An IIR filter, so it is genuinely outside what the rolling windows can express."""
+    from dsl.operators import ts_ewma
+
+    close = ctx.panels["close"]
+    ewma = ts_ewma(close, 20).iloc[30:]
+    rolling = close.rolling(20).mean().iloc[30:]
+    assert not np.allclose(ewma.to_numpy(), rolling.to_numpy(), equal_nan=True)
+
+
+def test_ewma_weights_recent_data_more_heavily():
+    """A step change should move the EMA faster than the equal-weighted mean."""
+    from dsl.operators import ts_ewma
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=60)))
+    step = pd.DataFrame({"A": [0.0] * 40 + [1.0] * 20}, index=idx)
+    assert ts_ewma(step, 20).iloc[45, 0] > step.rolling(20).mean().iloc[45, 0]
+
+
+@pytest.mark.parametrize("name", ["ts_dema", "ts_tema", "ts_hull"])
+def test_the_low_lag_smoothers_track_a_trend_more_closely_than_the_ema(name, ctx):
+    """That is their entire purpose; if they do not, they are just slower EMAs."""
+    from dsl.operators import IMPLEMENTATIONS, ts_ewma
+
+    trend = pd.DataFrame(
+        {"A": np.arange(300.0)},
+        index=pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=300))),
+    )
+    tail = slice(120, None)
+    lag_ema = (trend - ts_ewma(trend, 20)).iloc[tail].abs().mean().iloc[0]
+    lag_fast = (trend - IMPLEMENTATIONS[name](trend, window=20)).iloc[tail].abs().mean().iloc[0]
+    assert lag_fast < lag_ema
+
+
+# --- residualisation ---------------------------------------------------------
+
+
+def test_ts_resid_removes_what_the_regression_explains():
+    """A signal that is exactly a multiple of y must residualise to nothing."""
+    from dsl.operators import ts_resid
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=200)))
+    rng = np.random.default_rng(0)
+    y = pd.DataFrame({"A": rng.normal(0, 1, 200)}, index=idx)
+    x = 3.0 * y + 5.0
+    assert ts_resid(x, y, 60).iloc[80:].abs().max().max() < 1e-8
+
+
+def test_ts_resid_keeps_what_the_regression_cannot_explain():
+    from dsl.operators import ts_resid
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=300)))
+    rng = np.random.default_rng(1)
+    y = pd.DataFrame({"A": rng.normal(0, 1, 300)}, index=idx)
+    own = pd.DataFrame({"A": rng.normal(0, 1, 300)}, index=idx)
+    residual = ts_resid(2.0 * y + own, y, 60).iloc[100:]
+    assert residual.std().iloc[0] > 0.5
+
+
+# --- shape and turnover ------------------------------------------------------
+
+
+def test_entropy_is_lowest_when_a_window_is_constant():
+    from dsl.operators import ts_entropy
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=100)))
+    rng = np.random.default_rng(0)
+    flat = pd.DataFrame({"A": np.ones(100)}, index=idx)
+    noisy = pd.DataFrame({"A": rng.normal(0, 1, 100)}, index=idx)
+    assert np.nanmax(ts_entropy(flat, 30).to_numpy()) == pytest.approx(0.0, abs=1e-12)
+    assert np.nanmedian(ts_entropy(noisy, 30).to_numpy()) > 1.0
+
+
+def test_hump_reduces_how_much_the_signal_churns(ctx):
+    """It exists to cut turnover, so it has to cut turnover."""
+    from dsl import evaluate_alpha, parse
+
+    raw = evaluate_alpha(parse("cs_rank(ts_returns(close, 5))"), ctx)
+    humped = evaluate_alpha(parse("hump(cs_rank(ts_returns(close, 5)), 4)"), ctx)
+    assert humped.diff().abs().mean().mean() < raw.diff().abs().mean().mean()
+
+
+def test_trade_when_holds_through_a_flicker_in_the_condition():
+    """`where` re-decides daily and churns the book; this holds until told to exit."""
+    from dsl.operators import trade_when
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=6)))
+    alpha = pd.DataFrame({"A": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]}, index=idx)
+    enter = pd.DataFrame({"A": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]}, index=idx)
+    never = pd.DataFrame({"A": [0.0] * 6}, index=idx)
+
+    held = trade_when(enter, alpha, never)
+    assert held["A"].tolist() == [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+
+
+def test_trade_when_flattens_on_the_exit():
+    from dsl.operators import trade_when
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=4)))
+    alpha = pd.DataFrame({"A": [1.0, 2.0, 3.0, 4.0]}, index=idx)
+    enter = pd.DataFrame({"A": [1.0, 0.0, 0.0, 0.0]}, index=idx)
+    leave = pd.DataFrame({"A": [0.0, 0.0, 1.0, 0.0]}, index=idx)
+
+    held = trade_when(enter, alpha, leave)["A"]
+    assert held.iloc[1] == 1.0
+    assert np.isnan(held.iloc[2]), "the exit must flatten the position"
+
+
+# --- continuous neutralisation -----------------------------------------------
+
+
+def test_vector_neut_leaves_no_exposure_to_the_vector(ctx):
+    """The point of a projection: what remains is orthogonal to what was removed."""
+    from dsl import evaluate, parse
+
+    signal = evaluate(parse("vector_neut(ts_returns(close, 5), cs_rank(dollar_volume))"), ctx)
+    risk = evaluate(parse("cs_rank(dollar_volume)"), ctx)
+
+    for mask in ctx.sector_mask_arrays:
+        s = np.where(mask, signal.to_numpy(), np.nan)
+        v = np.where(mask, risk.to_numpy(), np.nan)
+        dot = np.nansum(s * v, axis=1)
+        scale = np.sqrt(np.nansum(s * s, axis=1) * np.nansum(v * v, axis=1))
+        aligned = np.abs(dot[scale > 0] / scale[scale > 0])
+        assert np.nanmax(aligned, initial=0.0) < 1e-8
+
+
+def test_vector_neut_differs_from_categorical_demeaning(ctx):
+    """If it matched cs_demean it would be a longer spelling of an existing operator."""
+    from dsl import evaluate, parse
+
+    projected = evaluate(parse("vector_neut(ts_returns(close, 5), yz_var)"), ctx)
+    demeaned = evaluate(parse("cs_demean(ts_returns(close, 5))"), ctx)
+    assert not np.allclose(projected.to_numpy(), demeaned.to_numpy(), equal_nan=True)
+
+
+def test_xor_is_exclusive():
+    from dsl.operators import IMPLEMENTATIONS
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=4)))
+    a = pd.DataFrame({"A": [1.0, 1.0, 0.0, 0.0]}, index=idx)
+    b = pd.DataFrame({"A": [1.0, 0.0, 1.0, 0.0]}, index=idx)
+    assert IMPLEMENTATIONS["xor"](a, b)["A"].tolist() == [0.0, 1.0, 1.0, 0.0]

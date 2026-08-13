@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from data.derived import with_derived
 from dsl import Context
 
 N_DATES = 120
@@ -32,13 +33,19 @@ def make_context(seed: int = 0, n_dates: int = N_DATES, min_names: int = 5) -> C
 
     panels = {
         "close": close,
-        "open": close.shift(1).fillna(close.iloc[0]),
+        # A real open gaps from the prior close. Setting it equal to that close made
+        # every overnight return exactly zero, which normalises to all-NaN and would
+        # have quietly made the overnight features untestable.
+        "open": (close.shift(1) * (1 + rng.normal(0, 0.004, close.shape))).fillna(close.iloc[0]),
         "high": close * (1 + spread),
         "low": close * (1 - spread),
         "volume": pd.DataFrame(
             rng.lognormal(13, 0.5, close.shape).round(), index=dates, columns=tickers
         ),
     }
+    # Derived exactly as `load_context` does it, so a test context and a real one offer
+    # the DSL the same feature set. Without this every test would be blind to half of it.
+    panels = with_derived(panels)
     market = {"vix": pd.Series(rng.uniform(10, 35, n_dates), index=dates, name="vix")}
     sectors = pd.DataFrame(
         [[s for s in SECTORS for _ in range(NAMES_PER_SECTOR)]] * n_dates,
