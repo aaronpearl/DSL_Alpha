@@ -236,7 +236,7 @@ def validate_library(
 
 def main() -> None:
     warnings.filterwarnings("ignore")
-    from research.panels_io import latest_snapshot, load_context
+    from data.panels_io import latest_snapshot, load_context
 
     parser = argparse.ArgumentParser(
         prog="python -m library validate",

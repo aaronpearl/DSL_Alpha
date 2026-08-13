@@ -28,11 +28,12 @@ import numpy as np
 import pandas as pd
 
 from backtesting.returns import forward_returns
-from dsl import Context, Expr, canonical, expr_hash, skeleton
+from dsl import Context, Expr, canonical, expr_hash
 
 from .fitness import Fitness, FitnessCache, evaluate_fitness, similarity
 from .generate import initial_population, random_alpha
 from .operators import crossover, mutate
+from .simplify import skeleton
 
 #: train, validation, holdout. The middle segment exists to absorb threshold tuning.
 #: Dates dropped from the end of each segment so a forward label cannot straddle the

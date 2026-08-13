@@ -2,6 +2,7 @@
 # Bare `pytest` (as CI invokes it) does not put the repo root on sys.path the way
 # `python -m pytest` does, so `import data...` fails without this.
 pythonpath = ["."]
+markers = ["integration: exercises several modules together rather than one"]
 testpaths = ["tests"]
 
 [tool.ruff]

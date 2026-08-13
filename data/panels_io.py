@@ -1,5 +1,12 @@
 """Loading a pinned panel snapshot.
 
+Lives in `data/` because that is what it is: reading stored panels off disk. It sat in
+`research/` and made `search/parallel.py` import the orchestration layer in order to load
+data, which put a cycle in the import graph — search depended on research, research on
+search.
+
+Loading a pinned panel snapshot.
+
 Worker processes cannot inherit a `Context` cheaply — the default start method on macOS
 is spawn, so anything sent to a worker is pickled, and pickling a 5,685 x 824 panel per
 task would cost far more than the evaluation it carries. Instead each worker loads the
@@ -16,10 +23,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from data.derived import with_derived
 from dsl import Context
 
-PANEL_DIR = Path(__file__).parent.parent / "data" / "cache" / "panels"
+from .derived import with_derived
+from .paths import PANEL_DIR  # noqa: F401
+
 #: Fields pinned on disk. Everything else the DSL can name is derived from these at
 #: load time, which keeps the snapshot the raw record and lets a new derived feature
 #: reach existing snapshots without a re-ingest.

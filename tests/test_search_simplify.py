@@ -7,7 +7,8 @@ import pytest
 
 from backtesting.metrics import rank_ic
 from backtesting.returns import forward_returns
-from dsl import canonical, evaluate_alpha, fold_negations, parse
+from dsl import canonical, evaluate_alpha, parse
+from search.simplify import fold_negations
 
 
 def folded(text: str) -> str:

@@ -12,8 +12,26 @@ from .redundancy import (
     screen_correlation,
     shrink_correlation,  # noqa: F401
 )
+from .report import AlphaReport, score
+from .resampling import (
+    BootstrapResult,
+    PermutationResult,
+    WalkForwardResult,
+    block_bootstrap_ic,
+    permutation_test,
+    walk_forward,
+)
 
 __all__ = [
+    "AlphaReport",
+    "correlation_matrix",
+    "score",
+    "BootstrapResult",
+    "PermutationResult",
+    "WalkForwardResult",
+    "block_bootstrap_ic",
+    "permutation_test",
+    "walk_forward",
     "Attribution",
     "FactorError",
     "LibraryResult",

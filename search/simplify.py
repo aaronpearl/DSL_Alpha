@@ -17,14 +17,17 @@ a sign-agnostic search can drop it.
 
 Deliberately *not* used by `canonical` or `expr_hash`. Those back the library's primary
 key, and folding them would silently rewrite the identity of every alpha already stored.
-This is a search-time judgement about what is worth trying, so it lives beside the other
-such judgements in `search/fitness.py`.
+
+This lives in `search/` rather than `dsl/` for the same reason: it is a judgement about
+what is worth *trying*, which depends on how fitness scores things, not a statement about
+what the language can express. Putting it in `dsl/` made the language layer know about
+sign-agnostic scoring.
 """
 
 from __future__ import annotations
 
-from .expr import Const, Expr, Feature, Op, TypeError_
-from .registry import OPERATORS
+from dsl import OPERATORS, Const, Expr, Feature, Op
+from dsl.expr import TypeError_
 
 
 def _fold(expr: Expr) -> tuple[Expr, bool]:

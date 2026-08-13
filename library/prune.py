@@ -159,7 +159,7 @@ def main() -> None:
     import warnings
 
     warnings.filterwarnings("ignore")
-    from research.panels_io import latest_snapshot, load_context
+    from data.panels_io import latest_snapshot, load_context
 
     from .store import connect
 

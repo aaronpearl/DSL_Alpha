@@ -25,6 +25,7 @@ from .operators import (
     replace_at,
 )
 from .parallel import ParallelEvaluator
+from .simplify import fold_negations, skeleton
 
 __all__ = [
     "ParallelEvaluator",
@@ -38,6 +39,8 @@ __all__ = [
     "diverse_top",
     "evolve",
     "fingerprint",
+    "fold_negations",
+    "skeleton",
     "initial_population",
     "mutate",
     "mutate_hoist",

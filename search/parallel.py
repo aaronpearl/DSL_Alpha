@@ -36,7 +36,7 @@ def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dic
 
     warnings.filterwarnings("ignore")
     from backtesting.returns import forward_returns
-    from research.panels_io import load_context
+    from data.panels_io import load_context
 
     from .evolve import split_context
 

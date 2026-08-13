@@ -33,7 +33,9 @@ from backtesting.metrics import (
     quantile_turnover,
     rank_ic,
 )
-from dsl import Context, Expr, Op, canonical, evaluate_alpha, fold_negations, size, walk
+from dsl import Context, Expr, Op, canonical, evaluate_alpha, size, walk
+
+from .simplify import fold_negations
 
 #: |ICIR| below this is not worth paying for the quantile terms. A screened candidate
 #: is scored with the worst-case assumptions below, so screening can only ever

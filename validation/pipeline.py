@@ -30,12 +30,12 @@ import pandas as pd
 
 from backtesting.metrics import deflated_sharpe_ratio, ic_summary, rank_ic, sharpe
 from backtesting.returns import forward_returns
-from backtesting.validation import permutation_test, walk_forward
 from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash
 
 from .attribution import Attribution, alpha_returns, attribute
 from .factors import align_factors
 from .redundancy import PCAReport, RedundancyReport, effective_trials, screen_correlation
+from .resampling import permutation_test, walk_forward
 from .sensitivity import SensitivityReport, window_sensitivity
 
 #: Permutation iterations. 200 resolves a p-value only to about 0.005, which cannot

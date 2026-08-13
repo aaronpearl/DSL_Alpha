@@ -1,4 +1,11 @@
-"""Non-parametric significance tests and out-of-sample validation.
+"""Randomisation and resampling tests.
+
+Moved out of `backtesting/`: a permutation test is not a simulation of trading, and a
+reader looking for "how do we know this is not noise" looks in `validation/`. Leaving
+them under `backtesting/` also made `search/fitness.py` import from the backtesting
+layer, which inverts the pipeline's own direction of flow.
+
+Non-parametric significance tests and out-of-sample validation.
 
 The parametric t-statistic on an IC series is unreliable here. Scoring an h-day forward
 return every day means neighbouring observations share h-1 days of return, and the
@@ -26,7 +33,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from .metrics import _row_corr, _row_ranks, ic_summary, rank_ic
+from backtesting.metrics import _row_corr, _row_ranks, ic_summary, rank_ic
 
 
 @dataclass(frozen=True)

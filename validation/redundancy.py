@@ -84,13 +84,25 @@ class PCAReport:
         return float(1.0 - (self.effective_rank - 1) / (self.n_alphas - 1))
 
 
-def correlation_matrix(signals: dict[str, pd.DataFrame]) -> pd.DataFrame:
+def correlation_matrix(
+    signals: dict[str, pd.DataFrame], fill_missing: float | None = 0.0
+) -> pd.DataFrame:
+    """Pairwise rank correlation between alphas.
+
+    `fill_missing` decides what an incomputable pair becomes. The eigendecomposition
+    needs a number, so it takes 0.0 — "assume uncorrelated", the conservative choice
+    since it cannot manufacture redundancy. A report shown to a person passes None
+    instead, because "we could not measure this" and "these are unrelated" are different
+    statements and only one of them should be printed as 0.00.
+    """
     names = list(signals)
     out = pd.DataFrame(np.eye(len(names)), index=names, columns=names)
     for i, a in enumerate(names):
         for b in names[i + 1 :]:
             value = alpha_correlation(signals[a], signals[b])
-            out.loc[a, b] = out.loc[b, a] = 0.0 if not np.isfinite(value) else value
+            if not np.isfinite(value):
+                value = fill_missing if fill_missing is not None else np.nan
+            out.loc[a, b] = out.loc[b, a] = value
     return out
 
 

@@ -380,6 +380,44 @@ same arithmetic costs nothing, because it can only ever remove candidates.
 The gate is unit-tested but has not yet fired on real data: every candidate so far dies at
 an earlier, cheaper gate.
 
+## Module layering
+The import graph is now acyclic and one-directional, and a test enforces it:
+
+```
+dsl          -> (nothing)
+backtesting  -> (nothing)
+data         -> dsl
+search       -> backtesting, data, dsl
+validation   -> backtesting, dsl
+ensemble     -> backtesting, dsl
+library      -> backtesting, data, dsl, search, validation
+research     -> data, dsl, library, search
+```
+
+Four moves got it there. `backtesting/validation.py` (permutation, bootstrap,
+walk-forward) became `validation/resampling.py` — a permutation test is not a simulation
+of trading. `backtesting/report.py` became `validation/report.py` for the same reason,
+and because leaving it forced `backtesting` to import `validation`, which imports it
+back. `research/panels_io.py` became `data/panels_io.py`, since reading pinned panels off
+disk is data access, and its old home made `search` import the orchestration layer to
+load data. And `dsl/simplify.py` became `search/simplify.py`: negation folding is a
+judgement about what is worth *trying*, which depends on how fitness scores things, not a
+statement about what the language can express.
+
+Two genuine cycles existed before this: `search` <-> `research`, and `library` <->
+`research` — the second consisting entirely of one path string, now in `data/paths.py`.
+
+There is also now one integration test. Every other test in the suite is a unit test,
+which leaves a specific hole: nothing notices when two modules stop agreeing on an
+interface, because each side keeps its own tests green while the seam between them rots.
+It runs search -> validate -> ensemble -> backtest and asserts each stage hands the next
+something usable.
+
+Dependencies are pinned exactly for numpy, pandas, scikit-learn and scipy. The
+sector-neutral invariant is asserted byte-identical and the deflated-Sharpe arithmetic is
+compared against fixed thresholds, so a minor-version change in how a reduction
+accumulates can move a result without breaking a test.
+
 ## Known limitations
 - **354 sectors are `suggested_unverified`** in `data/reference/sectors_manual.csv` —
   model-supplied, awaiting review. The tag is provenance, not a defect: if an alpha

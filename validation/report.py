@@ -1,4 +1,12 @@
-"""Scoring an alpha end to end.
+"""Scoring one alpha, end to end.
+
+Moved out of `backtesting/` along with the resampling tests. This is the evaluation
+harness — "is this alpha real?" — not a simulation of trading, and keeping it under
+`backtesting/` forced that package to import `validation/`, which imports it back. The
+layers now run one way: data -> dsl -> backtesting (simulation and metrics) ->
+validation -> library.
+
+Scoring an alpha end to end.
 
 `score` is what the genetic algorithm's fitness function will call. It evaluates the
 expression, pairs it with forward returns under the timing contract, and returns every
@@ -13,10 +21,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash, max_lookback, size
-
-from .metrics import (
-    alpha_correlation,
+from backtesting.metrics import (
     decay_profile,
     ic_half_life,
     ic_summary,
@@ -31,8 +36,10 @@ from .metrics import (
     signal_half_life,
     spread_series,
 )
-from .returns import forward_returns
-from .validation import (
+from backtesting.returns import forward_returns
+from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash, max_lookback, size
+
+from .resampling import (
     BootstrapResult,
     PermutationResult,
     WalkForwardResult,
@@ -180,12 +187,11 @@ def score(
 
 
 def correlation_matrix(signals: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    """Pairwise rank correlation between alphas — the redundancy screen's input."""
-    names = list(signals)
-    out = pd.DataFrame(float("nan"), index=names, columns=names)
-    for i, a in enumerate(names):
-        out.loc[a, a] = 1.0
-        for b in names[i + 1 :]:
-            value = alpha_correlation(signals[a], signals[b])
-            out.loc[a, b] = out.loc[b, a] = value
-    return out
+    """Pairwise rank correlation between alphas, for reading rather than for algebra.
+
+    One implementation, in `redundancy`, with the missing-pair policy made explicit:
+    a report leaves an incomputable pair blank instead of printing it as 0.00.
+    """
+    from .redundancy import correlation_matrix as _matrix
+
+    return _matrix(signals, fill_missing=None)

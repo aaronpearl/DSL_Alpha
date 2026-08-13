@@ -16,7 +16,6 @@ from .expr import (
 )
 from .parser import ParseError, parse
 from .registry import FEATURES, OPERATORS
-from .simplify import fold_negations, skeleton
 from .types import Type
 
 __all__ = [
@@ -36,8 +35,6 @@ __all__ = [
     "canonical",
     "evaluate",
     "evaluate_alpha",
-    "fold_negations",
-    "skeleton",
     "expr_hash",
     "max_lookback",
     "parse",

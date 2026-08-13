@@ -12,9 +12,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from data.panels_io import PRICE_FIELDS, latest_snapshot, load_context
 from dsl import Context, canonical, parse
 from research import LoopConfig, LoopState, load_checkpoint, save_checkpoint
-from research.panels_io import PRICE_FIELDS, latest_snapshot, load_context
 from search import evolve, split_context
 from search.parallel import ParallelEvaluator
 

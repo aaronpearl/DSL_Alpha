@@ -27,13 +27,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from data.panels_io import latest_snapshot, load_context
+from data.paths import CHECKPOINT_DIR as _CHECKPOINT_DIR
 from dsl import Expr, canonical, parse
 from search import evolve, split_context
 from search.fitness import Fitness
 
-from .panels_io import latest_snapshot, load_context
-
-CHECKPOINT_DIR = Path(__file__).parent.parent / "data" / "cache" / "research"
+# Imported rather than defined here: `library/reset.py` clears these, and having it
+# reach into `research` for the path put a cycle in the import graph.
+CHECKPOINT_DIR = _CHECKPOINT_DIR
 
 
 @dataclass

@@ -700,7 +700,7 @@ def test_arithmetic_depth_is_not_charged_as_conditional(dsl_context):
 
 def test_skeleton_erases_leaves_and_windows():
     """Cosmetic substitution is what twenty near-identical alphas are made of."""
-    from dsl import skeleton
+    from search import skeleton
 
     assert skeleton(parse("ts_slope(ts_rank(close, 5), 60)")) == skeleton(
         parse("ts_slope(ts_rank(open, 20), 15)")
@@ -723,7 +723,7 @@ def test_one_shape_cannot_hold_every_elite_slot():
     other = Individual(parse("cs_rank(ts_mean(volume, 20))"), Fitness(value=0.5))
     chosen = diverse_top([*family, other], k=5)
 
-    from dsl import skeleton
+    from search import skeleton
 
     shapes = Counter(skeleton(i.expr) for i in chosen)
     assert max(shapes.values()) <= MAX_PER_SKELETON
