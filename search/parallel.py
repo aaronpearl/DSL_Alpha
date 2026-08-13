@@ -102,6 +102,23 @@ def default_processes(context_bytes: int | None = None) -> int:
     return max(1, min(cores, affordable))
 
 
+#: Free memory below which a run stops rather than continuing into swap. Chosen so the
+#: machine stays usable: this is what is left for the OS and everything else open.
+MEMORY_FLOOR = 1_500_000_000
+
+
+def memory_is_critical(floor: int = MEMORY_FLOOR) -> bool:
+    """Whether free memory has fallen far enough that continuing risks the machine.
+
+    Sizing the pool at start-up is not enough on a machine somebody is using: they open
+    a browser, free memory halves, and a run that was comfortable becomes fatal. This is
+    checked between generations, which is frequent enough to react and rare enough to
+    cost nothing.
+    """
+    available = available_memory_bytes()
+    return available is not None and available < floor
+
+
 def memory_plan(context_bytes: int, processes: int) -> str:
     """One line describing what the run intends to occupy, for printing before it does."""
     available = available_memory_bytes() or 0

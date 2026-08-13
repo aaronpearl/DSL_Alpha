@@ -280,6 +280,29 @@ and had no way to extract it — and a mutation rate that rises when diversity f
 `skeleton_diversity` is reported per generation. Two skeletons in a top-20 scores 0.10;
 healthy is nearer 0.4.
 
+**Measured after the changes, on the real panel.** Structural diversity moved first and
+behavioural diversity did not, which is worth recording because the two are easy to
+confuse:
+
+```
+                              before      after
+distinct skeletons, top 20      2           9      (target >= 8)
+median pairwise |corr|        0.85        0.64     (target < 0.5)  <- still failing
+```
+
+The alphas had stopped looking alike and had not stopped behaving alike, and only the
+second matters to an ensemble. The cause was the elite similarity screen sitting at 0.9
+while the population's median correlation was 0.64 — it almost never fired. Measured over
+six seeds, lowering it to 0.6 takes mean top-ten correlation from 0.454 to 0.350 (lower in
+five of six) with mean best fitness unchanged at 0.115; a four-seed run at full size now
+gives **mean median |corr| 0.386, inside the target**, at 8 distinct skeletons of 12.
+
+The screen is also now hard rather than advisory. It used to skip near-identical
+individuals and then backfill the same slots with them, so a population that was one idea
+still filled every elite seat. A population with no variety now yields *fewer* elites, and
+the generation loop fills the shortfall with offspring — convergence buys exploration
+instead of buying more of itself.
+
 ### Sectors are time-varying now
 `build_panels` loaded one sector per ticker and broadcast it across twenty years, even
 though the reference tables carry `valid_from`/`valid_to`. The September 2018 GICS

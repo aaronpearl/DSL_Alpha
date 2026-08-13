@@ -402,8 +402,14 @@ def test_diverse_elites_do_not_all_come_from_one_family():
     assert similarity(prints[0], prints[1]) < 0.9, "both elites came from one family"
 
 
-def test_diverse_top_backfills_when_everything_is_alike():
-    """A population with no variety must still fill every elite slot."""
+def test_a_population_with_no_variety_yields_fewer_elites_not_more_copies():
+    """Five copies of one signal carry nothing the single copy does not.
+
+    This used to backfill to fill every slot, which quietly defeated the screen: near
+    identical individuals were skipped and then handed the same slots back. Returning
+    fewer elites is the useful response — the generation loop fills the shortfall with
+    offspring, so convergence buys exploration instead of buying more of itself.
+    """
     from search import diverse_top
     from search.fitness import Fitness
 
@@ -411,7 +417,20 @@ def test_diverse_top_backfills_when_everything_is_alike():
     population = [
         Individual(parse("close"), Fitness(value=1.0 - i / 10, fingerprint=fp)) for i in range(5)
     ]
-    assert len(diverse_top(population, k=3)) == 3
+    chosen = diverse_top(population, k=3)
+    assert len(chosen) == 1
+    assert chosen[0].value == max(i.value for i in population), "and it keeps the best one"
+
+
+def test_a_short_elite_list_still_produces_a_full_generation():
+    """The shortfall has to become offspring, or the population would shrink."""
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    result = evolve(make_context(seed=4, n_dates=400), generations=2, population_size=20, seed=1)
+    assert result.trials > 20
 
 
 def test_diverse_top_keeps_the_best_first():
@@ -883,3 +902,75 @@ def test_cost_is_charged_as_a_share_of_the_edge():
     charged = evaluate_fitness(expr, ctx, fwd, turnover_penalty=0.3, complexity_penalty=0.01)
 
     assert cheap.value >= charged.value >= 0.0
+
+
+def test_a_run_stops_rather_than_swapping_the_machine():
+    """Sizing the pool at start-up is not enough on a machine somebody is using: they
+    open a browser, free memory halves, and a comfortable run becomes a fatal one."""
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    from search import evolve as evolve_fn
+
+    ctx = make_context(seed=2, n_dates=400)
+    # A floor nothing can satisfy, so the guard must fire on the first check.
+    result = evolve_fn(ctx, generations=5, population_size=12, memory_floor=10**15)
+    assert result.stopped_because == "memory"
+    # Not convergence: the search was still learning and was interrupted, so restarting
+    # from scratch on this basis would throw away a working population.
+    assert not result.converged
+
+
+def test_a_normal_run_is_not_stopped_by_the_guard():
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    from search import evolve as evolve_fn
+
+    result = evolve_fn(make_context(seed=2, n_dates=400), generations=2, population_size=12)
+    assert result.stopped_because != "memory"
+
+
+def test_the_floor_leaves_the_machine_usable():
+    from search.parallel import MEMORY_FLOOR
+
+    assert MEMORY_FLOOR >= 1_000_000_000
+
+
+def test_the_elite_similarity_screen_engages_at_a_useful_threshold():
+    """At 0.9 it passed a population whose median pairwise correlation was 0.64 — the
+    alphas looked different and behaved identically. Structural diversity is not
+    behavioural diversity, and only the second one matters to an ensemble."""
+    from search.evolve import MAX_ELITE_SIMILARITY
+
+    assert MAX_ELITE_SIMILARITY <= 0.7
+
+
+def test_similar_behaviour_is_crowded_out_even_with_different_shapes():
+    """The skeleton cap catches twenty spellings of one tree; this catches two different
+    trees that happen to produce the same signal."""
+    from search.evolve import diverse_top
+
+    rng = np.random.default_rng(0)
+    shared = rng.normal(size=256)
+    twins = [
+        Individual(
+            parse(text),
+            Fitness(value=1.0 - i * 0.01, fingerprint=shared + rng.normal(0, 1e-6, 256)),
+        )
+        for i, text in enumerate(
+            ["cs_rank(ts_mean(close, 5))", "ts_slope(volume, 20)", "abs(ts_delta(high, 10))"]
+        )
+    ]
+    distinct = Individual(
+        parse("cs_rank(ts_std(low, 30))"),
+        Fitness(value=0.5, fingerprint=rng.normal(size=256)),
+    )
+
+    chosen = diverse_top([*twins, distinct], k=3)
+    assert distinct in chosen, "a genuinely different signal must reach the elites"
+    assert sum(1 for c in chosen if c in twins) == 1, "near-identical signals must crowd"

@@ -33,6 +33,7 @@ from dsl import Context, Expr, canonical, expr_hash
 from .fitness import Fitness, FitnessCache, evaluate_fitness, similarity
 from .generate import initial_population, random_alpha
 from .operators import crossover, mutate
+from .parallel import MEMORY_FLOOR, memory_is_critical
 from .simplify import skeleton
 
 #: train, validation, holdout. The middle segment exists to absorb threshold tuning.
@@ -109,13 +110,19 @@ class EvolutionResult:
     history: pd.DataFrame = field(default_factory=pd.DataFrame)
     trials: int = 0
     cache_hits: int = 0
-    #: Why the cycle ended: "generations", "stagnated" or "collapsed".
+    #: Why the cycle ended: "generations", "stagnated", "collapsed" or "memory".
     stopped_because: str = "generations"
     generations_run: int = 0
 
     @property
     def converged(self) -> bool:
-        return self.stopped_because != "generations"
+        """Whether the cycle ended early because it stopped learning.
+
+        Running out of memory is not convergence — the search was still making
+        progress and was interrupted — so a restart on that basis would discard a
+        working population for the wrong reason.
+        """
+        return self.stopped_because in ("stagnated", "collapsed")
 
     def table(self, top: int = 10) -> pd.DataFrame:
         rows = [
@@ -182,11 +189,20 @@ def population_diversity(population: list[Individual]) -> float:
 #: floor on how many spellings of one shape can hold elite slots at once.
 MAX_PER_SKELETON = 3
 
+#: Fingerprint similarity above which two elites are treated as the same bet.
+#:
+#: Was 0.9, which barely engaged: a full run's top twenty had a *median* pairwise return
+#: correlation of 0.64, so almost nothing reached the threshold and the screen passed a
+#: population that was one idea wearing different clothes. Measured over six seeds on the
+#: real panel, 0.6 takes mean top-ten correlation from 0.454 to 0.350 — lower in five of
+#: the six — while mean best fitness is unchanged at 0.115. Diversity here is free.
+MAX_ELITE_SIMILARITY = 0.6
+
 
 def diverse_top(
     population: list[Individual],
     k: int,
-    max_similarity: float = 0.9,
+    max_similarity: float = MAX_ELITE_SIMILARITY,
     max_per_skeleton: int = MAX_PER_SKELETON,
 ) -> list[Individual]:
     """The best `k` individuals, skipping ones that duplicate a better choice.
@@ -221,15 +237,22 @@ def diverse_top(
             chosen.append(individual)
             shapes[shape] += 1
 
-    # Backfill the slots diversity left empty — but the skeleton cap is hard, so a
-    # population that really is one shape yields fewer elites rather than more copies.
-    # The generation loop makes up the difference with offspring, which turns a
+    # Backfill the slots diversity left empty — but both screens are hard, so a
+    # population that really is one idea yields fewer elites rather than more copies of
+    # it. The generation loop makes up the difference with offspring, which turns a
     # converged population into exploration instead of into more of itself.
+    #
+    # Only the skeleton cap was hard at first, which left the similarity screen
+    # toothless: near-identical signals were skipped and then handed back the same slots
+    # a moment later, so long as their trees looked different.
     for individual in skipped:
         if len(chosen) >= k:
             break
         shape = skeleton(individual.expr)
+        fp = individual.fitness.fingerprint
         if shapes[shape] >= max_per_skeleton:
+            continue
+        if any(similarity(fp, c.fitness.fingerprint) > max_similarity for c in chosen):
             continue
         chosen.append(individual)
         shapes[shape] += 1
@@ -314,6 +337,7 @@ def evolve(
     crowding_penalty: float = 0.25,
     verbose: bool = False,
     fitness_kwargs: dict | None = None,
+    memory_floor: int = MEMORY_FLOOR,
     evaluator=None,
     seed_population: list[Expr] | None = None,
     on_generation=None,
@@ -389,6 +413,15 @@ def evolve(
         for ind in population[:keep_best]:
             if ind.fitness.viable:
                 remember(hall, ind)
+
+        if memory_is_critical(memory_floor):
+            stopped_because = "memory"
+            if verbose:
+                print(
+                    f"  stopping: free memory below {memory_floor / 1e9:.1f} GB",
+                    flush=True,
+                )
+            break
 
         viable = [ind for ind in population if ind.fitness.viable]
         diversity = population_diversity(population)
