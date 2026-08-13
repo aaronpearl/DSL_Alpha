@@ -180,6 +180,39 @@ rejected before they cost a panel evaluation:
   `ts_slope(close, 20)` under another name — both were in the library, at ICIR ∓0.1368.
   A negation below a linear operator hoists out, because a linear filter is odd.
 
+### The portfolio has a risk model now
+Weights were proportional to the sector-normalised signal with a per-name cap and nothing
+else. That treats a unit of signal in a 48%-volatility name as interchangeable with one in
+a 16%-volatility name — and on the real panel that spread is threefold, 10th to 90th
+percentile. Every sector also received equal gross exposure regardless of how much it
+moves, so the book's risk landed wherever volatility happened to be highest.
+
+None of it is compensated. A cross-sectional alpha ranks *within* sector and has no view
+on volatility, so risk taken from volatility differences is uncompensated by construction.
+
+Measured on the validation segment with `ts_slope(low, 252)` — the one alpha that held up
+out of sample:
+
+```
+                        net Sharpe   realised vol   beta     maxDD
+no risk model (old)        -0.29         5.8%      -0.096   -13.6%
++ inverse-vol sizing       -0.18         5.1%      -0.051   -11.7%
++ sector risk parity       -0.13         5.0%      -0.055   -11.5%
++ capacity enforced        -0.13         5.0%      -0.055   -11.5%
+```
+
+Realised volatility down 14%, drawdown down 15%, and **beta roughly halved** — the same
+forecast, carrying less uncompensated risk. This is the ten-line version, not the convex
+optimiser; for a daily-rebalanced book turnover and costs dominate the optimiser choice,
+so the ordering is to remove the free concentration first.
+
+Three costs the first net number was missing: impact now scales with each name's
+volatility rather than a flat market-wide coefficient (a flat charge overcharges quiet
+mega-caps and undercharges volatile names, which is where the tail positions sit), the
+short book is financed at 40bp/yr, and `capacity_estimate` is now enforced rather than
+merely reported. Backtests also report realised beta, effective name count, sector
+concentration, and how often the turnover cap binds.
+
 ### The ensemble sees the regime, and has something to beat
 Four changes, all aimed at the same thing — making the combiner's score mean something.
 
