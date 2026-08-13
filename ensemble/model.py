@@ -28,28 +28,101 @@ from dsl.operators import normalize_sector_neutral
 from .cv import purged_time_series_splits
 from .features import DesignMatrix, build_design, predictions_to_panel
 
+#: Sessions held out after a fold's label window as well as before it. Five matched the
+#: label span but not the serial correlation around it, which runs longer.
+DEFAULT_EMBARGO = 10
+
+#: Smallest share of full weight a mid-book sample keeps. Zero would discard the middle
+#: of the cross-section entirely, and the model still needs to know where it is.
+TAIL_WEIGHT_FLOOR = 0.2
+
 
 @dataclass
 class EnsembleResult:
     model: HistGradientBoostingRegressor
     feature_names: list[str] = field(default_factory=list)
+    alpha_names: list[str] = field(default_factory=list)
     cv_scores: list[float] = field(default_factory=list)
     importances: pd.Series = field(default_factory=pd.Series)
+    importance_std: pd.Series = field(default_factory=pd.Series)
     n_samples: int = 0
+    #: Iterations chosen on the purged folds rather than fixed in advance.
+    n_iterations: int = 0
+    #: What the ensemble has to beat to have earned its complexity.
+    baselines: dict[str, float] = field(default_factory=dict)
 
     @property
     def mean_cv_score(self) -> float:
         return float(np.mean(self.cv_scores)) if self.cv_scores else float("nan")
 
+    @property
+    def lift_over_best_alpha(self) -> float:
+        """Cross-validated score minus the best single input's. Negative means it lost."""
+        best = self.baselines.get("best_single_alpha", float("nan"))
+        return self.mean_cv_score - best
 
-def default_model(seed: int = 0, **kwargs) -> HistGradientBoostingRegressor:
+    def summary(self) -> str:
+        parts = [f"cv {self.mean_cv_score:+.4f}"]
+        for name, value in self.baselines.items():
+            parts.append(f"{name} {value:+.4f}")
+        return "  ".join(parts)
+
+
+def tail_weights(target: np.ndarray, floor: float = TAIL_WEIGHT_FLOOR) -> np.ndarray:
+    """Weight each sample by how far its rank sits from the middle of the book.
+
+    A market-neutral book is built from the top and bottom of the ranking; the middle is
+    never traded and is also where the noise lives. Fitting squared error uniformly
+    spends most of the model's capacity there. Weighting by |rank - 0.5| concentrates it
+    on the part of the cross-section that becomes a position.
+
+    This is the cheap, robust half of the learning-to-rank idea. A lambdarank objective
+    would go further, but NDCG-style gains over-weight the top of the book, and a
+    long-short book needs both tails equally.
+    """
+    return floor + 2.0 * (1.0 - floor) * np.abs(np.asarray(target, dtype=float) - 0.5)
+
+
+def lightgbm_available() -> bool:
+    """Whether the optional LightGBM backend can be used."""
+    try:
+        import lightgbm  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def default_model(seed: int = 0, backend: str = "sklearn", **kwargs):
     """Deliberately small trees and heavy regularisation.
 
     The signal-to-noise ratio in cross-sectional equity prediction is low enough that an
     unconstrained booster memorises the training period. Shallow trees and a slow
     learning rate keep the model closer to a smart weighting of its inputs than to a
     fresh model of returns.
+
+    `backend="lightgbm"` swaps in LGBMRegressor where the package is installed. It is
+    optional rather than required: the gain the literature reports for LightGBM here is
+    mostly the learning-to-rank objective, and the cheap half of that idea — weighting
+    samples towards the tails of the book — needs no new dependency and is what
+    `tail_weights` does. LightGBM earns its place if that plateaus.
     """
+    if backend == "lightgbm":
+        from lightgbm import LGBMRegressor
+
+        params = dict(
+            max_depth=3,
+            n_estimators=kwargs.pop("max_iter", 300),
+            learning_rate=0.03,
+            min_child_samples=200,
+            reg_lambda=1.0,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            random_state=seed,
+            verbosity=-1,
+        )
+        params.update(kwargs)
+        return LGBMRegressor(**params)
+
     params = dict(
         max_depth=3,
         max_iter=300,
@@ -78,14 +151,22 @@ def cross_validate(
     design: DesignMatrix,
     n_splits: int = 5,
     label_horizon: int = 5,
-    embargo: int = 5,
+    embargo: int = DEFAULT_EMBARGO,
     seed: int = 0,
     model_kwargs: dict | None = None,
-) -> list[float]:
-    """Score the ensemble with purged, embargoed, contiguous folds."""
+    weight_tails: bool = True,
+) -> tuple[list[float], list[int]]:
+    """Score the ensemble with purged, embargoed, contiguous folds.
+
+    Returns the fold scores and the iteration count each fold preferred. The second is
+    what makes `max_iter` a fitted quantity rather than a guess — it was pinned at 300
+    with early stopping switched off, which is the one hyperparameter most in need of
+    data and the one getting none.
+    """
     dates = pd.DatetimeIndex(sorted(design.dates.unique()))
     row_dates = design.dates
     scores: list[float] = []
+    iterations: list[int] = []
 
     for train_pos, val_pos in purged_time_series_splits(
         dates, n_splits=n_splits, label_horizon=label_horizon, embargo=embargo
@@ -94,35 +175,101 @@ def cross_validate(
         val_rows = np.flatnonzero(row_dates.isin(dates[val_pos]))
         if train_rows.size < 100 or val_rows.size < 100:
             continue
+        y_train = design.y.iloc[train_rows]
         model = default_model(seed, **(model_kwargs or {}))
-        model.fit(design.x.iloc[train_rows], design.y.iloc[train_rows])
+        model.fit(
+            design.x.iloc[train_rows],
+            y_train,
+            sample_weight=tail_weights(y_train.to_numpy()) if weight_tails else None,
+        )
         predicted = model.predict(design.x.iloc[val_rows])
         scores.append(spearman(predicted, design.y.iloc[val_rows].to_numpy()))
-    return scores
+        iterations.append(int(getattr(model, "n_iter_", 0)))
+    return scores, iterations
+
+
+#: Iteration counts tried when fitting the boosting length to the data.
+ITERATION_GRID = (50, 100, 200, 300)
+
+
+def select_iterations(
+    design: DesignMatrix,
+    grid: tuple[int, ...] = ITERATION_GRID,
+    n_splits: int = 5,
+    label_horizon: int = 5,
+    embargo: int = DEFAULT_EMBARGO,
+    seed: int = 0,
+) -> int:
+    """Choose the boosting length on the purged folds instead of fixing it in advance.
+
+    `max_iter` was pinned at 300 with `early_stopping=False` — the single
+    hyperparameter most in need of data, and the one getting none. It cannot be read off
+    a fitted model either: with early stopping disabled `n_iter_` is always exactly
+    `max_iter`, so a first attempt at this "selected" 300 every time and selected
+    nothing.
+
+    A small explicit grid is the honest version. It costs one cross-validation per grid
+    point, which an offline fit can afford.
+    """
+    best_score, best_iterations = -np.inf, grid[-1]
+    for iterations in grid:
+        scores, _ = cross_validate(
+            design,
+            n_splits=n_splits,
+            label_horizon=label_horizon,
+            embargo=embargo,
+            seed=seed,
+            model_kwargs={"max_iter": iterations},
+        )
+        mean = float(np.mean(scores)) if scores else float("-inf")
+        if np.isfinite(mean) and mean > best_score:
+            best_score, best_iterations = mean, iterations
+    return best_iterations
+
+
+def baseline_scores(design: DesignMatrix) -> dict[str, float]:
+    """What the ensemble must beat to have earned its complexity.
+
+    Without these there is no way to tell whether the booster is combining alphas or
+    merely re-deriving the best one with extra steps.
+    """
+    y = design.y.to_numpy()
+    alphas = design.x[design.alpha_names]
+    equal_weight = alphas.mean(axis=1, skipna=True).to_numpy()
+    singles = [abs(spearman(alphas[n].to_numpy(), y)) for n in design.alpha_names]
+    return {
+        "equal_weighted_alphas": spearman(equal_weight, y),
+        "best_single_alpha": float(np.nanmax(singles)) if singles else float("nan"),
+    }
 
 
 def permutation_importance(
     model: HistGradientBoostingRegressor,
     design: DesignMatrix,
     seed: int = 0,
-    n_repeats: int = 3,
-) -> pd.Series:
-    """Drop in score when each alpha's column is shuffled.
+    n_repeats: int = 10,
+) -> tuple[pd.Series, pd.Series]:
+    """Drop in score when each column is shuffled, with its dispersion.
 
     Preferred to a split-count importance, which rewards a feature merely for being
     used often. This measures what the forecast actually loses without it.
+
+    Returns (mean, std). Three repeats gave a point estimate with no way to tell "A
+    matters more than B" from noise; ten and a standard deviation do.
     """
     rng = np.random.default_rng(seed)
     baseline = spearman(model.predict(design.x), design.y.to_numpy())
-    losses = {}
+    means, stds = {}, {}
     for name in design.feature_names:
         drops = []
         for _ in range(n_repeats):
             shuffled = design.x.copy()
             shuffled[name] = rng.permutation(shuffled[name].to_numpy())
             drops.append(baseline - spearman(model.predict(shuffled), design.y.to_numpy()))
-        losses[name] = float(np.mean(drops))
-    return pd.Series(losses).sort_values(ascending=False)
+        means[name] = float(np.mean(drops))
+        stds[name] = float(np.std(drops, ddof=1)) if len(drops) > 1 else 0.0
+    order = pd.Series(means).sort_values(ascending=False)
+    return order, pd.Series(stds).reindex(order.index)
 
 
 def fit_ensemble(
@@ -130,7 +277,7 @@ def fit_ensemble(
     ctx: Context,
     horizon: int = 5,
     n_splits: int = 5,
-    embargo: int = 5,
+    embargo: int = DEFAULT_EMBARGO,
     seed: int = 0,
     model_kwargs: dict | None = None,
     compute_importances: bool = True,
@@ -140,28 +287,39 @@ def fit_ensemble(
     if len(design) < 500:
         raise ValueError(f"only {len(design)} usable samples; too few to fit an ensemble")
 
-    scores = cross_validate(
+    chosen = dict(model_kwargs or {})
+    if "max_iter" not in chosen:
+        chosen["max_iter"] = select_iterations(
+            design, n_splits=n_splits, label_horizon=horizon, embargo=embargo, seed=seed
+        )
+
+    scores, _ = cross_validate(
         design,
         n_splits=n_splits,
         label_horizon=horizon,
         embargo=embargo,
         seed=seed,
-        model_kwargs=model_kwargs,
+        model_kwargs=chosen,
     )
-    model = default_model(seed, **(model_kwargs or {}))
-    model.fit(design.x, design.y)
 
-    importances = (
+    model = default_model(seed, **chosen)
+    model.fit(design.x, design.y, sample_weight=tail_weights(design.y.to_numpy()))
+
+    importances, importance_std = (
         permutation_importance(model, design, seed=seed)
         if compute_importances
-        else pd.Series(dtype=float)
+        else (pd.Series(dtype=float), pd.Series(dtype=float))
     )
     return EnsembleResult(
         model=model,
         feature_names=design.feature_names,
+        alpha_names=design.alpha_names,
         cv_scores=scores,
         importances=importances,
+        importance_std=importance_std,
         n_samples=len(design),
+        n_iterations=int(getattr(model, "n_iter_", 0)),
+        baselines=baseline_scores(design),
     )
 
 
@@ -176,11 +334,12 @@ def forecast(
     The forecast passes through the same root contract as any single alpha, so it nets
     to zero within every sector on every date and can be scored by the same harness.
     """
-    missing = set(result.feature_names) - set(signals)
+    wanted = result.alpha_names or result.feature_names
+    missing = set(wanted) - set(signals)
     if missing:
         raise ValueError(f"ensemble was fitted with alphas not supplied here: {sorted(missing)}")
 
-    design = build_design({n: signals[n] for n in result.feature_names}, ctx, horizon=horizon)
+    design = build_design({n: signals[n] for n in wanted}, ctx, horizon=horizon)
     predictions = result.model.predict(design.x[result.feature_names])
     panel = predictions_to_panel(predictions, design, ctx)
     return normalize_sector_neutral(panel, ctx)

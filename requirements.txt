@@ -7,3 +7,6 @@ scikit-learn>=1.5
 psycopg[binary]>=3.2
 pytest>=8.0
 ruff>=0.6
+# Optional: enables the LightGBM backend in ensemble/model.py. The suite and the
+# default path do not require it.
+lightgbm>=4.5

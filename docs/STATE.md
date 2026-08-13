@@ -180,6 +180,36 @@ rejected before they cost a panel evaluation:
   `ts_slope(close, 20)` under another name — both were in the library, at ICIR ∓0.1368.
   A negation below a linear operator hoists out, because a linear filter is odd.
 
+### The ensemble sees the regime, and has something to beat
+Four changes, all aimed at the same thing — making the combiner's score mean something.
+
+- **Market-context columns.** The booster saw only the alpha signals, so it could not do
+  the one thing a tree is uniquely good at here: condition alpha weights on regime. It
+  now also sees VIX and its change, cross-sectional return dispersion, sector, and
+  month.
+- **Samples weighted towards the tails of the book.** A market-neutral book is built from
+  the top and bottom of the ranking; the middle is never traded and is where the noise
+  lives, yet uniform squared error spent most of the model's capacity there. This is the
+  cheap, robust half of the learning-to-rank idea — a lambdarank objective would go
+  further, but NDCG-style gains over-weight the top of the book and a long-short book
+  needs both tails.
+- **Boosting length fitted rather than guessed.** `max_iter` was pinned at 300 with early
+  stopping off. It is now chosen by scanning a grid on the purged folds.
+- **Baselines and error bars.** Every fit reports what an equal-weighted average of its
+  inputs scores and what the best single alpha scores, so "the ensemble adds value" is
+  checkable rather than assumed. Permutation importance went from 3 repeats to 10 and
+  reports a standard deviation.
+
+The embargo went from 5 sessions to 10: five matched the label span but not the serial
+correlation around it. LightGBM is supported as an optional backend and is **not**
+required — the gain reported for it is mostly the ranking objective, and the cheap half
+of that needs no new dependency.
+
+**Benchmarked, not assumed:** on synthetic signals the four variants score within 0.0002
+of each other, which is what should be expected — the synthetic data has no regime
+structure for context features to find and no tail asymmetry for the weighting to
+exploit. The real comparison needs real accepted alphas, of which there are still none.
+
 ### Breaking the monoculture
 A top-20 dump was twenty printings of two skeletons: `ts_slope(ts_norm(price, short), 60)`
 with `close`/`high`/`low`/`open` interchanged and the inner window flipped. Every one had
