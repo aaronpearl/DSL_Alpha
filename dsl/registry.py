@@ -219,6 +219,21 @@ OPERATORS: dict[str, Signature] = {s.name: s for s in _SIGNATURES}
 if len(OPERATORS) != len(_SIGNATURES):  # pragma: no cover - guards a typo at import
     raise RuntimeError("duplicate operator name in registry")
 
+#: Pairs (parent, child) where wrapping one normaliser directly in another buys almost
+#: nothing. A z-score of a z-score is a z-score with a slightly different window; a rank
+#: of a rank is the same ordering. They are not *exactly* idempotent — the windows
+#: differ — which is why they escape `rejects_self_nesting`, and that gap was visible in
+#: the search output as expressions like `ts_zscore(ts_zscore(high, 252), 10)`: a node
+#: spent to buy a hair of in-sample fitness.
+REDUNDANT_NESTS = frozenset(
+    {
+        ("ts_zscore", "ts_zscore"),
+        ("ts_rank", "ts_rank"),
+        ("ts_zscore", "ts_rank"),
+        ("ts_rank", "ts_zscore"),
+    }
+)
+
 #: Params that consume history. Others (exponents, thresholds) do not.
 WINDOW_PARAM = "window"
 

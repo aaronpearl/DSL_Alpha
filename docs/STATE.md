@@ -180,6 +180,43 @@ rejected before they cost a panel evaluation:
   `ts_slope(close, 20)` under another name — both were in the library, at ICIR ∓0.1368.
   A negation below a linear operator hoists out, because a linear filter is odd.
 
+### Breaking the monoculture
+A top-20 dump was twenty printings of two skeletons: `ts_slope(ts_norm(price, short), 60)`
+with `close`/`high`/`low`/`open` interchanged and the inner window flipped. Every one had
+negative ICIR of similar magnitude, and every one used the same outer window of 60. Read
+together those three facts say the search had converged on a single axis — and that axis
+is slow price momentum, one of the most documented and most crowded premia in equities.
+
+Not classically overfit: the trees are shallow, the windows are round, there is no deep
+boolean nesting. Overfit at the *population* level, which produces the same outcome —
+feed twenty of these to the ensemble and it has one feature with twentyfold redundancy.
+
+Four changes, in rough order of force:
+
+- **Fitness is scored on what the factors cannot explain.** Fama-French attribution ran
+  at validation time, by which point thousands of trials had already been spent
+  rediscovering momentum. Each candidate's daily long-short return is now regressed on
+  the factor matrix during the search, and the score uses the residual. A momentum clone
+  keeps its ICIR and loses its residual, so the twentieth is worth what the first was
+  worth minus everything the first already claimed.
+- **A hard cap of three elites per structural skeleton.** Fingerprint similarity is a
+  numeric threshold and cosmetic variants sit just under it; the skeleton — the tree with
+  leaves and windows erased — is exact. When a population really is one shape it now
+  yields fewer elites rather than more copies, and the generation loop turns the
+  difference into offspring.
+- **A sub-period stability term.** The training window is cut into three contiguous
+  blocks and the score is discounted by the weakest. A slow price trend is exactly the
+  kind of signal that lives in one regime.
+- **Stacked time-series normalisation is rejected at construction.**
+  `ts_zscore(ts_zscore(high, 252), 10)` had reached the top twenty; a z-score of a
+  z-score is the inner form under a slightly different window.
+
+Plus a hoist mutation — the search could bury a good sub-expression in a mediocre tree
+and had no way to extract it — and a mutation rate that rises when diversity falls.
+
+`skeleton_diversity` is reported per generation. Two skeletons in a top-20 scores 0.10;
+healthy is nearer 0.4.
+
 ### Sectors are time-varying now
 `build_panels` loaded one sector per ticker and broadcast it across twenty years, even
 though the reference tables carry `valid_from`/`valid_to`. The September 2018 GICS

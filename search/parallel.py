@@ -26,6 +26,7 @@ from .fitness import Fitness, evaluate_fitness
 _CONTEXT = None
 _FORWARD = None
 _KWARGS: dict = {}
+_DAILY_FORWARD = None
 
 
 def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dict) -> None:
@@ -39,15 +40,23 @@ def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dic
 
     from .evolve import split_context
 
+    global _DAILY_FORWARD
+
     full = load_context(Path(snapshot))
     _CONTEXT = split_context(full, train_fraction)[0]
     _FORWARD = forward_returns(_CONTEXT.panels["close"], horizon)
     _KWARGS = kwargs
+    # The one-day forward panel is needed to build each alpha's return stream for the
+    # factor regression. Recomputing it per worker is far cheaper than pickling a panel
+    # of this size to every one of them at start-up.
+    if kwargs.get("factors") is not None:
+        _DAILY_FORWARD = forward_returns(_CONTEXT.panels["close"], 1)
 
 
 def _score_one(text: str) -> tuple[str, Fitness]:
     try:
-        return text, evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **_KWARGS)
+        extra = {"daily_fwd": _DAILY_FORWARD} if _DAILY_FORWARD is not None else {}
+        return text, evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **_KWARGS, **extra)
     except Exception as exc:  # noqa: BLE001 - one bad candidate must not kill the pool
         return text, Fitness(value=float("-inf"), rejected=type(exc).__name__)
 

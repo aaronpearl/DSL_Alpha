@@ -17,6 +17,7 @@ from .generate import initial_population, random_alpha, random_expr, random_leaf
 from .operators import (
     crossover,
     mutate,
+    mutate_hoist,
     mutate_leaf,
     mutate_subtree,
     mutate_window,
@@ -39,6 +40,7 @@ __all__ = [
     "fingerprint",
     "initial_population",
     "mutate",
+    "mutate_hoist",
     "mutate_leaf",
     "mutate_subtree",
     "mutate_window",

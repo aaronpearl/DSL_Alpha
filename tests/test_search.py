@@ -6,6 +6,8 @@ can actually find something rather than merely running — and
 out-of-sample claim in Phase 5 would be hollow.
 """
 
+from collections import Counter
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -691,3 +693,123 @@ def test_arithmetic_depth_is_not_charged_as_conditional(dsl_context):
     from search.fitness import logical_nodes
 
     assert logical_nodes(parse("ts_slope(ts_rank(ts_mean(close, 5), 20), 60)")) == 0
+
+
+# --- the monoculture controls -------------------------------------------------
+
+
+def test_skeleton_erases_leaves_and_windows():
+    """Cosmetic substitution is what twenty near-identical alphas are made of."""
+    from dsl import skeleton
+
+    assert skeleton(parse("ts_slope(ts_rank(close, 5), 60)")) == skeleton(
+        parse("ts_slope(ts_rank(open, 20), 15)")
+    )
+    assert skeleton(parse("ts_slope(ts_rank(close, 5), 60)")) != skeleton(
+        parse("ts_slope(ts_mean(close, 5), 60)")
+    )
+
+
+def test_one_shape_cannot_hold_every_elite_slot():
+    """Similarity is a threshold and these variants sit just under it; this is exact."""
+    from search.evolve import MAX_PER_SKELETON, diverse_top
+
+    family = [
+        Individual(parse(f"ts_slope(ts_rank({f}, {w}), 60)"), Fitness(value=1.0 - i * 0.01))
+        for i, (f, w) in enumerate(
+            [(f, w) for f in ("close", "high", "low", "open") for w in (5, 10, 20)]
+        )
+    ]
+    other = Individual(parse("cs_rank(ts_mean(volume, 20))"), Fitness(value=0.5))
+    chosen = diverse_top([*family, other], k=5)
+
+    from dsl import skeleton
+
+    shapes = Counter(skeleton(i.expr) for i in chosen)
+    assert max(shapes.values()) <= MAX_PER_SKELETON
+    assert other in chosen, "a different shape must reach the elites"
+
+
+def test_skeleton_diversity_reports_a_monoculture():
+    from search.evolve import skeleton_diversity
+
+    monoculture = [
+        Individual(parse(f"ts_slope({f}, 60)"), Fitness(value=1.0))
+        for f in ("close", "high", "low", "open")
+    ]
+    varied = [
+        Individual(parse(e), Fitness(value=1.0))
+        for e in ("ts_slope(close, 60)", "cs_rank(volume)", "ts_mean(high, 20)", "abs(low)")
+    ]
+    assert skeleton_diversity(monoculture) == 0.25
+    assert skeleton_diversity(varied) == 1.0
+
+
+def test_an_alpha_that_is_a_known_factor_scores_nothing_once_orthogonalised(dsl_context):
+    """The point of the whole exercise: pay only for what the premia do not explain.
+
+    Attribution ran at validation time, by which point the search had already spent
+    thousands of trials rediscovering momentum.
+    """
+    from dsl import evaluate_alpha
+    from search.fitness import factor_residual_ic
+
+    daily = forward_returns(dsl_context.panels["close"], 1)
+    signal = evaluate_alpha(parse("ts_returns(close, 5)"), dsl_context)
+    own = np.nansum(signal.to_numpy() * daily.to_numpy(), axis=1).reshape(-1, 1)
+
+    mean, std = factor_residual_ic(signal, daily, own)
+    assert abs(mean / std) < 0.05, "regressed on itself, almost nothing should survive"
+
+
+def test_the_residual_is_not_forced_to_zero(dsl_context):
+    """Removing the intercept as well as the exposures makes every score identically 0."""
+    from dsl import evaluate_alpha
+    from search.fitness import factor_residual_ic
+
+    rng = np.random.default_rng(0)
+    daily = forward_returns(dsl_context.panels["close"], 1)
+    signal = evaluate_alpha(parse("ts_returns(close, 5)"), dsl_context)
+    unrelated = rng.normal(0, 0.01, (len(dsl_context.index), 3))
+
+    mean, std = factor_residual_ic(signal, daily, unrelated)
+    assert np.isfinite(mean) and std > 0
+    assert mean != 0.0
+
+
+def test_stability_punishes_an_edge_confined_to_one_regime():
+    """A signal that works in one third of the window has an average and no future."""
+    from search.fitness import block_stability
+
+    index = pd.bdate_range("2020-01-01", periods=600)
+    steady = pd.Series(np.full(600, 0.02), index=index)
+    one_regime = pd.Series(np.concatenate([np.full(200, 0.06), np.zeros(400)]), index=index)
+
+    assert block_stability(steady) > 0.95
+    assert block_stability(one_regime) < 0.1
+
+
+def test_hoisting_extracts_a_buried_subtree():
+    """Nothing else could: mutation replaces or tweaks, crossover moves between trees."""
+    from dsl import size
+    from search import mutate_hoist
+
+    rng = np.random.default_rng(0)
+    deep = parse("cs_rank(ts_slope(ts_mean(ts_returns(close, 5), 20), 60))")
+    hoisted = {canonical(mutate_hoist(deep, rng)) for _ in range(40)}
+
+    assert len(hoisted) > 1
+    assert all(size(parse(h)) <= size(deep) for h in hoisted), "a hoist can only shrink"
+
+
+def test_normalisation_stacks_never_reach_the_search():
+    import re
+
+    from search import random_alpha
+
+    rng = np.random.default_rng(2)
+    for _ in range(1500):
+        text = canonical(random_alpha(rng, max_depth=4))
+        for outer in ("ts_rank", "ts_zscore"):
+            for inner in ("ts_rank", "ts_zscore"):
+                assert not re.search(rf"{outer}\(\s*{inner}\(", text), text

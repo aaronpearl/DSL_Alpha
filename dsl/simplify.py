@@ -56,6 +56,25 @@ def _fold(expr: Expr) -> tuple[Expr, bool]:
     return Op(expr.name, children, expr.params), False
 
 
+def skeleton(expr: Expr) -> str:
+    """The tree's shape with every leaf and window erased.
+
+    `ts_slope(ts_rank(close, 5), 60)` and `ts_slope(ts_zscore(open, 20), 60)` are the
+    same idea with substitutions; both reduce to `ts_slope(ts_rank(.))`-shaped strings
+    that differ only where the operators genuinely differ.
+
+    This exists because a top-20 dump was twenty printings of two skeletons — `close`,
+    `high`, `low` and `open` interchanged, the inner window flipped between 3 and 20,
+    `ts_rank` swapped for `ts_zscore`. Fingerprint similarity catches some of that, but
+    it is a numeric threshold and these variants sit just under it. The skeleton is
+    exact, so it gives a floor on structural diversity that needs no threshold at all.
+    """
+    if isinstance(expr, Const | Feature):
+        return "."
+    inner = ", ".join(skeleton(child) for child in expr.children)
+    return f"{expr.name}({inner})"
+
+
 def fold_negations(expr: Expr) -> Expr:
     """Strip the negations a sign-agnostic search cannot distinguish.
 

@@ -63,6 +63,11 @@ LOGICAL_OPS = frozenset({"and", "or", "not", "xor", "gt", "lt", "ge", "le", "whe
 #: More than this many logical nodes in one tree and it is carving, not forecasting.
 MAX_LOGICAL_NODES = 2
 
+#: Contiguous sub-periods the training window is cut into to check the edge is not
+#: confined to one regime, and how much of the score that check is allowed to move.
+STABILITY_BLOCKS = 3
+STABILITY_WEIGHT = 0.5
+
 
 #: Cells sampled from a signal to fingerprint it. Enough to estimate a correlation,
 #: cheap enough to carry for every individual in every generation.
@@ -105,6 +110,11 @@ class Fitness:
     n_dates: int = 0
     rejected: str = ""
     fingerprint: np.ndarray | None = None
+    #: Information ratio of the return stream left after the known factors are removed.
+    #: NaN when no factor matrix was supplied.
+    residual_icir: float = float("nan")
+    #: Share of the edge surviving in the weakest training sub-period.
+    stability: float = float("nan")
 
     @property
     def viable(self) -> bool:
@@ -119,6 +129,61 @@ def logical_nodes(expr: Expr) -> int:
     return sum(1 for node in walk(expr) if isinstance(node, Op) and node.name in LOGICAL_OPS)
 
 
+def factor_residual_ic(
+    signal: pd.DataFrame, daily_fwd: pd.DataFrame, factors: np.ndarray
+) -> tuple[float, float]:
+    """Information ratio of the alpha's return stream after the known factors are removed.
+
+    The point of the whole exercise. Fama-French attribution ran at *validation* time,
+    which is far too late: by then the search had already spent thousands of trials
+    rediscovering momentum, and a 60-day slope of normalised price is momentum. Scoring
+    the residual instead means the search is paid only for what the known premia do not
+    already explain, so the twentieth momentum variant is worth about as much as the
+    first — which is to say nothing.
+
+    Returns (mean, std) of the residual return series, per period.
+    """
+    weights = signal.to_numpy(dtype=float)
+    returns = np.nansum(weights * daily_fwd.to_numpy(dtype=float), axis=1)
+    usable = np.isfinite(returns) & np.isfinite(factors).all(axis=1)
+    if usable.sum() < MIN_SCORED_DATES:
+        return float("nan"), float("nan")
+
+    y = returns[usable]
+    exposures = factors[usable]
+    design = np.column_stack([np.ones(usable.sum()), exposures])
+    coefficients, *_ = np.linalg.lstsq(design, y, rcond=None)
+
+    # Subtract only the factor part. The intercept is the alpha — the return the factors
+    # do not explain — so removing it too would force the mean to exactly zero and make
+    # this ratio identically zero for every candidate, which is what a first attempt
+    # here did.
+    unexplained = y - exposures @ coefficients[1:]
+    return float(unexplained.mean()), float(unexplained.std(ddof=1))
+
+
+def block_stability(ic: pd.Series, n_blocks: int = STABILITY_BLOCKS) -> float:
+    """The weakest of `n_blocks` contiguous sub-period ICs, as a share of the mean.
+
+    An alpha that works in one regime and not the others has a fine average and no
+    future. Scoring the worst block rather than the average is what makes in-sample
+    fitness predict out-of-sample fitness, which is the whole game — and a slow price
+    trend is exactly the kind of signal that lives in one regime.
+    """
+    values = ic.dropna()
+    if len(values) < n_blocks * 20:
+        return 1.0
+    blocks = np.array_split(values.to_numpy(), n_blocks)
+    means = np.array([b.mean() for b in blocks])
+    overall = values.mean()
+    if not np.isfinite(overall) or overall == 0:
+        return 0.0
+    # Read in the direction of the overall IC, so a consistently negative alpha is not
+    # punished for being negative.
+    aligned = means / overall
+    return float(np.clip(aligned.min(), 0.0, 1.0))
+
+
 def evaluate_fitness(
     expr: Expr,
     ctx: Context,
@@ -127,6 +192,9 @@ def evaluate_fitness(
     complexity_penalty: float = 0.01,
     turnover_penalty: float = 0.30,
     max_complexity: int = 30,
+    factors: np.ndarray | None = None,
+    daily_fwd: pd.DataFrame | None = None,
+    stability_weight: float = STABILITY_WEIGHT,
 ) -> Fitness:
     """Score one candidate on the in-sample window.
 
@@ -189,10 +257,25 @@ def evaluate_fitness(
         churn = float(quantile_turnover(signal, n_quantiles).mean())
         churn = churn if np.isfinite(churn) else 1.0
 
+    # If the known risk premia are available, score what they cannot explain instead of
+    # the raw signal. A momentum clone keeps its ICIR and loses its residual.
+    residual_icir = float("nan")
+    if factors is not None and daily_fwd is not None:
+        mean_residual, std_residual = factor_residual_ic(signal, daily_fwd, factors)
+        if np.isfinite(std_residual) and std_residual > 0:
+            residual_icir = mean_residual / std_residual
+            icir = residual_icir
+
+    # How much of the edge survives in the weakest sub-period.
+    stability = block_stability(ic)
+
     # Predictive power, discounted by how much of it comes from a monotone ordering
-    # rather than one extreme bucket, then charged for churn and for size.
+    # rather than one extreme bucket, then by how unevenly it is spread across the
+    # training window, then charged for churn and for size.
     value = (
-        abs(icir) * (0.5 + 0.5 * max(directional_mono, 0.0))
+        abs(icir)
+        * (0.5 + 0.5 * max(directional_mono, 0.0))
+        * (1.0 - stability_weight + stability_weight * stability)
         - turnover_penalty * churn
         - complexity_penalty * complexity
     )
@@ -200,6 +283,8 @@ def evaluate_fitness(
     return Fitness(
         value=float(value),
         fingerprint=fingerprint(signal),
+        residual_icir=residual_icir,
+        stability=stability,
         ic_mean=mean,
         icir=icir,
         monotonicity=directional_mono,
