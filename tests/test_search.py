@@ -759,7 +759,29 @@ def test_an_alpha_that_is_a_known_factor_scores_nothing_once_orthogonalised(dsl_
     own = np.nansum(signal.to_numpy() * daily.to_numpy(), axis=1).reshape(-1, 1)
 
     mean, std = factor_residual_ic(signal, daily, own)
-    assert abs(mean / std) < 0.05, "regressed on itself, almost nothing should survive"
+    # Regressed on its own return stream the fit is exact, so the leftover variance can
+    # collapse to precisely zero rather than merely to something small — which platform
+    # arithmetic decides, and which the caller must therefore not divide by.
+    assert std == 0.0 or abs(mean / std) < 0.05
+
+
+def test_a_perfectly_explained_alpha_does_not_produce_an_infinite_score(dsl_context):
+    """Zero residual variance must leave the score finite rather than dividing by it."""
+    from dsl import evaluate_alpha
+    from search.fitness import evaluate_fitness
+
+    daily = forward_returns(dsl_context.panels["close"], 1)
+    signal = evaluate_alpha(parse("ts_returns(close, 5)"), dsl_context)
+    own = np.nansum(signal.to_numpy() * daily.to_numpy(), axis=1).reshape(-1, 1)
+
+    result = evaluate_fitness(
+        parse("ts_returns(close, 5)"),
+        dsl_context,
+        forward_returns(dsl_context.panels["close"], 5),
+        factors=own,
+        daily_fwd=daily,
+    )
+    assert np.isfinite(result.value)
 
 
 def test_the_residual_is_not_forced_to_zero(dsl_context):
