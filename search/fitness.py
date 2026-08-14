@@ -31,8 +31,9 @@ from backtesting.metrics import (
     monotonicity,
     quantile_returns,
     quantile_turnover,
-    rank_ic,
+    rank_ic_within_sector,
 )
+from data.thresholds import calibrated_or_default
 from dsl import Context, Expr, Op, canonical, evaluate_alpha, size, walk
 
 from .simplify import fold_negations
@@ -40,7 +41,12 @@ from .simplify import fold_negations
 #: |ICIR| below this is not worth paying for the quantile terms. A screened candidate
 #: is scored with the worst-case assumptions below, so screening can only ever
 #: under-rate it — never promote something on incomplete information.
-ICIR_SCREEN = 0.02
+#: Calibrated against the null, not chosen. Measured on the training segment: random
+#: expressions drawn from the generator score |ICIR| with a median of 0.0289 and a 95th
+#: percentile of 0.1378. The old value of 0.02 sat *below the median of pure noise* — it
+#: screened out less than half of what chance produces. See `data/reference/thresholds.json`
+#: for the recorded distribution and `python -m validation calibrate` to recompute it.
+ICIR_SCREEN = calibrated_or_default("abs_icir", 0.02)
 
 #: Below this many scored dates the estimate is noise, whatever it says.
 MIN_SCORED_DATES = 100
@@ -232,7 +238,9 @@ def evaluate_fitness(
             value=-np.inf, complexity=complexity, coverage=coverage, rejected="thin coverage"
         )
 
-    ic = rank_ic(signal, fwd)
+    # Within sector: the signal has no cross-sector variation by construction, so a
+    # whole-universe correlation puts all of it in the denominator as noise.
+    ic = rank_ic_within_sector(signal, fwd, ctx.sectors)
     scored = int(ic.notna().sum())
     if scored < MIN_SCORED_DATES:
         return Fitness(

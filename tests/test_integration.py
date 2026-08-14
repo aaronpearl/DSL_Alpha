@@ -160,6 +160,32 @@ def test_the_import_graph_has_no_cycles():
         visit(package, [])
 
 
+#: The declared graph from CONFORMANCE.md §3. Acyclicity alone is too weak a check: a
+#: `validation -> search` edge introduces no cycle and still inverts the pipeline
+#: direction, which is exactly what slipped through when the threshold calibration was
+#: first written.
+ALLOWED = {
+    "dsl": set(),
+    "backtesting": set(),
+    "data": {"dsl"},
+    "search": {"backtesting", "data", "dsl"},
+    "validation": {"backtesting", "dsl", "data"},
+    "ensemble": {"backtesting", "dsl"},
+    "library": {"backtesting", "data", "dsl", "search", "validation"},
+    "research": {"data", "dsl", "library", "search"},
+}
+
+
+def test_the_import_graph_matches_the_declared_contract():
+    """Every edge is one CONFORMANCE.md §3 permits. Undeclared edges are the finding."""
+    graph = _import_graph()
+    for package, allowed in ALLOWED.items():
+        undeclared = graph[package] - allowed
+        assert not undeclared, (
+            f"{package} imports {sorted(undeclared)}, which CONFORMANCE.md §3 does not permit"
+        )
+
+
 def test_the_language_layer_depends_on_nothing():
     """`dsl` is the bottom of the stack; anything it imports would be a layering error."""
     assert _import_graph()["dsl"] == set()

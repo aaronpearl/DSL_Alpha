@@ -31,7 +31,7 @@ from backtesting.metrics import (
     quantile_returns,
     quantile_turnover,
     rank_autocorrelation,
-    rank_ic,
+    rank_ic_within_sector,
     sharpe,
     signal_half_life,
     spread_series,
@@ -139,10 +139,12 @@ def score(
     signal = evaluate_alpha(expr, ctx)
     close = ctx.panels["close"]
 
-    ic_by_horizon = {h: rank_ic(signal, forward_returns(close, h)) for h in horizons}
+    ic_by_horizon = {
+        h: rank_ic_within_sector(signal, forward_returns(close, h), ctx.sectors) for h in horizons
+    }
     primary_fwd = forward_returns(close, primary)
     if primary not in ic_by_horizon:
-        ic_by_horizon[primary] = rank_ic(signal, primary_fwd)
+        ic_by_horizon[primary] = rank_ic_within_sector(signal, primary_fwd, ctx.sectors)
     primary_ic = ic_by_horizon[primary]
 
     profile = decay_profile(ic_by_horizon)

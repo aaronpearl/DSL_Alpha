@@ -246,7 +246,7 @@ def test_an_offline_run_falls_back_rather_than_failing(monkeypatch):
     import research.runner as runner
 
     monkeypatch.setattr(
-        "validation.factors.fetch_factors",
+        "data.factors.fetch_factors",
         lambda *a, **k: (_ for _ in ()).throw(OSError("no network")),
     )
     assert (

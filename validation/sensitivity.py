@@ -27,7 +27,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from backtesting.metrics import rank_ic
+from backtesting.metrics import rank_ic_within_sector
 from dsl import Const, Context, Expr, Feature, Op, evaluate_alpha
 from dsl.registry import OPERATORS, WINDOW_PARAM
 
@@ -118,7 +118,7 @@ def window_sensitivity(
     An expression with no windows at all is reported as not fragile: there is nothing
     to have tuned, so the test has no opinion.
     """
-    base_ic = rank_ic(evaluate_alpha(expr, ctx), forward).mean()
+    base_ic = rank_ic_within_sector(evaluate_alpha(expr, ctx), forward, ctx.sectors).mean()
     variants = neighbours(expr, scales)
     if not np.isfinite(base_ic) or abs(base_ic) < 1e-12 or not variants:
         return SensitivityReport(n_neighbours=len(variants))
@@ -126,7 +126,7 @@ def window_sensitivity(
     scores = []
     for variant in variants:
         try:
-            ic = rank_ic(evaluate_alpha(variant, ctx), forward).mean()
+            ic = rank_ic_within_sector(evaluate_alpha(variant, ctx), forward, ctx.sectors).mean()
         except Exception:  # noqa: BLE001 - a variant that will not evaluate is no evidence
             continue
         if np.isfinite(ic):

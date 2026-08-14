@@ -12,6 +12,7 @@ import pytest
 
 from backtesting.metrics import deflated_sharpe_ratio
 from backtesting.returns import forward_returns
+from data.factors import FactorError, _parse
 from dsl import canonical, parse
 from validation import (
     Thresholds,
@@ -25,7 +26,6 @@ from validation import (
     screen_correlation,
     validate,
 )
-from validation.factors import FactorError, _parse
 
 N = 900
 
@@ -540,3 +540,58 @@ def test_shrinkage_is_a_no_op_when_observations_are_plentiful():
     assert shrink_correlation(corr, n_obs=100_000).to_numpy() == pytest.approx(
         corr.to_numpy(), abs=1e-4
     )
+
+
+# --- thresholds are measured, not chosen -------------------------------------
+
+
+def test_a_calibration_records_where_it_came_from():
+    """A threshold without its provenance is a round number with better manners."""
+    from data.thresholds import Calibration
+    from validation.calibration import calibrate
+
+    samples = np.array([0.01, 0.02, 0.05, 0.08, 0.12, 0.15])
+    c = calibrate(samples, "abs_icir", "test null", snapshot="2026-01-01", segment="train")
+    assert isinstance(c, Calibration)
+    assert c.value == pytest.approx(np.percentile(samples, 95))
+    assert c.null and c.snapshot and c.computed_at
+    assert set(c.quantiles) == {"p50", "p75", "p90", "p95", "p99"}
+
+
+def test_calibrating_on_nothing_is_an_error_not_a_silent_default():
+    from validation.calibration import calibrate
+
+    with pytest.raises(ValueError, match="no usable samples"):
+        calibrate(np.array([]), "abs_icir", "empty null")
+
+
+def test_the_recorded_threshold_is_the_one_the_gates_use():
+    """Computing a calibration nobody reads is the failure mode this repo has hit four
+    times. Assert the wiring, not just the arithmetic."""
+    from data.thresholds import calibrated_or_default, is_calibrated
+    from search.fitness import ICIR_SCREEN
+    from validation.pipeline import Thresholds
+
+    if not is_calibrated("abs_icir"):
+        pytest.skip("no calibration recorded in this checkout")
+    expected = calibrated_or_default("abs_icir", -1.0)
+    assert pytest.approx(expected) == ICIR_SCREEN
+    assert Thresholds().min_abs_icir == pytest.approx(expected)
+
+
+def test_an_uncalibrated_threshold_falls_back_rather_than_failing():
+    from data.thresholds import calibrated_or_default
+
+    assert calibrated_or_default("no_such_statistic", 0.42) == 0.42
+
+
+def test_the_shuffled_return_null_destroys_the_signal_relationship(dsl_context):
+    """If block-resampling the returns left real IC intact, the null would be no null."""
+    from dsl import evaluate_alpha
+    from validation.calibration import shuffled_return_null
+
+    signal = evaluate_alpha(parse("cs_rank(ts_returns(close, 5))"), dsl_context)
+    samples = shuffled_return_null(signal, dsl_context, n_iter=15, seed=0)
+    assert samples.size > 0
+    assert np.isfinite(samples).all()
+    assert (samples >= 0).all(), "the null is on |ICIR|"

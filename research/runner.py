@@ -201,7 +201,7 @@ def load_factor_matrix(index: pd.DatetimeIndex) -> np.ndarray | None:
     candidate would be pure overhead.
     """
     try:
-        from validation.factors import align_factors, fetch_factors
+        from data.factors import align_factors, fetch_factors
 
         aligned = align_factors(fetch_factors(), index)
     except Exception:  # noqa: BLE001 - an offline run is better than no run

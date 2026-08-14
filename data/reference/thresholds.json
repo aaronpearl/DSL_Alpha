@@ -1,0 +1,38 @@
+{
+  "abs_icir": {
+    "statistic": "abs_icir",
+    "percentile": 95.0,
+    "value": 0.13777263475654658,
+    "n_samples": 283,
+    "null": "random alphas from the generator",
+    "snapshot": "2026-08-09",
+    "segment": "train",
+    "horizon": 5,
+    "computed_at": "2026-08-14",
+    "quantiles": {
+      "p50": 0.028904414879205975,
+      "p75": 0.059894604517893316,
+      "p90": 0.10596223530357489,
+      "p95": 0.13777263475654658,
+      "p99": 0.17535842039045935
+    }
+  },
+  "abs_icir_shuffled_returns": {
+    "statistic": "abs_icir",
+    "percentile": 95.0,
+    "value": 0.0788869396433667,
+    "n_samples": 150,
+    "null": "block-resampled forward returns",
+    "snapshot": "2026-08-09",
+    "segment": "train",
+    "horizon": 5,
+    "computed_at": "2026-08-14",
+    "quantiles": {
+      "p50": 0.02867862829025057,
+      "p75": 0.04522741381819244,
+      "p90": 0.06706022603085518,
+      "p95": 0.0788869396433667,
+      "p99": 0.09177994172403867
+    }
+  }
+}

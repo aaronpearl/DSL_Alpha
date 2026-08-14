@@ -1,7 +1,9 @@
 """Deciding which alphas are real: holdout, multiple testing, factors, redundancy."""
 
+from data.factors import FactorError, align_factors, fetch_factors
+
 from .attribution import Attribution, alpha_returns, attribute, kalman_betas
-from .factors import FactorError, align_factors, fetch_factors
+from .calibration import calibrate, shuffled_return_null
 from .pipeline import LibraryResult, Thresholds, Verdict, build_library, validate
 from .redundancy import (
     PCAReport,
@@ -23,6 +25,8 @@ from .resampling import (
 )
 
 __all__ = [
+    "calibrate",
+    "shuffled_return_null",
     "AlphaReport",
     "correlation_matrix",
     "score",

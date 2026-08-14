@@ -1,4 +1,12 @@
-"""Fama-French factor returns, from Ken French's data library.
+"""Fama-French factor returns.
+
+Lives in `data/` because that is what it is: an external reference series fetched and
+cached, exactly like the VIX. It sat in `validation/` while only validation used it, and
+then the search began scoring factor residuals — which made `research` import
+`validation` to load a file, an edge CONFORMANCE.md §3 does not permit and one that
+inverts the pipeline direction for no reason.
+
+Fama-French factor returns, from Ken French's data library.
 
 Attribution answers a question the information coefficient cannot: is this alpha
 finding something, or is it re-expressing a risk premium that has been documented for

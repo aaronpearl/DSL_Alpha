@@ -33,12 +33,12 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from backtesting.metrics import ic_summary, rank_ic, sharpe
+from backtesting.metrics import ic_summary, rank_ic, rank_ic_within_sector, sharpe
 from backtesting.returns import forward_returns
+from data.factors import fetch_factors
 from dsl import Context, evaluate_alpha, parse
 from search.evolve import split_context
 from validation.attribution import alpha_returns
-from validation.factors import fetch_factors
 from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, validate
 from validation.redundancy import PCAReport, effective_trials, pca_report
 
@@ -121,13 +121,20 @@ def population_sharpe_dispersion(returns: list[pd.Series]) -> float | None:
 
 
 def _metrics(expr, ctx: Context, horizon: int) -> dict:
+    """Per-segment metrics, on the same statistic every gate reads.
+
+    Recording whole-universe IC here while the gates score within-sector would make the
+    stored decay numbers incomparable with the decisions taken from them.
+    """
     signal = evaluate_alpha(expr, ctx)
-    summary = ic_summary(rank_ic(signal, forward_returns(ctx.panels["close"], horizon)), horizon)
+    fwd = forward_returns(ctx.panels["close"], horizon)
+    summary = ic_summary(rank_ic_within_sector(signal, fwd, ctx.sectors), horizon)
     return {
         "ic_mean": summary["mean"],
         "icir": summary["icir"],
         "ic_tstat": summary.get("tstat"),
         "n_dates": summary["n_dates"],
+        "ic_universe": float(rank_ic(signal, fwd).mean()),
     }
 
 

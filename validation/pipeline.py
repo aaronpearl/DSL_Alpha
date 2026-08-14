@@ -28,12 +28,19 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from backtesting.metrics import deflated_sharpe_ratio, ic_summary, rank_ic, sharpe
+from backtesting.metrics import (
+    deflated_sharpe_ratio,
+    ic_summary,
+    rank_ic,
+    rank_ic_within_sector,
+    sharpe,
+)
 from backtesting.returns import forward_returns
+from data.factors import align_factors
+from data.thresholds import calibrated_or_default
 from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash
 
 from .attribution import Attribution, alpha_returns, attribute
-from .factors import align_factors
 from .redundancy import PCAReport, RedundancyReport, effective_trials, screen_correlation
 from .resampling import permutation_test, walk_forward
 from .sensitivity import SensitivityReport, window_sensitivity
@@ -45,7 +52,11 @@ DEFAULT_PERMUTATIONS = 1000
 
 @dataclass
 class Thresholds:
-    min_abs_icir: float = 0.03
+    #: Calibrated, not chosen. A random expression drawn from the generator scores a
+    #: median |ICIR| of 0.0289 on this data, so the old 0.03 admitted half of pure noise.
+    #: The `0 of 300` result was never produced by this gate — the deflated Sharpe was
+    #: doing all the rejecting while this one waved candidates through.
+    min_abs_icir: float = field(default_factory=lambda: calibrated_or_default("abs_icir", 0.03))
     min_deflated_sharpe: float = 0.95
     max_permutation_p: float = 0.05
     min_alpha_tstat: float = 2.0
@@ -69,6 +80,8 @@ class Verdict:
     rejected_by: str = ""
     oos_icir: float = float("nan")
     oos_ic_mean: float = float("nan")
+    #: Whole-universe IC, reported only. No gate reads it.
+    oos_ic_universe: float = float("nan")
     spread_sharpe: float = float("nan")
     deflated_sharpe: float = float("nan")
     permutation_p: float = float("nan")
@@ -142,8 +155,12 @@ def validate(
 
     close = oos_ctx.panels["close"]
     fwd = forward_returns(close, horizon)
-    ic = rank_ic(signal, fwd)
+    ic = rank_ic_within_sector(signal, fwd, oos_ctx.sectors)
     summary = ic_summary(ic, horizon)
+    # Whole-universe IC alongside, as a diagnostic. The gap between the two measures
+    # how much of the signal lives across sectors — the part a sector-neutral book
+    # never trades.
+    verdict.oos_ic_universe = float(rank_ic(signal, fwd).mean())
     verdict.oos_icir = summary["icir"]
     verdict.oos_ic_mean = summary["mean"]
 
@@ -216,7 +233,7 @@ def validate(
         verdict.notes = verdict.sensitivity.summary()
         return verdict, signal
 
-    wf = walk_forward(signal, fwd, n_folds=4)
+    wf = walk_forward(signal, fwd, n_folds=4, sectors=oos_ctx.sectors)
     verdict.walk_forward_agreement = wf.oos_hit_rate
     verdict.walk_forward_decay = wf.decay_ratio
     # An alpha that only holds its direction in half its folds is not a forecast.

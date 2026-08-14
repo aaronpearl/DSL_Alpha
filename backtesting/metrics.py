@@ -52,8 +52,21 @@ def _row_corr(a: np.ndarray, b: np.ndarray, min_names: int) -> np.ndarray:
     return np.where(counts >= min_names, out, np.nan)
 
 
+#: Minimum names in a group before its correlation is trusted. Lower than the
+#: whole-universe figure because a sector is a tenth of the cross-section, and a bar set
+#: for 500 names would discard most sectors on most dates.
+MIN_SECTOR_NAMES = 10
+
+
 def rank_ic(signal: pd.DataFrame, fwd: pd.DataFrame, min_names: int = 20) -> pd.Series:
-    """Cross-sectional Spearman correlation of signal against forward return, per date.
+    """Whole-universe cross-sectional Spearman correlation, per date.
+
+    **This is a diagnostic, not the number any gate should read.** See
+    `rank_ic_within_sector`, which is what the pipeline scores on, and why.
+
+    Kept because the gap between the two is informative: it measures how much of a
+    signal lives across sectors, which for a sector-neutral book is exactly the part
+    that is never traded.
 
     Rank rather than Pearson because an alpha is a ranking, not a return forecast, and
     ranks are immune to the outliers a raw price ratio can produce.
@@ -61,6 +74,65 @@ def rank_ic(signal: pd.DataFrame, fwd: pd.DataFrame, min_names: int = 20) -> pd.
     both = signal.notna() & fwd.notna()
     s, f = signal.where(both), fwd.where(both)
     values = _row_corr(_row_ranks(s), _row_ranks(f), min_names)
+    return pd.Series(values, index=signal.index, name="ic")
+
+
+def rank_ic_within_sector(
+    signal: pd.DataFrame,
+    fwd: pd.DataFrame,
+    sectors: pd.DataFrame,
+    min_names: int = MIN_SECTOR_NAMES,
+) -> pd.Series:
+    """Per-date IC computed inside each sector, aggregated weighted by group size.
+
+    This is the correct benchmark for a sector-neutral signal, and the difference is not
+    small. The root contract demeans and L1-scales within `(date, sector)`, so the signal
+    reaching here carries **zero cross-sector variation by construction**. Forward
+    returns carry a great deal: measured on this panel, sector effects account for
+    f = 0.434 of cross-sectional return variance. All of it lands in the denominator of a
+    whole-universe correlation, where it is noise with respect to this signal, depressing
+    measured IC by roughly sqrt(1-f) = 0.75.
+
+    Measured on real alphas, within-sector IC is 1.16x to 1.35x the whole-universe
+    figure — bracketing the predicted 1.33. The system had been reading about
+    three-quarters of the IC its alphas actually had, and every acceptance threshold was
+    calibrated against that depressed number.
+
+    There is a second, subtler part. The per-sector L1 scaling divides each sector by a
+    different constant. That is monotone *within* a sector but not *across* them, so
+    whole-universe ranks are reshuffled between sectors in a way that carries no
+    information at all.
+
+    Weighting by group size stops a five-name sector counting for as much as a
+    seventy-name one.
+    """
+    signal_values = signal.to_numpy(dtype=float)
+    fwd_values = fwd.to_numpy(dtype=float)
+    labels = sectors.to_numpy()
+
+    numerator = np.zeros(len(signal))
+    denominator = np.zeros(len(signal))
+
+    for label in pd.unique(labels.ravel()):
+        if label is None or (isinstance(label, float) and np.isnan(label)):
+            continue
+        member = labels == label
+        a = np.where(member, signal_values, np.nan)
+        b = np.where(member, fwd_values, np.nan)
+        valid = np.isfinite(a) & np.isfinite(b)
+        counts = valid.sum(axis=1)
+
+        group_signal = pd.DataFrame(np.where(valid, a, np.nan), index=signal.index)
+        group_fwd = pd.DataFrame(np.where(valid, b, np.nan), index=signal.index)
+        rho = _row_corr(_row_ranks(group_signal), _row_ranks(group_fwd), min_names)
+
+        usable = (counts >= min_names) & np.isfinite(rho)
+        numerator += np.where(usable, rho * counts, 0.0)
+        denominator += np.where(usable, counts, 0.0)
+
+    values = np.where(
+        denominator > 0, numerator / np.where(denominator > 0, denominator, 1), np.nan
+    )
     return pd.Series(values, index=signal.index, name="ic")
 
 

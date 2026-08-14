@@ -33,7 +33,13 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from backtesting.metrics import _row_corr, _row_ranks, ic_summary, rank_ic
+from backtesting.metrics import (
+    _row_corr,
+    _row_ranks,
+    ic_summary,
+    rank_ic,
+    rank_ic_within_sector,
+)
 
 
 @dataclass(frozen=True)
@@ -169,6 +175,7 @@ def walk_forward(
     min_train: int = 252,
     expanding: bool = True,
     min_names: int = 20,
+    sectors: pd.DataFrame | None = None,
 ) -> WalkForwardResult:
     """Score the alpha on successive out-of-sample blocks.
 
@@ -194,8 +201,14 @@ def walk_forward(
 
         train = slice(train_start, test_start)
         test = slice(test_start, test_end)
-        is_ic = rank_ic(signal.iloc[train], fwd.iloc[train], min_names)
-        oos_ic = rank_ic(signal.iloc[test], fwd.iloc[test], min_names)
+        # Scored on the same statistic the gates read, or the fold agreement would be
+        # measuring a different quantity from the one it gates.
+        if sectors is None:
+            is_ic = rank_ic(signal.iloc[train], fwd.iloc[train], min_names)
+            oos_ic = rank_ic(signal.iloc[test], fwd.iloc[test], min_names)
+        else:
+            is_ic = rank_ic_within_sector(signal.iloc[train], fwd.iloc[train], sectors.iloc[train])
+            oos_ic = rank_ic_within_sector(signal.iloc[test], fwd.iloc[test], sectors.iloc[test])
         rows.append(
             {
                 "fold": k,
