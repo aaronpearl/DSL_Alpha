@@ -35,12 +35,12 @@ from backtesting.metrics import (
     rank_ic_within_sector,
     sharpe,
 )
-from backtesting.returns import forward_returns
+from backtesting.returns import alpha_returns, forward_returns
 from data.factors import align_factors
 from data.thresholds import calibrated_or_default
 from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash
 
-from .attribution import Attribution, alpha_returns, attribute
+from .attribution import Attribution, attribute
 from .redundancy import PCAReport, RedundancyReport, effective_trials, screen_correlation
 from .resampling import permutation_test, walk_forward
 from .sensitivity import SensitivityReport, window_sensitivity

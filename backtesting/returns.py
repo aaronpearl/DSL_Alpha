@@ -42,3 +42,24 @@ def align(signal: pd.DataFrame, fwd: pd.DataFrame) -> tuple[pd.DataFrame, pd.Dat
     """Restrict both frames to cells where each has a value."""
     both = signal.notna() & fwd.notna()
     return signal.where(both), fwd.where(both)
+
+
+def alpha_returns(signal: pd.DataFrame, forward_1d: pd.DataFrame) -> pd.Series:
+    """Daily return of the portfolio the alpha implies.
+
+    The signal is already demeaned and L1-normalised within each sector by the root
+    contract, so it *is* a set of long-short weights: they sum to zero per sector and
+    have unit gross exposure. The portfolio return is therefore just the weighted sum,
+    with no position-sizing assumptions smuggled in.
+
+    `min_count=1` is the whole point of using this rather than reaching for
+    `np.nansum`. On a date where the alpha covers nothing — a warm-up date, a date where
+    every sector is too thin — nansum returns `0.0`, which `np.isfinite` happily accepts,
+    and a fabricated zero return enters whatever consumes this as though it were real.
+    Measured on a 252-day-window alpha, 42% of the series was fabricated that way.
+
+    Lives here rather than in `validation/` because both the search and the validation
+    layer need it, and `search` may not import `validation`.
+    """
+    both = signal.notna() & forward_1d.notna()
+    return (signal.where(both) * forward_1d.where(both)).sum(axis=1, min_count=1).rename("alpha")

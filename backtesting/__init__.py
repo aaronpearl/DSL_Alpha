@@ -21,7 +21,7 @@ from .metrics import (
     signal_half_life,
     spread_series,
 )
-from .returns import EXECUTION_GAP, forward_returns
+from .returns import EXECUTION_GAP, alpha_returns, forward_returns
 
 __all__ = [
     "EXECUTION_GAP",
@@ -32,6 +32,7 @@ __all__ = [
     "capacity_estimate",
     "decay_profile",
     "deflated_sharpe_ratio",
+    "alpha_returns",
     "forward_returns",
     "ic_half_life",
     "ic_summary",

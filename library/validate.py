@@ -34,11 +34,10 @@ import numpy as np
 import pandas as pd
 
 from backtesting.metrics import ic_summary, rank_ic, rank_ic_within_sector, sharpe
-from backtesting.returns import forward_returns
+from backtesting.returns import alpha_returns, forward_returns
 from data.factors import fetch_factors
 from dsl import Context, evaluate_alpha, parse
 from search.evolve import split_context
-from validation.attribution import alpha_returns
 from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, validate
 from validation.redundancy import PCAReport, effective_trials, pca_report
 

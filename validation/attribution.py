@@ -46,18 +46,6 @@ class Attribution:
         return str(self.betas.abs().idxmax())
 
 
-def alpha_returns(signal: pd.DataFrame, forward_1d: pd.DataFrame) -> pd.Series:
-    """Daily return of the portfolio the alpha implies.
-
-    The signal is already demeaned and L1-normalised within each sector by the root
-    contract, so it *is* a set of long-short weights: they sum to zero per sector and
-    have unit gross exposure. The portfolio return is therefore just the weighted sum,
-    with no position-sizing assumptions smuggled in.
-    """
-    both = signal.notna() & forward_1d.notna()
-    return (signal.where(both) * forward_1d.where(both)).sum(axis=1, min_count=1).rename("alpha")
-
-
 def attribute(returns: pd.Series, factors: pd.DataFrame, nw_lags: int = 5) -> Attribution:
     """Regress alpha returns on factor returns; report what the factors cannot explain."""
     joined = pd.concat([returns.rename("y"), factors], axis=1).dropna()

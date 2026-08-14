@@ -686,17 +686,41 @@ def test_a_macro_is_charged_its_full_expanded_depth():
 # --- conditional nesting is the main overfitting vector -----------------------
 
 
-def test_a_tree_that_is_mostly_conditions_is_rejected(dsl_context):
-    """Each logical node carves the history into cases; enough of them memorise it."""
-    from search.fitness import MAX_LOGICAL_NODES, evaluate_fitness, logical_nodes
+def test_a_tree_that_branches_too_often_is_rejected(dsl_context):
+    """Branching is what carves history into cases; enough of it memorises them."""
+    from search.fitness import MAX_BRANCHING, branching_nodes, evaluate_fitness
 
     fwd = forward_returns(dsl_context.panels["close"], 5)
     over = parse(
-        "where(and(gt(close, open), lt(volume, dollar_volume)), "
-        "where(gt(high, low), ts_returns(close, 5), 0.0), 0.0)"
+        "where(gt(close, open), where(gt(high, low), "
+        "where(lt(volume, close), close, open), open), 0.0)"
     )
-    assert logical_nodes(over) > MAX_LOGICAL_NODES
-    assert evaluate_fitness(over, dsl_context, fwd).rejected == "too conditional"
+    assert branching_nodes(over) > MAX_BRANCHING
+    assert evaluate_fitness(over, dsl_context, fwd).rejected == "too many branches"
+
+
+def test_a_condition_built_from_too_many_connectives_is_rejected(dsl_context):
+    """One connective is a usable regime filter; two is a boolean tree carving episodes."""
+    from search.fitness import MAX_CONNECTIVES, connective_nodes, evaluate_fitness
+
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    over = parse(
+        "where(and(gt(close, open), or(lt(high, low), gt(volume, close))), "
+        "ts_returns(close, 5), 0.0)"
+    )
+    assert connective_nodes(over) > MAX_CONNECTIVES
+    assert evaluate_fitness(over, dsl_context, fwd).rejected == "condition too complex"
+
+
+def test_comparisons_are_not_charged_against_the_branching_budget(dsl_context):
+    """Counting them together is what made five operators unreachable: a boolean can
+    only come from a comparison, so `trade_when(gt(..), x, lt(..))` cost three of two."""
+    from search.fitness import MAX_BRANCHING, branching_nodes, evaluate_fitness
+
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    expr = parse("trade_when(gt(vix, 20.0), ts_returns(close, 5), lt(vix, 12.0))")
+    assert branching_nodes(expr) == 1 <= MAX_BRANCHING
+    assert evaluate_fitness(expr, dsl_context, fwd).rejected == ""
 
 
 def test_a_single_regime_condition_is_still_allowed(dsl_context):
@@ -709,9 +733,11 @@ def test_a_single_regime_condition_is_still_allowed(dsl_context):
 
 
 def test_arithmetic_depth_is_not_charged_as_conditional(dsl_context):
-    from search.fitness import logical_nodes
+    from search.fitness import branching_nodes, connective_nodes
 
-    assert logical_nodes(parse("ts_slope(ts_rank(ts_mean(close, 5), 20), 60)")) == 0
+    deep = parse("ts_slope(ts_rank(ts_mean(close, 5), 20), 60)")
+    assert branching_nodes(deep) == 0
+    assert connective_nodes(deep) == 0
 
 
 # --- the monoculture controls -------------------------------------------------
@@ -771,13 +797,13 @@ def test_an_alpha_that_is_a_known_factor_scores_nothing_once_orthogonalised(dsl_
     thousands of trials rediscovering momentum.
     """
     from dsl import evaluate_alpha
-    from search.fitness import factor_residual_ic
+    from search.fitness import factor_residual_sharpe
 
     daily = forward_returns(dsl_context.panels["close"], 1)
     signal = evaluate_alpha(parse("ts_returns(close, 5)"), dsl_context)
     own = np.nansum(signal.to_numpy() * daily.to_numpy(), axis=1).reshape(-1, 1)
 
-    mean, std = factor_residual_ic(signal, daily, own)
+    mean, std = factor_residual_sharpe(signal, daily, own)
     # Regressed on its own return stream the fit is exact, so the leftover variance can
     # collapse to precisely zero rather than merely to something small — which platform
     # arithmetic decides, and which the caller must therefore not divide by.
@@ -806,14 +832,14 @@ def test_a_perfectly_explained_alpha_does_not_produce_an_infinite_score(dsl_cont
 def test_the_residual_is_not_forced_to_zero(dsl_context):
     """Removing the intercept as well as the exposures makes every score identically 0."""
     from dsl import evaluate_alpha
-    from search.fitness import factor_residual_ic
+    from search.fitness import factor_residual_sharpe
 
     rng = np.random.default_rng(0)
     daily = forward_returns(dsl_context.panels["close"], 1)
     signal = evaluate_alpha(parse("ts_returns(close, 5)"), dsl_context)
     unrelated = rng.normal(0, 0.01, (len(dsl_context.index), 3))
 
-    mean, std = factor_residual_ic(signal, daily, unrelated)
+    mean, std = factor_residual_sharpe(signal, daily, unrelated)
     assert np.isfinite(mean) and std > 0
     assert mean != 0.0
 
@@ -881,7 +907,7 @@ def test_the_cost_penalties_do_not_swamp_a_small_edge():
     assert real.value >= 0.0, "an alpha with an edge must not score negative"
     assert trivial.value >= 0.0
     # Cheapness alone must not beat predictive power.
-    if abs(real.residual_icir) > abs(trivial.residual_icir):
+    if abs(real.residual_sharpe) > abs(trivial.residual_sharpe):
         assert real.value > trivial.value
 
 
@@ -974,3 +1000,67 @@ def test_similar_behaviour_is_crowded_out_even_with_different_shapes():
     chosen = diverse_top([*twins, distinct], k=3)
     assert distinct in chosen, "a genuinely different signal must reach the elites"
     assert sum(1 for c in chosen if c in twins) == 1, "near-identical signals must crowd"
+
+
+def test_the_scored_quantity_is_recorded_on_the_result():
+    """`Fitness.icir` meant one thing with factors and another without, with nothing
+    marking which — so stored rows from either side were silently incomparable."""
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    from search.fitness import evaluate_fitness
+
+    ctx = make_context(seed=8, n_dates=700)
+    fwd = forward_returns(ctx.panels["close"], 5)
+    daily = forward_returns(ctx.panels["close"], 1)
+    rng = np.random.default_rng(0)
+    factors = rng.normal(0, 0.008, (len(ctx.index), 3))
+    expr = parse("cs_rank(ts_returns(close, 5))")
+
+    plain = evaluate_fitness(expr, ctx, fwd)
+    residual = evaluate_fitness(expr, ctx, fwd, factors=factors, daily_fwd=daily)
+
+    assert plain.scored_on == "icir"
+    assert np.isnan(plain.residual_sharpe)
+    assert residual.scored_on == "residual_sharpe"
+    assert np.isfinite(residual.residual_sharpe)
+    # icir keeps its meaning in both cases: an information ratio of an IC series.
+    assert np.isfinite(plain.icir) and np.isfinite(residual.icir)
+
+
+def test_uncovered_dates_do_not_enter_as_real_zero_returns():
+    """np.nansum over an all-NaN row returns 0.0, which np.isfinite accepts. On a
+    252-window alpha that fabricated 42% of the series, pulling the mean toward zero and
+    deflating the standard deviation — a systematic bias against long windows."""
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    from dsl import evaluate_alpha
+    from search.fitness import factor_residual_sharpe
+
+    ctx = make_context(seed=3, n_dates=700)
+    daily = forward_returns(ctx.panels["close"], 1)
+    signal = evaluate_alpha(parse("cs_rank(ts_mean(close, 252))"), ctx)
+    rng = np.random.default_rng(0)
+    factors = rng.normal(0, 0.008, (len(ctx.index), 3))
+
+    honest_mean, honest_std = factor_residual_sharpe(signal, daily, factors)
+
+    # What the old implementation produced, reconstructed here so the difference is a
+    # measured quantity rather than an assertion about intent.
+    weights = signal.to_numpy(dtype=float)
+    fabricated = np.nansum(weights * daily.to_numpy(dtype=float), axis=1)
+    usable = np.isfinite(fabricated) & np.isfinite(factors).all(axis=1)
+    y = fabricated[usable]
+    design = np.column_stack([np.ones(usable.sum()), factors[usable]])
+    coefficients, *_ = np.linalg.lstsq(design, y, rcond=None)
+    old = y - factors[usable] @ coefficients[1:]
+
+    assert abs(old.std(ddof=1)) < abs(honest_std), "fabricated zeros deflate the spread"
+    assert abs(old.mean() / old.std(ddof=1)) != pytest.approx(
+        abs(honest_mean / honest_std), rel=0.01
+    ), "and the ratio is the fitness term"

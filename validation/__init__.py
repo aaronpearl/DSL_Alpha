@@ -1,8 +1,9 @@
 """Deciding which alphas are real: holdout, multiple testing, factors, redundancy."""
 
+from backtesting.returns import alpha_returns
 from data.factors import FactorError, align_factors, fetch_factors
 
-from .attribution import Attribution, alpha_returns, attribute, kalman_betas
+from .attribution import Attribution, attribute, kalman_betas
 from .calibration import calibrate, shuffled_return_null
 from .pipeline import LibraryResult, Thresholds, Verdict, build_library, validate
 from .redundancy import (

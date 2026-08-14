@@ -33,6 +33,7 @@ from backtesting.metrics import (
     quantile_turnover,
     rank_ic_within_sector,
 )
+from backtesting.returns import alpha_returns
 from data.thresholds import calibrated_or_default
 from dsl import Context, Expr, Op, canonical, evaluate_alpha, size, walk
 
@@ -61,15 +62,28 @@ MIN_COVERAGE = 0.20
 #: signal, even though it rarely improves it.
 NO_OP_ROOTS = frozenset({"cs_zscore", "cs_demean", "cs_scale"})
 
-#: Operators that branch on a condition. Deep nests of these are the main overfitting
-#: vector in formulaic genetic programming: each one carves the history into cases, and
-#: enough of them can memorise which specific episodes to trade rather than learning
-#: anything. Arithmetic bloat is charged for by the complexity penalty; this is charged
-#: for separately because a logical node buys far more overfitting per node than an
-#: arithmetic one.
-LOGICAL_OPS = frozenset({"and", "or", "not", "xor", "gt", "lt", "ge", "le", "where", "trade_when"})
-#: More than this many logical nodes in one tree and it is carving, not forecasting.
-MAX_LOGICAL_NODES = 2
+#: The overfitting risk a conditional expression carries is *branching*, not *comparing*.
+#: A comparison feeding one consumer carves history once; a comparison feeding a nested
+#: boolean tree carves it many times.
+#:
+#: Counting both in one budget conflated them and made five operators unreachable. A
+#: boolean can only come from a comparison, so the cheapest legal
+#: `trade_when(gt(a,b), x, lt(c,d))` already cost three against a budget of two:
+#: `trade_when`, `xor`, `and`, `or` and `not` could not appear in any expression the
+#: search would score. Two of them had been added one PR earlier to fill exactly the gaps
+#: they were then unable to fill.
+BRANCHING_OPS = frozenset({"where", "trade_when"})
+CONNECTIVE_OPS = frozenset({"and", "or", "not", "xor"})
+COMPARISON_OPS = frozenset({"gt", "lt", "ge", "le"})
+
+#: How many times a tree may split into cases.
+MAX_BRANCHING = 2
+#: How complex any one condition may be. One connective allows `and`/`or` of two
+#: comparisons — the tightest genuinely-conditional form worth having — while deeply
+#: nested boolean trees still die.
+MAX_CONNECTIVES = 1
+#: Comparisons are deliberately not capped. They are bounded by their consumers: a
+#: comparison with nothing to feed is rejected as a non-panel root.
 
 #: Contiguous sub-periods the training window is cut into to check the edge is not
 #: confined to one regime, and how much of the score that check is allowed to move.
@@ -118,9 +132,14 @@ class Fitness:
     n_dates: int = 0
     rejected: str = ""
     fingerprint: np.ndarray | None = None
-    #: Information ratio of the return stream left after the known factors are removed.
-    #: NaN when no factor matrix was supplied.
-    residual_icir: float = float("nan")
+    #: Per-period Sharpe ratio of the return stream left after the known factors are
+    #: removed. NaN when no factor matrix was supplied. Named for what it is: an
+    #: information ratio of an IC series and a Sharpe ratio of a return series are
+    #: different statistics with different scales.
+    residual_sharpe: float = float("nan")
+    #: Which quantity `value` was actually built from — "icir" or "residual_sharpe".
+    #: Stored so results from runs with and without factors are never silently compared.
+    scored_on: str = "icir"
     #: Share of the edge surviving in the weakest training sub-period.
     stability: float = float("nan")
 
@@ -132,27 +151,42 @@ class Fitness:
 REJECTED = Fitness(value=-np.inf)
 
 
-def logical_nodes(expr: Expr) -> int:
-    """How many nodes in the tree branch on a condition."""
-    return sum(1 for node in walk(expr) if isinstance(node, Op) and node.name in LOGICAL_OPS)
+def branching_nodes(expr: Expr) -> int:
+    """How many times the tree splits into cases."""
+    return sum(1 for node in walk(expr) if isinstance(node, Op) and node.name in BRANCHING_OPS)
 
 
-def factor_residual_ic(
+def connective_nodes(expr: Expr) -> int:
+    """How many boolean connectives appear, i.e. how complex the conditions are."""
+    return sum(1 for node in walk(expr) if isinstance(node, Op) and node.name in CONNECTIVE_OPS)
+
+
+def factor_residual_sharpe(
     signal: pd.DataFrame, daily_fwd: pd.DataFrame, factors: np.ndarray
 ) -> tuple[float, float]:
-    """Information ratio of the alpha's return stream after the known factors are removed.
+    """Per-period mean and standard deviation of the alpha's return stream after the
+    known factors are removed.
 
-    The point of the whole exercise. Fama-French attribution ran at *validation* time,
-    which is far too late: by then the search had already spent thousands of trials
-    rediscovering momentum, and a 60-day slope of normalised price is momentum. Scoring
-    the residual instead means the search is paid only for what the known premia do not
-    already explain, so the twentieth momentum variant is worth about as much as the
-    first — which is to say nothing.
+    **This is a Sharpe ratio, not an information ratio.** The distinction is not
+    pedantic: `mean(IC)/std(IC)` and `mean(residual return)/std(residual return)` are
+    different statistics on different objects and differ by an order of magnitude in
+    scale, so every penalty calibrated against one is wrong against the other. It was
+    previously called `factor_residual_ic` and assigned to a field named `icir`, which
+    made `Fitness.icir` mean one thing when factors were supplied and another when they
+    were not — with nothing marking which.
 
-    Returns (mean, std) of the residual return series, per period.
+    The point of scoring it: Fama-French attribution ran at *validation* time, by which
+    point the search had already spent thousands of trials rediscovering momentum, and a
+    60-day slope of normalised price is momentum. Scoring the residual means the search
+    is paid only for what the known premia do not already explain.
+
+    Returns are built with `alpha_returns`, which uses `min_count=1`. Reimplementing it
+    with `np.nansum` — as this function did — turns every uncovered date into a real
+    `0.0` that `np.isfinite` accepts: 42% of the series on a 252-day-window alpha,
+    pulling the mean toward zero, deflating the standard deviation, and biasing the
+    whole search toward short windows.
     """
-    weights = signal.to_numpy(dtype=float)
-    returns = np.nansum(weights * daily_fwd.to_numpy(dtype=float), axis=1)
+    returns = alpha_returns(signal, daily_fwd).to_numpy(dtype=float)
     usable = np.isfinite(returns) & np.isfinite(factors).all(axis=1)
     if usable.sum() < MIN_SCORED_DATES:
         return float("nan"), float("nan")
@@ -224,8 +258,10 @@ def evaluate_fitness(
     if canonical(fold_negations(expr)) != canonical(expr):
         return Fitness(value=-np.inf, complexity=complexity, rejected="sign duplicate")
 
-    if logical_nodes(expr) > MAX_LOGICAL_NODES:
-        return Fitness(value=-np.inf, complexity=complexity, rejected="too conditional")
+    if branching_nodes(expr) > MAX_BRANCHING:
+        return Fitness(value=-np.inf, complexity=complexity, rejected="too many branches")
+    if connective_nodes(expr) > MAX_CONNECTIVES:
+        return Fitness(value=-np.inf, complexity=complexity, rejected="condition too complex")
 
     try:
         signal = evaluate_alpha(expr, ctx)
@@ -255,6 +291,9 @@ def evaluate_fitness(
     if not np.isfinite(std) or std <= 0:
         return Fitness(value=-np.inf, complexity=complexity, rejected="degenerate ic")
     icir = mean / std
+    # The default magnitude term. Replaced below by the factor residual when a factor
+    # matrix is supplied; `scored_on` records which, so a stored row is self-describing.
+    magnitude = abs(icir)
 
     if abs(icir) < ICIR_SCREEN:
         # Worst case: no monotonic ordering and complete daily churn.
@@ -269,12 +308,14 @@ def evaluate_fitness(
 
     # If the known risk premia are available, score what they cannot explain instead of
     # the raw signal. A momentum clone keeps its ICIR and loses its residual.
-    residual_icir = float("nan")
+    residual_sharpe = float("nan")
+    scored_on = "icir"
     if factors is not None and daily_fwd is not None:
-        mean_residual, std_residual = factor_residual_ic(signal, daily_fwd, factors)
+        mean_residual, std_residual = factor_residual_sharpe(signal, daily_fwd, factors)
         if np.isfinite(std_residual) and std_residual > 0:
-            residual_icir = mean_residual / std_residual
-            icir = residual_icir
+            residual_sharpe = mean_residual / std_residual
+            magnitude = abs(residual_sharpe)
+            scored_on = "residual_sharpe"
 
     # How much of the edge survives in the weakest sub-period.
     stability = block_stability(ic)
@@ -283,7 +324,7 @@ def evaluate_fitness(
     # rather than one extreme bucket, and by how unevenly it is spread across the
     # training window.
     edge = (
-        abs(icir)
+        magnitude
         * (0.5 + 0.5 * max(directional_mono, 0.0))
         * (1.0 - stability_weight + stability_weight * stability)
     )
@@ -308,7 +349,8 @@ def evaluate_fitness(
     return Fitness(
         value=float(value),
         fingerprint=fingerprint(signal),
-        residual_icir=residual_icir,
+        residual_sharpe=residual_sharpe,
+        scored_on=scored_on,
         stability=stability,
         ic_mean=mean,
         icir=icir,

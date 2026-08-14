@@ -19,6 +19,7 @@ from collections.abc import Callable
 import numpy as np
 
 from dsl import FEATURES, OPERATORS, Const, Expr, Feature, Op, Type, TypeError_
+from dsl.registry import ANY_BOOL, ReturnRule
 
 #: Windows the search may choose. Spaced roughly geometrically — a week, a fortnight, a
 #: month, a quarter, a year — so mutation moves between economically distinct scales
@@ -97,6 +98,79 @@ def random_macro(
         return None
 
 
+#: Operators whose result is a boolean. A boolean has no *leaf* — nothing in `FEATURES`
+#: is one — so the only way to fill a boolean argument slot is to build one of these.
+BOOL_PRODUCERS = tuple(
+    name
+    for name, sig in OPERATORS.items()
+    if sig.returns is ReturnRule.BROADCAST_BOOL and sig.arity == 2 and ANY_BOOL not in sig.arg_types
+)
+
+#: Connectives that combine conditions. Drawn separately from the comparisons, because a
+#: connective's arguments are themselves booleans and so hit the same wall: filling a
+#: boolean slot with a blind draw essentially never works.
+BOOL_CONNECTIVES_BINARY = ("and", "or", "xor")
+BOOL_CONNECTIVES_UNARY = ("not",)
+
+#: Share of conditions that combine two comparisons rather than using one. Kept modest,
+#: and deliberately never nested: `search/fitness.py` allows one connective per tree, so
+#: a condition built from two of them would be generated only to be rejected.
+CONNECTIVE_RATE = 0.25
+
+
+def random_condition(
+    rng: np.random.Generator, max_depth: int, p_leaf: float, attempts: int
+) -> Expr | None:
+    """Build a boolean subexpression, or None if one will not type here.
+
+    Boolean slots need this because the generator elsewhere draws children blind and
+    relies on the type check to reject mismatches. That works when most draws are the
+    right shape; it fails completely for booleans, which no leaf produces. Measured
+    before this existed: in 8,000 random alphas, `where` appeared 18 times, every
+    comparison fewer than 7, and `and`, `or`, `not`, `xor` and `trade_when` — every
+    operator needing two boolean arguments — appeared **zero** times.
+
+    Drawing the comparison deliberately rather than hoping for one is the standard
+    strongly-typed-GP treatment: fill a slot from the set of operators that can produce
+    its type, instead of sampling the whole set and discarding failures.
+    """
+
+    # Decide the shape first, so the depth budget can be charged for it. A connective
+    # sits above its comparisons, so it costs one level that must come out of theirs.
+    use_connective = max_depth >= 3 and rng.random() < CONNECTIVE_RATE
+    budget = max_depth - 1 if use_connective else max_depth
+
+    def comparison() -> Expr | None:
+        for _ in range(attempts):
+            name = BOOL_PRODUCERS[int(rng.integers(len(BOOL_PRODUCERS)))]
+            left = random_expr(rng, max(0, budget - 1), p_leaf, attempts)
+            right = random_expr(rng, max(0, budget - 1), p_leaf, attempts)
+            try:
+                return Op(name, (left, right), ())
+            except TypeError_:
+                continue
+        return None
+
+    first = comparison()
+    if first is None or not use_connective:
+        return first
+
+    # One connective, never two: the fitness cap allows a single one per tree.
+    if rng.random() < 0.25:
+        try:
+            return Op("not", (first,), ())
+        except TypeError_:
+            return first
+    second = comparison()
+    if second is None:
+        return first
+    name = BOOL_CONNECTIVES_BINARY[int(rng.integers(len(BOOL_CONNECTIVES_BINARY)))]
+    try:
+        return Op(name, (first, second), ())
+    except TypeError_:
+        return first
+
+
 def random_expr(
     rng: np.random.Generator,
     max_depth: int = 4,
@@ -120,12 +194,29 @@ def random_expr(
                 return expanded
         name = names[int(rng.integers(len(names)))]
         sig = OPERATORS[name]
-        children = tuple(
-            random_expr(rng, max_depth - 1, p_leaf, attempts) for _ in range(sig.arity)
-        )
+
+        children = []
+        for slot in sig.arg_types:
+            # A slot that only accepts booleans is filled deliberately; every other slot
+            # is drawn blind, which works because most draws are the right shape.
+            if slot == ANY_BOOL:
+                # A condition is itself an operator, so it needs a level of its own on
+                # top of the one this operator occupies. Without this guard a `where`
+                # drawn at the last level produces a tree one deeper than the budget.
+                if max_depth < 2:
+                    break
+                condition = random_condition(rng, max_depth - 1, p_leaf, attempts)
+                if condition is None:
+                    break
+                children.append(condition)
+            else:
+                children.append(random_expr(rng, max_depth - 1, p_leaf, attempts))
+        if len(children) != sig.arity:
+            continue
+
         params = tuple(random_param(rng, p) for p in sig.params)
         try:
-            return Op(name, children, params)
+            return Op(name, tuple(children), params)
         except TypeError_:
             continue  # wrong shapes are expected while sampling; try another operator
     return random_leaf(rng)
