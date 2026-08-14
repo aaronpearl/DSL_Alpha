@@ -38,7 +38,7 @@ from backtesting.returns import alpha_returns, forward_returns
 from data.factors import fetch_factors
 from dsl import Context, evaluate_alpha, parse
 from search.evolve import split_context
-from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, validate
+from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, build_library
 from validation.redundancy import PCAReport, effective_trials, pca_report
 
 from .progress import Progress
@@ -56,21 +56,28 @@ def candidates(conn, limit: int) -> pd.DataFrame:
     `in_sample_ic` comes along because the orientation of the alpha has to be decided on
     data the search already saw. Choosing it out of sample would be a free sign flip
     granted on the test segment.
+
+    Both come from **the same run** — the one that produced the best fitness. Taking the
+    max fitness and the *mean* IC let them disagree: `ic_mean` is signed, so an alpha
+    scoring +0.04 in one run and -0.035 in another averages to +0.0025, and one scoring
+    +0.04 and -0.04 averages to exactly zero. At zero the `in_sample_ic != 0` guard in
+    `validate` fails, orientation silently falls back to the out-of-sample branch, and
+    the leak closed in PR #23 reopens — for precisely the alphas whose in-sample sign was
+    least stable, which are the ones that most need it closed.
     """
     return pd.DataFrame(
         conn.execute(
             """
-            SELECT a.alpha_hash, a.expression, max(r.fitness) AS fitness,
-                   avg(r.ic_mean) AS in_sample_ic
+            SELECT DISTINCT ON (a.alpha_hash)
+                   a.alpha_hash, a.expression, r.fitness, r.ic_mean AS in_sample_ic
             FROM alpha a JOIN search_result r USING (alpha_hash)
             WHERE a.superseded_by IS NULL
-            GROUP BY a.alpha_hash, a.expression
-            ORDER BY max(r.fitness) DESC NULLS LAST
+            ORDER BY a.alpha_hash, r.fitness DESC NULLS LAST
             LIMIT %s
             """,
             (limit,),
         ).fetchall()
-    )
+    ).sort_values("fitness", ascending=False, ignore_index=True)
 
 
 def total_trials(conn) -> int:
@@ -187,34 +194,32 @@ def validate_library(
     trial_sr_std = population_sharpe_dispersion(sample_returns)
     charged = charged_trials(len(frame), population)
 
-    accepted: dict[str, pd.DataFrame] = {}
-    rows: list[dict] = []
-    bar = Progress(len(frame), label="validating") if show_progress else None
-
-    for position, row in enumerate(frame.itertuples(), start=1):
-        if bar:
-            bar.update(position, f"accepted {len(accepted)}")
+    # Parse first, so an unparseable row is library damage reported here rather than an
+    # exception halfway through the acceptance loop.
+    parsed: list = []
+    signs: list = []
+    keep: list = []
+    for row in frame.itertuples():
         try:
-            expr = parse(row.expression)
-        except Exception:  # noqa: BLE001 - unparseable rows are library damage, not results
+            parsed.append(parse(row.expression))
+        except Exception:  # noqa: BLE001 - unparseable rows are damage, not results
             continue
+        signs.append(getattr(row, "in_sample_ic", None))
+        keep.append(row)
 
-        verdict, signal = validate(
-            expr,
-            oos,
-            factors,
-            # Already discounted for redundancy, so `validate` must not discount again.
-            n_trials=max(int(round(charged)), 1),
-            accepted=accepted,
-            horizon=horizon,
-            thresholds=thresholds,
-            permutations=permutations,
-            population=None,
-            in_sample_ic=getattr(row, "in_sample_ic", None),
-            trial_sr_std=trial_sr_std,
-        )
-        if verdict.accepted and signal is not None:
-            accepted[verdict.expression] = signal
+    rows: list[dict] = []
+    bar = Progress(len(parsed), label="validating") if show_progress else None
+    accepted_count = 0
+
+    def persist(verdict, signal) -> None:
+        """Record each decision as it is made, rather than after the whole run."""
+        nonlocal accepted_count
+        position = len(rows) + 1
+        row = keep[position - 1]
+        if verdict.accepted:
+            accepted_count += 1
+        if bar:
+            bar.update(position, f"accepted {accepted_count}")
 
         record_verdict(conn, verdict, snapshot, n_trials)
         # Both segments, so the in-sample/out-of-sample gap is visible per alpha rather
@@ -228,15 +233,32 @@ def validate_library(
                     name,
                     horizon,
                     ctx.index,
-                    _metrics(expr, ctx, horizon),
+                    _metrics(parsed[position - 1], ctx, horizon),
                 )
             except Exception:  # noqa: BLE001 - a failed measurement must not lose the verdict
                 continue
-
         rows.append({"expression": row.expression, **verdict.row()})
 
+    # One acceptance loop, shared with `build_library`. Reimplementing it here is how the
+    # two paths drifted: this one passed the in-sample orientation and the empirical
+    # trial dispersion, and the other did not.
+    build_library(
+        parsed,
+        oos,
+        factors,
+        # Already discounted for redundancy, so `validate` must not discount again.
+        n_trials=max(int(round(charged)), 1),
+        horizon=horizon,
+        thresholds=thresholds,
+        permutations=permutations,
+        population=None,
+        in_sample_ic=signs,
+        trial_sr_std=trial_sr_std,
+        on_verdict=persist,
+    )
+
     if bar:
-        bar.close(f"accepted {len(accepted)}")
+        bar.close(f"accepted {accepted_count}")
     return pd.DataFrame(rows)
 
 

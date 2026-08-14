@@ -1,28 +1,41 @@
 """The acceptance pipeline: which alphas are real?
 
 Everything before this stage was permissive by design — the search is supposed to
-generate freely. This is where candidates are rejected, and the gates are ordered so
-the cheap ones run first.
+generate freely. This is where candidates are rejected, and the gates are ordered so the
+cheap ones run first.
 
-1. **Holdout** — score on dates the search never saw. `split_context` made that
-   structurally true.
-2. **Multiple testing** — the deflated Sharpe ratio, against the number of distinct
-   candidates the search examined. This is the gate that matters most: after tens of
-   thousands of trials the benchmark for "good" is not zero but the expected best of
-   that many draws from noise, and the test suite shows the search reaching ICIR 0.2-0.3
-   on a pure random walk.
-3. **Permutation** — an empirical p-value that assumes nothing about the distribution.
-4. **Window sensitivity** — whether the edge survives nudging the windows the search
+1. **Sufficient holdout** — enough scored dates for the rest to mean anything.
+2. **Out-of-sample IC** — measured within sector, against a threshold calibrated on a
+   null rather than chosen. The old round number sat at the median of what a random
+   expression scores, so this gate was admitting half of pure noise.
+3. **Orientation** — which way round the alpha trades is decided from its *in-sample* IC
+   and carried with it. An out-of-sample sign that contradicts it is a failed forecast
+   and a rejection, never a free flip. Where no in-sample sign is available the
+   orientation is taken out of sample and the charged trial count doubles to pay for it,
+   but production never takes that path.
+4. **Multiple testing** — the deflated Sharpe ratio, charged the effective independent
+   count of the set scored on *this* segment. Selection on the training segment consumes
+   no degrees of freedom here.
+5. **Permutation** — an empirical p-value that assumes nothing about the distribution.
+6. **Window sensitivity** — whether the edge survives nudging the windows the search
    chose. A real effect sits on a plateau; a fitted one is a spike at one setting.
-5. **Factor attribution** — what survives the known risk premia.
-6. **Redundancy** — what the library does not already contain.
+7. **Walk-forward agreement** — the share of folds keeping the in-sample sign. Computed
+   for a long time before anything gated on it.
+8. **Factor attribution** — what survives the known risk premia.
+9. **Redundancy** — what the library does not already contain.
 
 A candidate must clear every gate. The report records which one stopped it, because
 "rejected" without a reason teaches nothing about the search.
+
+`build_library` is the single acceptance loop; `library/validate.py` drives it rather
+than reimplementing it. The two previously diverged, and the divergence was invisible:
+production passed the in-sample orientation and the empirical trial dispersion while the
+path the tests exercised passed neither.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -275,7 +288,7 @@ class LibraryResult:
 
 
 def build_library(
-    candidates: list[Expr],
+    candidates: Sequence[Expr],
     oos_ctx: Context,
     factors: pd.DataFrame,
     n_trials: int,
@@ -284,15 +297,32 @@ def build_library(
     permutations: int = DEFAULT_PERMUTATIONS,
     seed: int = 0,
     population: PCAReport | None = None,
+    in_sample_ic: Sequence[float | None] | None = None,
+    trial_sr_std: float | None = None,
+    on_verdict: Callable[[Verdict, pd.DataFrame | None], None] | None = None,
 ) -> LibraryResult:
     """Validate candidates in order, growing the accepted set as it goes.
 
+    **The single acceptance loop.** `library/validate.py` drives this rather than
+    reimplementing it, which it previously did — and the two had drifted apart in ways
+    that mattered: production passed `in_sample_ic` and `trial_sr_std`, this did not, so
+    the path the tests exercised oriented alphas out of sample, charged double the
+    trials, and could never fire the sign-flip rejection. Tests were confirming the
+    behaviour of a path that no longer resembled production.
+
     Order matters: redundancy is judged against what has already been accepted, so the
-    strongest candidate should be offered first and its near-duplicates will then be
-    rejected rather than the other way round.
+    strongest candidate is offered first and its near-duplicates are rejected rather than
+    the other way round.
+
+    `on_verdict` is called as each candidate is decided, so a caller that persists can do
+    so incrementally instead of losing an hour's work to a crash at the end.
     """
     result = LibraryResult()
-    for expr in candidates:
+    signs = list(in_sample_ic) if in_sample_ic is not None else [None] * len(candidates)
+    if len(signs) != len(candidates):
+        raise ValueError(f"in_sample_ic has {len(signs)} entries for {len(candidates)} candidates")
+
+    for expr, sign in zip(candidates, signs, strict=True):
         verdict, signal = validate(
             expr,
             oos_ctx,
@@ -304,8 +334,12 @@ def build_library(
             permutations=permutations,
             population=population,
             seed=seed,
+            in_sample_ic=sign,
+            trial_sr_std=trial_sr_std,
         )
         result.verdicts.append(verdict)
         if verdict.accepted and signal is not None:
             result.signals[verdict.expression] = signal
+        if on_verdict is not None:
+            on_verdict(verdict, signal)
     return result

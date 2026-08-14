@@ -438,7 +438,7 @@ def _factor_frame(index):
     )
 
 
-def _record_run(conn, ctx, scored, trials):
+def _record_run(conn, ctx, scored, trials, ic_mean=0.0):
     """Store a search run and its results the way the runner does."""
     from library import record_search_run, record_snapshot
     from search.evolve import EvolutionResult, Individual
@@ -446,7 +446,9 @@ def _record_run(conn, ctx, scored, trials):
 
     snapshot = record_snapshot(conn, ctx.panels, pd.Timestamp("2024-01-02"))
     result = EvolutionResult(
-        best=[Individual(parse(text), Fitness(value=value)) for text, value in scored],
+        best=[
+            Individual(parse(text), Fitness(value=value, ic_mean=ic_mean)) for text, value in scored
+        ],
         trials=trials,
     )
     record_search_run(
@@ -523,3 +525,35 @@ def test_trials_charged_are_search_trials_not_stored_alphas(conn):
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3)], trials=4772)
     _record_run(conn, ctx, [("ts_returns(close, 5)", 0.2)], trials=163)
     assert total_trials(conn) == 4935
+
+
+def test_orientation_and_selection_come_from_the_same_run(conn):
+    """`ic_mean` is signed. Taking max fitness and mean IC let them disagree, and an
+    alpha scoring +0.04 and -0.04 across two runs averaged to exactly zero — at which
+    point `validate` falls through to out-of-sample orientation and the closed leak
+    reopens for the alphas whose sign was least stable."""
+    from library.validate import candidates
+
+    ctx = _corr_context(n_dates=300)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.9)], trials=100, ic_mean=+0.04)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.1)], trials=100, ic_mean=-0.04)
+
+    row = candidates(conn, limit=10).iloc[0]
+    assert row.fitness == pytest.approx(0.9), "selection takes the best run"
+    assert row.in_sample_ic == pytest.approx(0.04), "and orientation comes from that run"
+    assert row.in_sample_ic != 0.0, "the mean of the two would have been exactly zero"
+
+
+def test_the_two_validation_paths_cannot_diverge():
+    """`build_library` and `validate_library` had drifted: production passed the
+    in-sample orientation and the empirical trial dispersion, the tested path did not.
+    They are one loop now, which this asserts structurally."""
+    import inspect
+
+    from library.validate import validate_library
+
+    source = inspect.getsource(validate_library)
+    assert "build_library(" in source, "validate_library must drive the shared loop"
+    assert "validate(" not in source.replace("validate_library", ""), (
+        "validate_library must not call validate() directly again"
+    )

@@ -21,13 +21,39 @@ Leakage is guarded structurally at three layers, each with its own property test
 DSL's causality check, the evaluation harness's execution gap, and the portfolio engine's.
 
 ## The honest gap
-**No alpha has ever cleared validation, and now we know by how much.** Until
-`python -m library validate` existed, the acceptance pipeline had never been run against
-the stored library at all: 638 alphas, zero verdicts, zero evaluations. The search writes
-to the library directly, and nothing downstream read the segments `split_context` reserves.
 
-The first real validation run, over the 300 highest-fitness alphas on the validation
-segment:
+**No alpha has ever cleared validation — and the reason is not the one the numbers first
+suggested.** The measurement layer was wrong in two ways that pulled in opposite
+directions, so the `0 of 300` was reading a distorted picture rather than a real one.
+
+**IC was measured against the wrong benchmark.** The root contract leaves a signal with
+zero cross-sector variation by construction; forward returns carry a great deal. Measured
+on this panel, sector effects are f = 0.434 of cross-sectional return variance, all of it
+sitting in the denominator of a whole-universe correlation as noise. Predicted depression
+sqrt(1-f) = 0.75; measured on real alphas, within-sector IC comes out 1.16x to 1.35x the
+whole-universe figure. **The system had been reading roughly three-quarters of the IC its
+alphas actually had.** Every gate now reads within-sector IC; whole-universe is kept as a
+diagnostic, because the gap measures how much of a signal is cross-sector — the part a
+sector-neutral book never trades.
+
+**The IC thresholds were below the noise floor.** Calibrated against two nulls on the
+training segment:
+
+```
+random expressions from the generator   median |ICIR| 0.0289   p95 0.1378
+block-resampled forward returns         median |ICIR| 0.0287   p95 0.0789
+
+ICIR_SCREEN  = 0.02   sat BELOW the median of pure noise
+min_abs_icir = 0.03   sat AT it
+```
+
+So the out-of-sample IC gate was admitting half of what chance produces. **The `0 of 300`
+was never produced by that gate** — the deflated Sharpe was doing all the rejecting while
+this one waved candidates through. Both now read the recorded calibration of 0.1378, taken
+from the stricter null. Calibrations live in `data/reference/thresholds.json` with the
+null, snapshot, segment and date.
+
+For the record, the run that produced the old numbers:
 
 ```
 accepted 0 of 300
@@ -36,41 +62,18 @@ accepted 0 of 300
 
 in-sample |ICIR| 0.145  ->  out-of-sample 0.042      (29% survives; 4 of top 40 flip sign)
 best out-of-sample long-short Sharpe            1.25 annualised
-bar implied by the correction                  ~2.0 annualised
 population redundancy (80 alphas)               0.85 — about 13 independent ideas
-trials charged                        9,964 raw -> 1,625 effective
 ```
 
-Two things are worth separating. The alphas really are weak: a median annualised spread
-Sharpe of 0.23 is not a portfolio. But the bar is also genuinely high, because ten
-thousand trials cost what they cost — that is the correction working, not misfiring.
+**Those numbers are now superseded and should not be quoted.** They were computed with
+the depressed IC statistic, the below-noise thresholds, a fitness term that fabricated
+zero returns on 42% of a long-window alpha's history, and five operators the search could
+not reach. A re-run is the first thing Block 3 needs.
 
-**Resolved: what the multiple-testing gate is charged.** The 9,964 trials were spent
-searching the *training* segment, and performance is measured on a segment the search never
-loaded. Selection on training data consumes no degrees of freedom on an independent
-segment; what inflates results there is the number of candidates scored *there*. The gate
-now charges the effective independent count of the tested set, with the search's count kept
-as a reported cross-check.
-
-**Fixed: the orientation leak.** The pipeline chose which way round to trade each alpha
-from its *out-of-sample* IC — a binary degree of freedom taken on the test segment, worth
-roughly a doubling of the trial count and awarded silently. Orientation now comes from the
-in-sample sign, and an alpha whose out-of-sample IC contradicts it is rejected rather than
-turned around. Where no in-sample sign is available the charged trials double.
-
-**Fixed: the seam between segments.** `split_context` cut train/validation/holdout with no
-gap, so a 5-day forward label on the last training date was built from validation prices —
-the search could see, through its own target, data it was supposed to be blind to.
-Segments are now purged by the label horizon.
-
-Earlier changes aimed at the same gap, still untested by a real run:
-- Multiple-testing correction now charges *effective* trials rather than raw ones, since a
-  converging search does not produce independent draws. The gate was previously
-  unclearable at realistic effect sizes.
-- Selection now penalises resemblance to better-ranked candidates, so the search stops
-  spending its budget re-deriving one idea.
-- Scoring runs across a process pool (measured 4.5x including start-up), runs checkpoint
-  every cycle, and each cycle seeds from the library so repeated runs compound.
+**The open question is still open.** Whether the pipeline finds nothing because there is
+nothing, or because the measurement is wrong, is not answered by any of this — it is
+answered by Block 3, which scores six published reference alphas end to end. Until that
+passes, no downstream number means anything.
 
 ## How to run it
 ```bash
@@ -159,15 +162,42 @@ the true count of candidates examined; deleting the losers of each comparison wo
 shrink that count and make every survivor look more significant than it is.
 
 ## Next
-1. **Run the search properly.** `python -m research --cycles 50 --generations 15
-   --population 120 --random-fraction 0.75`. This is the first configuration where acceptance is achievable.
-2. **Push survivors through the pipeline** — validation, library, ensemble, backtest. That
-   is the first genuine end-to-end pass and the first net-of-costs number.
-3. **If it still finds nothing**, the remaining lever is the feature set. Only six inputs
-   exist, and 43% of the Alpha101 reference alphas use `vwap`, which Tiingo EOD cannot
-   provide. A `typical_price` proxy `(high+low+close)/3` would make a large family of
-   structures reachable in one node instead of five, which matters under a complexity
-   penalty.
+
+Working `docs/CODE_REVIEW.md` §6 in order, one block per PR. `docs/CONFORMANCE.md` is
+what each block is checked against.
+
+**Block 1 — correctness. In progress.** Within-sector IC ✅, thresholds calibrated ✅,
+the `nansum` zero fabrication ✅, the five unreachable operators ✅, one acceptance loop
+✅, orientation from the max-fitness run ✅. This is the block after which the numbers
+above can be trusted at all.
+
+**Block 2 — make the fitness function coherent.** §2.4, §2.5, §2.6, §2.9 from Known
+limitations below.
+
+**Block 3 — answer the open question, and a gate.** Six published reference alphas
+(12-1 momentum, 5-day reversal, 1-month reversal, low-volatility, Amihud illiquidity,
+volume shock) implemented as DSL expressions and scored end to end, plus three negative
+controls: a random signal, a backward-shifted alpha, and a deliberately-leaking canary
+that must come out strongly positive.
+
+**Nothing past this block is worth starting until it passes.** If published alphas do not
+recover on this data with this harness, the problem is the data or the plumbing and every
+hour spent on search is wasted.
+
+**Block 4 — close the monoculture loop.** §4.1 library fingerprints in the crowding set,
+§4.2 seeded expressions, §5.2 search size, §5.6 adaptive similarity, §4.8 redundancy
+attribution.
+
+**Block 5 — two-tier acceptance.** Split `validation/pipeline.py` into composable gates;
+Tier 1 permissive per-alpha, Tier 2 strict per-ensemble and net-of-cost; PBO via CPCV;
+the t > 3.0 hurdle.
+
+**Block 6 — data and features.** One re-ingest carrying the dated symbol map, `raw_volume`
+and the VIX3M ratio together; market series for dispersion and breadth; float64 variance
+estimators; cross-source price validation.
+
+**Block 7 — housekeeping.** Logging, `AlphaReport` unification, the `data/panels.py`
+split, `sector_risk_parity` allocation, and the smaller §4 and §5 items.
 
 ### What the search is no longer allowed to waste time on
 Three classes of expression are provably indistinguishable from a simpler one, and are
@@ -442,17 +472,76 @@ compared against fixed thresholds, so a minor-version change in how a reduction
 accumulates can move a result without breaking a test.
 
 ## Known limitations
-- **354 sectors are `suggested_unverified`** in `data/reference/sectors_manual.csv` —
-  model-supplied, awaiting review. The tag is provenance, not a defect: if an alpha
-  behaves oddly inside one sector, it says where to look first.
-- **11 ticker renames** remain in `data/reference/ticker_renames.csv`. Until filled, both
-  old and new tickers can appear as simultaneous members.
-- **The September 2018 GICS restructure is not encoded.** The schema is time-varying but
-  every row currently spans all history, so names moved into Communication Services sit in
-  the wrong sector before 2018.
+
+Confirmed defects from `docs/CODE_REVIEW.md`, carried here until fixed. Section numbers
+refer to that document.
+
+**Fitness function — Block 2**
+- **§2.4 The fitness terms measure different objects.** The magnitude term is the factor
+  residual; monotonicity and stability are computed on the *raw* signal. A momentum clone
+  collects near-full credit from both multipliers while the residual it is scored on
+  collapses — the error runs in favour of exactly the alphas the orthogonalisation exists
+  to suppress.
+- **§2.5 `ICIR_SCREEN` screens the wrong quantity.** It runs before the residual replaces
+  `icir`, so an alpha with a weak raw IC and a strong residual — the ideal candidate under
+  the new scoring — is assigned worst-case monotonicity and churn. A systematic subsidy to
+  factor-loaded alphas.
+- **§2.6 `block_stability` is generous in the wrong cases.** Under 60 scored dates it
+  returns full credit, so the alphas with the least evidence get the largest multiplier;
+  and a sign flip within the training window costs at most 50%.
+- **§2.9 Penalty semantics changed under unchanged names.** `turnover_penalty = 0.30`
+  became a multiplicative discount while keeping its name and value, so every stored
+  config and checkpoint carrying `0.30` now means something different, and the library
+  mixes fitness values from two incompatible scoring functions with nothing marking which.
+
+**Search and acceptance — Blocks 4 and 5**
+- **§4.1 Library fingerprints are absent from the crowding reference set.** Crowding is
+  measured only against the current generation, so nothing in the search knows what the
+  library already holds and every cycle is free to rediscover it. The review's second
+  headline recommendation, and the most plausible remaining explanation for sign spread
+  stuck at 20/0.
+- **§4.2 No hand-written seed expressions.** The seeding path exists and seeds only from
+  what the search found last time, which is the feedback loop `--random-fraction` was
+  added to break.
+- **§4.3 / §4.4 No PBO at the strategy level, and no t > 3.0 hurdle.**
+- **§4.7 Redundancy is a flat 0.7 cut** rather than a marginal-effective-rank ranking, so
+  an alpha adding a new dimension at lower Sharpe loses to one restating an existing
+  dimension at higher Sharpe.
+- **§4.9 `WINDOWS` still includes 2 and 3** at equal draw probability.
+- **§5.2 The search is smaller than the space it now covers.** Population 120 against a
+  feature set that went from 6 to 30, while the worker pool correctly fell from 10 to 4.
+- **§5.6 `MAX_ELITE_SIMILARITY` is fixed at 0.6**, calibrated against a population whose
+  median correlation was 0.64. It goes quiet the moment it succeeds.
+
+**Data — Block 6**
+- **§5.1 The DSL cannot see the regime but the ensemble can.** One market series (`vix`)
+  against the ensemble's five context features, and `where`/`trade_when` exist precisely
+  to express regime conditioning.
+- **§5.7 Variance estimators are computed from float32 inputs.** Real impact is small on
+  this universe — median relative error 4e-6, p99 3e-5, because S&P 500 bars are not
+  narrow — but the worst bars are wrong by 100%.
+- **§4.11 No cross-source price validation.** `outlier_mask` only catches moves that
+  reverse.
+- **§4.10 Delisting returns are not modelled**, and the residual optimism is not written
+  down.
 - **The symbol map has no date dimension**, so 11 intervals are excluded rather than
   remapped. `IR` is the clearest cost — a current member dropped entirely, because old
   Ingersoll-Rand's history lives under `TT`.
+
+**Housekeeping — Block 7**
+- **§2.10 `sector_risk_parity` allocates a full panel per sector**, in a codebase that
+  lost three runs to memory.
+- **§5.3 The tradeable mask reaching the price panels is not tested.** The code is
+  correct (`data/panels.py`); the exit-and-re-enter case has no coverage.
+- **§5.5 `min_names_per_sector = 5` interacts with the liquidity floor**, which can push
+  an already-thin sector under the threshold and blank it for that date.
+- **55 `print` sites, 0 `getLogger`.**
+
+**Data quality, pre-existing**
+- **354 sectors are `suggested_unverified`** in `data/reference/sectors_manual.csv` —
+  model-supplied, awaiting review. The tag is provenance, not a defect.
+- **11 ticker renames** remain in `data/reference/ticker_renames.csv`. Until filled, both
+  old and new tickers can appear as simultaneous members.
 - **Early history is thin and non-randomly so.** Median names per date runs 394 in 2004 to
   511 in 2026 against a real index of ~500 throughout, and 28 of the 33 tickers with no
   price data exited by 2013 — disproportionately companies that failed or were acquired.

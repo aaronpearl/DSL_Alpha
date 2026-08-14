@@ -3,21 +3,40 @@
 Fitness is deliberately not the information coefficient. Scoring the real panel in
 Phase 3 produced a 12-1 momentum alpha with the *highest* IC of everything tried
 (+0.0124) whose quantile monotonicity was -0.10 and whose long-short spread was flat.
-Optimising IC alone would have selected it, and thousands of its relatives. A search
-run against a single number finds whatever degenerate corner of expression space
-maximises that number.
+Optimising IC alone would have selected it, and thousands of its relatives. A search run
+against a single number finds whatever degenerate corner of expression space maximises
+that number.
 
-So fitness combines four things a tradeable alpha needs simultaneously:
+**The magnitude term.** By default `|ICIR|` — predictive power per unit of its own
+instability. When a factor matrix is supplied, which production always does, it is
+instead the per-period Sharpe ratio of the alpha's return stream *after* FF5+MOM are
+regressed out, so the search is paid only for what the known premia do not already
+explain. These are different statistics on different objects and their scales differ by
+an order of magnitude, so `Fitness.scored_on` records which one produced `value`. Nothing
+should compare a residual-Sharpe row with an ICIR row.
 
-- **ICIR** — predictive power per unit of its own instability, rather than raw IC.
-- **Monotonicity** — returns should rise across the quantiles, not come from one
+**The IC is measured within sector.** The root contract leaves the signal with zero
+cross-sector variation, so a whole-universe correlation puts all of that variance in the
+denominator as noise — measured at f = 0.434 on this panel, depressing IC by about a
+quarter.
+
+Three multipliers and two discounts, all applied multiplicatively:
+
+- **Monotonicity** — returns should rise across the quantiles rather than come from one
   extreme bucket. This is the term that rejects the momentum case above.
-- **Turnover** — a signal rebuilt daily pays away its edge in costs, so churn is
-  penalised rather than ignored until Phase 8.
-- **Parsimony** — a complexity penalty, because unconstrained genetic programming grows
-  trees without bound and large trees fit noise more easily than they express ideas.
+- **Stability** — the weakest of three contiguous sub-periods. An alpha that works in one
+  regime has a fine average and no future.
+- **Turnover** and **complexity** — charged as *fractions of the edge*, never subtracted
+  from it. As subtractions they were calibrated against a raw ICIR of 0.1-0.2; scoring
+  the factor residual dropped the magnitude term by an order of magnitude while the
+  penalties kept their scale, so every candidate scored negative and the search silently
+  began ranking by cheapness rather than by predictive power.
 
-Fitness is computed on the in-sample window only. The holdout is never touched here.
+Thresholds here are calibrated against a null rather than chosen: see
+`data/reference/thresholds.json`. `ICIR_SCREEN` was 0.02 when a random expression drawn
+from the generator scores a median of 0.029 — it sat below the middle of pure noise.
+
+Fitness is computed on the training window only. The holdout is never touched here.
 """
 
 from __future__ import annotations
