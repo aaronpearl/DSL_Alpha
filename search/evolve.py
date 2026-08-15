@@ -22,6 +22,7 @@ draws from noise.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -141,7 +142,11 @@ class EvolutionResult:
         return pd.DataFrame(rows)
 
 
-def shared_fitness(population: list[Individual], crowding_penalty: float) -> list[float]:
+def shared_fitness(
+    population: list[Individual],
+    crowding_penalty: float,
+    prior: Sequence[np.ndarray] = (),
+) -> list[float]:
     """Discount each individual by how much it resembles something already better.
 
     Without this the search converges: the first real run returned seven top candidates
@@ -150,12 +155,20 @@ def shared_fitness(population: list[Individual], crowding_penalty: float) -> lis
     spends its budget rediscovering it. Penalising resemblance to higher-ranked
     individuals keeps distinct lineages alive long enough to be explored.
 
+    `prior` is what the **library already holds**. Without it the reference set starts
+    empty every generation, so the search knows only what this generation contains and
+    nothing about what it has already found — and with three cycles in four starting from
+    a fresh random population, it is free to walk back into the same basin every time.
+    Structural diversity metrics cannot see that: they measure spread *within* a top-20
+    and have no way to notice that this cycle's top-20 is the same region as the last
+    five cycles'.
+
     The penalty applies to *selection only*. Recorded fitness stays untouched, so the
     hall of fame still ranks candidates on their own merit.
     """
     if crowding_penalty <= 0:
         return [ind.value for ind in population]
-    shared, seen = [], []
+    shared, seen = [], list(prior)
     for ind in population:
         crowding = max((similarity(ind.fitness.fingerprint, f) for f in seen), default=0.0)
         shared.append(ind.value - crowding_penalty * crowding)
@@ -197,6 +210,35 @@ MAX_PER_SKELETON = 3
 #: real panel, 0.6 takes mean top-ten correlation from 0.454 to 0.350 — lower in five of
 #: the six — while mean best fitness is unchanged at 0.115. Diversity here is free.
 MAX_ELITE_SIMILARITY = 0.6
+
+
+def adaptive_similarity(
+    population: list[Individual],
+    floor: float = MAX_ELITE_SIMILARITY,
+    percentile: float = 25.0,
+) -> float:
+    """A similarity threshold that keeps biting as the population improves.
+
+    A fixed threshold has a short useful life. 0.9 never fired against a population whose
+    median pairwise correlation was 0.64; 0.6 fires now, but it was calibrated against
+    that same population and goes quiet the moment it succeeds in lowering it.
+
+    Taking a low percentile of the current generation's own pairwise similarity keeps the
+    screen engaged wherever the population actually sits. `floor` bounds it from above so
+    an already-diverse generation is not crowded for no reason.
+    """
+    prints = [i.fitness.fingerprint for i in population if i.fitness.fingerprint is not None]
+    if len(prints) < 8:
+        return floor
+    sample = prints[: min(len(prints), 40)]
+    pairs = [
+        similarity(sample[i], sample[j])
+        for i in range(len(sample))
+        for j in range(i + 1, len(sample))
+    ]
+    if not pairs:
+        return floor
+    return float(min(floor, np.percentile(pairs, percentile)))
 
 
 def diverse_top(
@@ -338,6 +380,7 @@ def evolve(
     verbose: bool = False,
     fitness_kwargs: dict | None = None,
     memory_floor: int = MEMORY_FLOOR,
+    crowding_prior: Sequence[np.ndarray] = (),
     evaluator=None,
     seed_population: list[Expr] | None = None,
     on_generation=None,
@@ -472,15 +515,18 @@ def evolve(
                 flush=True,
             )
 
-        selection = shared_fitness(population, crowding_penalty)
+        selection = shared_fitness(population, crowding_penalty, prior=crowding_prior)
         # Elites must leave room for offspring. A default tuned for a large population
         # (40 of 2000) would otherwise consume a small one entirely, and a generation
         # made only of survivors evolves nothing.
         n_elite = max(1, min(elite, population_size // 4))
         # crowding_penalty == 0 disables diversity pressure everywhere, elites included,
         # so the two cannot silently disagree about whether it is switched on.
+        threshold = adaptive_similarity(population)
         elites = (
-            diverse_top(population, n_elite) if crowding_penalty > 0 else list(population[:n_elite])
+            diverse_top(population, n_elite, max_similarity=threshold)
+            if crowding_penalty > 0
+            else list(population[:n_elite])
         )
         offspring_exprs: list[Expr] = []
         while len(elites) + len(offspring_exprs) < population_size:

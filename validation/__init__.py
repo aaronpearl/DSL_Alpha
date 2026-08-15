@@ -4,6 +4,7 @@ from backtesting.returns import alpha_returns
 from data.factors import FactorError, align_factors, fetch_factors
 
 from .attribution import Attribution, attribute, kalman_betas
+from .attribution_report import redundancy_attribution, summarise
 from .calibration import calibrate, shuffled_return_null
 from .pipeline import LibraryResult, Thresholds, Verdict, build_library, validate
 from .redundancy import (
@@ -34,6 +35,8 @@ from .resampling import (
 )
 
 __all__ = [
+    "redundancy_attribution",
+    "summarise",
     "CONTROLS",
     "GATE_ALPHAS",
     "REFERENCE_ALPHAS",

@@ -236,9 +236,16 @@ that must come out strongly positive.
 recover on this data with this harness, the problem is the data or the plumbing and every
 hour spent on search is wasted.
 
-**Block 4 — close the monoculture loop.** §4.1 library fingerprints in the crowding set,
-§4.2 seeded expressions, §5.2 search size, §5.6 adaptive similarity, §4.8 redundancy
-attribution.
+**Block 4 — close the monoculture loop. Done.** The crowding reference set now starts
+from the library's own fingerprints rather than empty, so a cycle can no longer rediscover
+what previous cycles already found — the diversity metrics could never have caught that,
+because they measure spread *within* a top-20 and cannot see that this top-20 is where the
+last five cycles also ended. 26 hand-written seed expressions replace blind starts when
+the library has nothing to offer. The elite similarity threshold follows the population's
+own 25th percentile rather than a constant calibrated against a population that no longer
+exists. Redundancy is attributed to the operators, features and windows the correlated
+pairs share, rather than left as a scalar. And the search is sized for the space it now
+covers: 400 over 25 generations in 8 cycles, against 120 over 10 in 20.
 
 **Block 5 — two-tier acceptance.** Split `validation/pipeline.py` into composable gates;
 Tier 1 permissive per-alpha, Tier 2 strict per-ensemble and net-of-cost; PBO via CPCV;

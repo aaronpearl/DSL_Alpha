@@ -1170,3 +1170,119 @@ def test_monotonicity_is_no_longer_a_search_term():
     source = inspect.getsource(evaluate_fitness)
     assert "monotonicity" not in source
     assert "quantile_returns" not in source
+
+
+# --- Block 4: the search remembers what the library already holds -------------
+
+
+def test_crowding_can_be_given_a_prior():
+    """The reference set started empty every generation, so the search knew what this
+    generation contained and nothing about what it had already found."""
+    from search.evolve import shared_fitness
+
+    rng = np.random.default_rng(0)
+    known = rng.normal(size=256)
+    population = [
+        Individual(parse("cs_rank(close)"), Fitness(value=1.0, fingerprint=known)),
+        Individual(parse("cs_rank(volume)"), Fitness(value=1.0, fingerprint=rng.normal(size=256))),
+    ]
+
+    blind = shared_fitness(population, crowding_penalty=0.5)
+    informed = shared_fitness(population, crowding_penalty=0.5, prior=[known])
+
+    assert blind[0] == pytest.approx(1.0), "nothing precedes the first individual"
+    assert informed[0] < blind[0], "an alpha the library already holds must be discounted"
+    assert informed[1] == pytest.approx(blind[1], abs=1e-9), "a novel one is untouched"
+
+
+def test_the_prior_reaches_evolve():
+    """Computing a crowding prior nobody passes is the failure mode this repo has hit."""
+    import inspect
+
+    from research.runner import run_loop
+    from search.evolve import evolve
+
+    assert "crowding_prior" in inspect.signature(evolve).parameters
+    source = inspect.getsource(run_loop)
+    assert "library_fingerprints(" in source
+    assert "crowding_prior=" in source
+
+
+def test_the_similarity_threshold_follows_the_population():
+    """A fixed threshold has a short useful life: 0.6 was calibrated against a population
+    whose median correlation was 0.64, and goes quiet the moment it succeeds."""
+    from search.evolve import MAX_ELITE_SIMILARITY, adaptive_similarity
+
+    rng = np.random.default_rng(0)
+    shared = rng.normal(size=256)
+    alike = [
+        Individual(
+            parse("cs_rank(close)"),
+            Fitness(value=1.0, fingerprint=shared + rng.normal(0, 0.01, 256)),
+        )
+        for _ in range(12)
+    ]
+    varied = [
+        Individual(parse("cs_rank(close)"), Fitness(value=1.0, fingerprint=rng.normal(size=256)))
+        for _ in range(12)
+    ]
+
+    assert adaptive_similarity(alike) <= MAX_ELITE_SIMILARITY
+    assert adaptive_similarity(varied) < adaptive_similarity(alike)
+
+
+def test_a_small_population_keeps_the_fixed_floor():
+    from search.evolve import MAX_ELITE_SIMILARITY, adaptive_similarity
+
+    assert adaptive_similarity([]) == MAX_ELITE_SIMILARITY
+
+
+# --- the seed catalogue -------------------------------------------------------
+
+
+def test_every_seed_builds_and_is_explained():
+    """An expression nobody can explain is a liability in a seed set: it gets recombined
+    into descendants nobody can explain either."""
+    from search.seeds import SEED_EXPRESSIONS, seed_expressions
+
+    assert 15 <= len(SEED_EXPRESSIONS) <= 40
+    assert len(seed_expressions()) == len(SEED_EXPRESSIONS)
+    for text, why in SEED_EXPRESSIONS:
+        assert why and len(why) > 10, text
+
+
+def test_the_seeds_are_alphas_not_fragments():
+    from dsl import Type
+    from search.seeds import seed_expressions
+
+    for expr in seed_expressions():
+        assert expr.type is Type.PANEL
+
+
+def test_the_reference_alphas_all_appear_in_the_catalogue():
+    """The gate is authoritative for expected signs, the catalogue for where the search
+    starts. A test binds them so they cannot drift apart silently."""
+    from search.seeds import SEED_EXPRESSIONS
+    from validation.reference import REFERENCE_ALPHAS
+
+    seeded = {text for text, _ in SEED_EXPRESSIONS}
+    for reference in REFERENCE_ALPHAS:
+        assert reference.expression in seeded, reference.name
+
+
+def test_the_catalogue_reaches_the_runner():
+    import inspect
+
+    from research.runner import LoopConfig, run_loop
+
+    assert LoopConfig().use_seed_catalogue is True
+    assert "seed_expressions()" in inspect.getsource(run_loop)
+
+
+def test_the_search_is_sized_for_the_space_it_now_covers():
+    """The feature set went 6 -> 30 while the population stayed at 120."""
+    from research.runner import LoopConfig
+
+    config = LoopConfig()
+    assert config.population_size >= 400
+    assert config.generations_per_cycle >= 20

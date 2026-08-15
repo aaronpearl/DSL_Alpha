@@ -594,3 +594,45 @@ def test_the_shuffled_return_null_destroys_the_signal_relationship(dsl_context):
     assert samples.size > 0
     assert np.isfinite(samples).all()
     assert (samples >= 0).all(), "the null is on |ICIR|"
+
+
+# --- what the redundancy is made of ------------------------------------------
+
+
+def test_redundancy_is_attributed_to_shared_structure(dsl_context):
+    """`skeleton_diversity` says how much the population repeats itself, not what it
+    repeats. The ts_slope monoculture was found twice by reading a table by eye."""
+    from dsl import evaluate_alpha
+    from validation.attribution_report import redundancy_attribution, summarise
+
+    family = {
+        text: evaluate_alpha(parse(text), dsl_context)
+        for text in (
+            "cs_rank(ts_slope(close, 60))",
+            "cs_rank(ts_slope(high, 60))",
+            "cs_rank(ts_slope(low, 60))",
+        )
+    }
+    family["cs_rank(ts_mean(volume, 20))"] = evaluate_alpha(
+        parse("cs_rank(ts_mean(volume, 20))"), dsl_context
+    )
+
+    attribution = redundancy_attribution(family, threshold=0.7)
+    assert not attribution.empty
+    tokens = set(attribution.token)
+    assert "ts_slope" in tokens, "the shared operator must be named"
+    assert "60" in tokens, "and the shared window"
+    assert isinstance(summarise(attribution), str)
+
+
+def test_attribution_is_empty_when_nothing_is_redundant(dsl_context):
+    from dsl import evaluate_alpha
+    from validation.attribution_report import redundancy_attribution, summarise
+
+    unrelated = {
+        text: evaluate_alpha(parse(text), dsl_context)
+        for text in ("cs_rank(ts_returns(close, 5))", "cs_rank(ts_mean(rsi, 20))")
+    }
+    attribution = redundancy_attribution(unrelated, threshold=0.99)
+    assert attribution.empty
+    assert "nothing to attribute" in summarise(attribution)
