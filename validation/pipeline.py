@@ -44,24 +44,18 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from backtesting.metrics import (
-    deflated_sharpe_ratio,
-    ic_summary,
-    monotonicity,
-    quantile_returns,
-    rank_ic,
-    rank_ic_within_sector,
-    sharpe,
-)
-from backtesting.returns import alpha_returns, forward_returns
-from data.factors import align_factors
 from data.thresholds import calibrated_or_default
-from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash
+from dsl import Context, Expr, canonical, expr_hash
 
-from .attribution import Attribution, attribute
-from .redundancy import PCAReport, RedundancyReport, effective_trials, screen_correlation
-from .resampling import permutation_test, walk_forward
-from .sensitivity import SensitivityReport, window_sensitivity
+from .attribution import Attribution
+from .gates import (
+    TIER1_GATES,
+    Assessment,
+    Gate,
+    run_gates,
+)
+from .redundancy import PCAReport, RedundancyReport
+from .sensitivity import SensitivityReport
 
 #: Permutation iterations. 200 resolves a p-value only to about 0.005, which cannot
 #: separate p=0.04 from p=0.06 — the range where the decision actually sits.
@@ -156,6 +150,7 @@ def validate(
     population: PCAReport | None = None,
     in_sample_ic: float | None = None,
     trial_sr_std: float | None = None,
+    gates: tuple[Gate, ...] | None = None,
 ) -> tuple[Verdict, pd.DataFrame | None]:
     """Run one candidate through every gate. Returns the verdict and its OOS signal.
 
@@ -172,129 +167,31 @@ def validate(
     `trial_sr_std` is the measured dispersion of Sharpe ratios across the candidate
     population, which is what the deflated Sharpe formula asks for. Without it the null
     sampling error stands in, which is a different and generally smaller quantity.
+
+    `gates` selects the ordering. The default is `TIER1_GATES` — pool admission, which
+    asks "is this noise?" and deliberately omits the deflated Sharpe, since at a bar of
+    roughly 2.0 annualised that gate asks "would I trade this alpha alone?" and nobody
+    intends to. `STRICT_GATES` keeps the previous per-alpha behaviour available.
     """
-    t = thresholds or Thresholds()
-    accepted = accepted or {}
-    verdict = Verdict(expression=canonical(expr), alpha_hash=expr_hash(expr))
-
-    try:
-        signal = evaluate_alpha(expr, oos_ctx)
-    except Exception as exc:  # noqa: BLE001 - a broken candidate is a rejection
-        verdict.rejected_by = "evaluation"
-        verdict.notes = type(exc).__name__
-        return verdict, None
-
-    close = oos_ctx.panels["close"]
-    fwd = forward_returns(close, horizon)
-    ic = rank_ic_within_sector(signal, fwd, oos_ctx.sectors)
-    summary = ic_summary(ic, horizon)
-    # Whole-universe IC alongside, as a diagnostic. The gap between the two measures
-    # how much of the signal lives across sectors — the part a sector-neutral book
-    # never trades.
-    verdict.oos_ic_universe = float(rank_ic(signal, fwd).mean())
-    verdict.oos_icir = summary["icir"]
-    verdict.oos_ic_mean = summary["mean"]
-
-    if summary["n_dates"] < t.min_oos_dates:
-        verdict.rejected_by = "insufficient holdout"
-        return verdict, signal
-    if not np.isfinite(summary["icir"]) or abs(summary["icir"]) < t.min_abs_icir:
-        verdict.rejected_by = "weak out-of-sample ic"
-        return verdict, signal
-
-    # The alpha's own long-short return stream, used for both the Sharpe-based
-    # multiple-testing gate and the factor regression.
-    daily = alpha_returns(signal, forward_returns(close, 1))
-
-    # Which way round to trade it. The search scores abs(icir), so the expression alone
-    # does not say — but the answer has to come from data the search already saw. Taken
-    # from `summary` (the out-of-sample IC) this would be a free flip granted on the
-    # test segment, worth roughly a doubling of the trial count and awarded silently.
-    if in_sample_ic is not None and np.isfinite(in_sample_ic) and in_sample_ic != 0:
-        verdict.orientation = 1.0 if in_sample_ic > 0 else -1.0
-        verdict.sign_agrees = bool(np.sign(summary["mean"]) == np.sign(in_sample_ic))
-        if not verdict.sign_agrees:
-            # The alpha predicts the opposite of what it predicted in training. That is
-            # a failed forecast, not an alpha to be turned around and kept.
-            verdict.rejected_by = "sign flipped out of sample"
-            return verdict, signal
-    else:
-        # No in-sample sign available. Orienting on the test segment spends a binary
-        # degree of freedom, so charge it: the trial count doubles below.
-        verdict.orientation = 1.0 if summary["mean"] >= 0 else -1.0
-        verdict.sign_agrees = True
-        verdict.notes = "oriented out of sample; trials doubled"
-
-    oriented = daily * verdict.orientation
-    verdict.spread_sharpe = sharpe(oriented)
-
-    charged_trials = (
-        effective_trials(n_trials, population) if population is not None else float(n_trials)
-    )
-    if in_sample_ic is None:
-        charged_trials *= 2.0  # the orientation was chosen on the test segment
-    verdict.n_trials_charged = charged_trials
-    verdict.deflated_sharpe = deflated_sharpe_ratio(
-        observed_sr=verdict.spread_sharpe / np.sqrt(252),  # per-period, as the formula expects
-        n_trials=max(int(charged_trials), 1),
-        n_obs=int(oriented.notna().sum()),
-        skew=float(oriented.skew()),
-        kurtosis=float(oriented.kurtosis() + 3.0),
+    assessment = Assessment(
+        expr=expr,
+        ctx=oos_ctx,
+        verdict=Verdict(expression=canonical(expr), alpha_hash=expr_hash(expr)),
+        thresholds=thresholds or Thresholds(),
+        horizon=horizon,
+        n_trials=n_trials,
         trial_sr_std=trial_sr_std,
+        population=population,
+        in_sample_ic=in_sample_ic,
+        accepted=accepted or {},
+        factors=factors,
+        permutations=permutations,
+        seed=seed,
     )
-    if not np.isfinite(verdict.deflated_sharpe) or verdict.deflated_sharpe < t.min_deflated_sharpe:
-        verdict.rejected_by = "fails multiple-testing correction"
-        return verdict, signal
-
-    quantiles = quantile_returns(signal, fwd, N_QUANTILES).mean()
-    verdict.monotonicity = float(monotonicity(quantiles) * np.sign(summary["mean"]))
-    if np.isfinite(verdict.monotonicity) and verdict.monotonicity < t.min_monotonicity:
-        # The edge comes from one extreme bucket rather than from an ordering across the
-        # cross-section, which is the shape of a signal that will not survive costs.
-        verdict.rejected_by = "not monotone across quantiles"
-        return verdict, signal
-
-    perm = permutation_test(signal, fwd, n_iter=permutations, seed=seed)
-    verdict.permutation_p = perm.p_value
-    if perm.p_value > t.max_permutation_p:
-        verdict.rejected_by = "permutation test"
-        return verdict, signal
-
-    verdict.sensitivity = window_sensitivity(
-        expr,
-        oos_ctx,
-        fwd,
-        min_retention=t.min_window_retention,
-        min_sign_agreement=t.min_sign_agreement,
-    )
-    if verdict.sensitivity.fragile:
-        verdict.rejected_by = "window-sensitive"
-        verdict.notes = verdict.sensitivity.summary()
-        return verdict, signal
-
-    wf = walk_forward(signal, fwd, n_folds=4, sectors=oos_ctx.sectors)
-    verdict.walk_forward_agreement = wf.oos_hit_rate
-    verdict.walk_forward_decay = wf.decay_ratio
-    # An alpha that only holds its direction in half its folds is not a forecast.
-    if np.isfinite(wf.oos_hit_rate) and wf.oos_hit_rate < t.min_walk_forward_agreement:
-        verdict.rejected_by = "unstable across folds"
-        verdict.notes = f"sign held in {wf.oos_hit_rate:.0%} of folds"
-        return verdict, signal
-
-    verdict.attribution = attribute(oriented, align_factors(factors, oriented.index))
-    if verdict.attribution.explained_by_factors(t.min_alpha_tstat):
-        verdict.rejected_by = "explained by known factors"
-        verdict.notes = f"dominant: {verdict.attribution.dominant_factor()}"
-        return verdict, signal
-
-    verdict.redundancy = screen_correlation(signal, accepted, t.max_correlation)
-    if verdict.redundancy.redundant:
-        verdict.rejected_by = "redundant"
-        verdict.notes = f"closest: {verdict.redundancy.closest}"
-        return verdict, signal
-
-    verdict.accepted = True
-    return verdict, signal
+    reason = run_gates(assessment, gates or TIER1_GATES)
+    assessment.verdict.rejected_by = reason
+    assessment.verdict.accepted = not reason
+    return assessment.verdict, assessment.signal
 
 
 @dataclass

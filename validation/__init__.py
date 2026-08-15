@@ -33,8 +33,18 @@ from .resampling import (
     permutation_test,
     walk_forward,
 )
+from .strategy import (
+    StrategyVerdict,
+    Tier2Thresholds,
+    assess_strategy,
+    probability_of_backtest_overfitting,
+)
 
 __all__ = [
+    "StrategyVerdict",
+    "Tier2Thresholds",
+    "assess_strategy",
+    "probability_of_backtest_overfitting",
     "redundancy_attribution",
     "summarise",
     "CONTROLS",

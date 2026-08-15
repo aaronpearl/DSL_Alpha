@@ -247,9 +247,18 @@ exists. Redundancy is attributed to the operators, features and windows the corr
 pairs share, rather than left as a scalar. And the search is sized for the space it now
 covers: 400 over 25 generations in 8 cycles, against 120 over 10 in 20.
 
-**Block 5 — two-tier acceptance.** Split `validation/pipeline.py` into composable gates;
-Tier 1 permissive per-alpha, Tier 2 strict per-ensemble and net-of-cost; PBO via CPCV;
-the t > 3.0 hurdle.
+**Block 5 — two-tier acceptance. Done.** `validation/gates.py` holds one function per
+gate, so an ordering is data rather than control flow and the two tiers share their
+checks instead of reimplementing them. Tier 1 asks "is this noise?" and **omits the
+deflated Sharpe** — at a bar of ~2.0 annualised that gate asks "would I trade this alpha
+alone?", which nobody intends to. `validation/strategy.py` asks it of the combined
+net-of-cost forecast instead, alongside PBO via combinatorial purged CV and the
+Harvey-Liu-Zhu t > 3.0 hurdle.
+
+PBO is the check nothing else performs: it catches overfitting introduced *after* the
+alpha stage, in ensemble hyperparameters, iteration selection and cost assumptions.
+Verified on synthetic data — 0.42 when every configuration is noise, 0.00 when one is
+genuinely better.
 
 **Block 6 — data and features.** One re-ingest carrying the dated symbol map, `raw_volume`
 and the VIX3M ratio together; market series for dispersion and breadth; float64 variance

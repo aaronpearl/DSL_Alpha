@@ -439,12 +439,19 @@ def test_an_alpha_that_reverses_out_of_sample_is_rejected_not_flipped():
 
 def test_orienting_without_an_in_sample_sign_costs_double_the_trials():
     """If the flip is taken on the test segment anyway, it has to be charged for."""
+    from validation.gates import STRICT_GATES
     from validation.pipeline import validate
 
     ctx, factors = _oos_setup()
     expr = parse("ts_returns(close, 5)")
-    priced, _ = validate(expr, ctx, factors, n_trials=100, in_sample_ic=None, permutations=20)
-    known, _ = validate(expr, ctx, factors, n_trials=100, in_sample_ic=+0.01, permutations=20)
+    # The deflated Sharpe is a Tier-2 question and is absent from the default ordering,
+    # so the trial charge only exists on the strict per-alpha path.
+    priced, _ = validate(
+        expr, ctx, factors, n_trials=100, in_sample_ic=None, permutations=20, gates=STRICT_GATES
+    )
+    known, _ = validate(
+        expr, ctx, factors, n_trials=100, in_sample_ic=+0.01, permutations=20, gates=STRICT_GATES
+    )
     assert priced.n_trials_charged == pytest.approx(2 * known.n_trials_charged)
 
 
@@ -636,3 +643,66 @@ def test_attribution_is_empty_when_nothing_is_redundant(dsl_context):
     attribution = redundancy_attribution(unrelated, threshold=0.99)
     assert attribution.empty
     assert "nothing to attribute" in summarise(attribution)
+
+
+# --- two tiers ----------------------------------------------------------------
+
+
+def test_tier1_does_not_ask_whether_you_would_trade_it_alone():
+    """Judging alphas one at a time when the value of a pool is collective is what
+    produces a library of thousands and zero acceptances. At a bar of ~2.0 annualised the
+    deflated Sharpe asks 'would I trade this alone?', which nobody intends to."""
+    from validation.gates import STRICT_GATES, TIER1_GATES, gate_deflated_sharpe
+
+    assert gate_deflated_sharpe not in TIER1_GATES
+    assert gate_deflated_sharpe in STRICT_GATES
+    assert len(TIER1_GATES) == len(STRICT_GATES) - 1
+
+
+def test_the_orderings_share_their_gates():
+    """Two tiers, one set of checks. Separate implementations would drift."""
+    from validation.gates import STRICT_GATES, TIER1_GATES
+
+    assert set(TIER1_GATES) < set(STRICT_GATES)
+
+
+def test_gates_run_cheapest_first():
+    """An alpha failing on coverage must not cost a thousand permutations to find out."""
+    from validation.gates import TIER1_GATES, gate_coverage, gate_ic, gate_permutation
+
+    order = list(TIER1_GATES)
+    assert order.index(gate_coverage) < order.index(gate_ic)
+    assert order.index(gate_ic) < order.index(gate_permutation)
+
+
+def test_an_ordering_is_data_not_control_flow():
+    """The point of the split: a caller chooses the sequence."""
+    from validation.gates import TIER1_GATES, gate_coverage
+
+    ctx, factors = _oos_setup()
+    only_coverage, _ = validate(
+        parse("ts_returns(close, 5)"),
+        ctx,
+        factors,
+        n_trials=10,
+        in_sample_ic=+0.01,
+        gates=(gate_coverage,),
+    )
+    # With one cheap gate and nothing else, anything with enough dates is admitted.
+    assert only_coverage.accepted or only_coverage.rejected_by == "insufficient holdout"
+    assert len(TIER1_GATES) > 1
+
+
+def test_tier1_admits_more_than_the_strict_path(dsl_context):
+    """The whole point of the split — the permissive tier has to be permissive."""
+    from validation.gates import STRICT_GATES
+
+    ctx, factors = _oos_setup()
+    expr = parse("ts_returns(close, 5)")
+    tier1, _ = validate(expr, ctx, factors, n_trials=5000, in_sample_ic=+0.01, permutations=20)
+    strict, _ = validate(
+        expr, ctx, factors, n_trials=5000, in_sample_ic=+0.01, permutations=20, gates=STRICT_GATES
+    )
+    # With a large trial count the strict path fails the correction; Tier 1 does not ask.
+    if strict.rejected_by == "fails multiple-testing correction":
+        assert tier1.rejected_by != "fails multiple-testing correction"
