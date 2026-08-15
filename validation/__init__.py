@@ -15,6 +15,14 @@ from .redundancy import (
     screen_correlation,
     shrink_correlation,  # noqa: F401
 )
+from .reference import (
+    CONTROLS,
+    GATE_ALPHAS,
+    REFERENCE_ALPHAS,
+    Reference,
+    score_controls,
+    score_references,
+)
 from .report import AlphaReport, score
 from .resampling import (
     BootstrapResult,
@@ -26,6 +34,12 @@ from .resampling import (
 )
 
 __all__ = [
+    "CONTROLS",
+    "GATE_ALPHAS",
+    "REFERENCE_ALPHAS",
+    "Reference",
+    "score_controls",
+    "score_references",
     "calibrate",
     "shuffled_return_null",
     "AlphaReport",

@@ -90,10 +90,42 @@ Best fitness is positive again (+0.059) rather than the negative values every ca
 scored while flat penalties dwarfed a residual-scale magnitude term, and population
 diversity held at 0.93-0.95 rather than collapsing.
 
-**The open question is still open.** Whether the pipeline finds nothing because there is
-nothing, or because the measurement is wrong, is not answered by any of this — it is
-answered by Block 3, which scores six published reference alphas end to end. Until that
-passes, no downstream number means anything.
+**The open question is answered: the measurement layer works.** Block 3 scores six
+published effects and three controls on the real panel. On the training segment:
+
+```
+                  expected      IC      ICIR   sign    within vs universe
+momentum_12_1          +1   +0.0151  +0.0870   ok      +0.0151 / +0.0140
+reversal_1m            -1   -0.0101  -0.0865   ok      -0.0101 / -0.0074
+reversal_5d            -1   -0.0178  -0.1648   ok      -0.0178 / -0.0132
+low_volatility         -1   +0.0002  +0.0010   miss
+amihud_illiquidity     +1   +0.0045  +0.0391   ok
+volume_shock           -1   -0.0017  -0.0255   ok
+
+gate alphas correct sign: 3/3        all six: 5/6
+
+controls        IC          verdict
+random        +0.00002      flat, as required
+misaligned    -0.00078      flat, as required
+canary        +1.00000      a leak would be unmissable
+```
+
+The three gate alphas recover on **both** train and validation, and 5-day reversal is the
+strongest, which is the ordering the literature gives at this horizon. The canary — the
+forward return used as a signal — scores an IC of exactly 1.00, so a leak of any size
+would be visible; without that number, "the references were flat" and "this harness sees
+nothing" would be indistinguishable.
+
+Within-sector IC exceeds whole-universe IC for every gate alpha, which is §2.12 confirmed
+on signals whose edge is independently known rather than on search output.
+
+`low_volatility` is the one miss, and the reason is structural rather than a defect: the
+low-volatility effect is largely *cross-sector* — utilities against technology — and the
+root contract removes exactly that variation before the signal is scored. It is not in
+`GATE_ALPHAS` for the same reason `amihud_illiquidity` is not: both depend on dispersion
+that sector-neutral S&P 500 large caps do not have.
+
+**So a null search result is now information about the alphas, not about the plumbing.**
 
 ## How to run it
 ```bash
