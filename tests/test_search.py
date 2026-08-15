@@ -488,3 +488,71 @@ def test_the_search_never_builds_a_self_nested_linear_operator():
         text = canonical(random_alpha(rng, max_depth=4))
         for name in linear:
             assert not re.search(rf"{name}\(\s*{name}\(", text), text
+
+
+# --- expressions the search should not pay to evaluate ------------------------
+
+
+def test_a_no_op_root_is_rejected_without_being_evaluated(dsl_context):
+    """cs_zscore/cs_demean/cs_scale at the root are subsumed by the root contract.
+
+    Roughly 5% of randomly generated alphas were rooted in one, each costing a full
+    panel evaluation and a complexity penalty for provably zero effect.
+    """
+    from search.fitness import NO_OP_ROOTS, evaluate_fitness
+
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    for name in sorted(NO_OP_ROOTS):
+        result = evaluate_fitness(parse(f"{name}(ts_returns(close, 5))"), dsl_context, fwd)
+        assert result.rejected == "redundant root", name
+        assert not result.viable
+
+
+def test_cs_rank_is_not_treated_as_a_no_op(dsl_context):
+    """Ranking is non-affine, so it genuinely changes the signal and stays available."""
+    from search.fitness import NO_OP_ROOTS, evaluate_fitness
+
+    assert "cs_rank" not in NO_OP_ROOTS
+    fwd = forward_returns(dsl_context.panels["close"], 5)
+    result = evaluate_fitness(parse("cs_rank(ts_returns(close, 5))"), dsl_context, fwd)
+    assert result.rejected == ""
+    assert np.isfinite(result.value)
+
+
+def test_the_no_op_roots_really_are_no_ops(dsl_context):
+    """The measurement the rejection rests on, pinned so it cannot silently regress.
+
+    If the root contract in dsl/evaluate.py ever stops demeaning and L1-normalising,
+    these operators would start doing real work and the rejection would be wrong.
+    """
+    from dsl import evaluate_alpha
+    from search.fitness import NO_OP_ROOTS
+
+    bare = evaluate_alpha(parse("ts_returns(close, 5)"), dsl_context)
+    for name in sorted(NO_OP_ROOTS):
+        wrapped = evaluate_alpha(parse(f"{name}(ts_returns(close, 5))"), dsl_context)
+        pd.testing.assert_frame_equal(bare, wrapped, obj=name)
+
+
+def test_cs_rank_at_the_root_does_change_the_signal(dsl_context):
+    """The counterpart: cs_rank is excluded from the no-op set for a measured reason."""
+    from dsl import evaluate_alpha
+
+    bare = evaluate_alpha(parse("ts_returns(close, 5)"), dsl_context)
+    ranked = evaluate_alpha(parse("cs_rank(ts_returns(close, 5))"), dsl_context)
+    assert not bare.equals(ranked)
+
+
+def test_the_search_never_builds_a_pointless_self_nest():
+    import re
+
+    from dsl import OPERATORS
+    from search import random_alpha
+
+    names = [n for n, s in OPERATORS.items() if s.rejects_self_nesting]
+    assert len(names) == 14
+    rng = np.random.default_rng(0)
+    for _ in range(600):
+        text = canonical(random_alpha(rng, max_depth=4))
+        for name in names:
+            assert not re.search(rf"{name}\(\s*{name}\(", text), text

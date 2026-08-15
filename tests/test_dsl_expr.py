@@ -383,3 +383,34 @@ def test_linear_operators_may_nest_through_something_else():
 def test_different_linear_operators_may_nest():
     assert parse("ts_mean(ts_slope(close, 20), 5)").type is Type.PANEL
     assert parse("ts_sum(ts_delta(close, 3), 10)").type is Type.PANEL
+
+
+@pytest.mark.parametrize("name", ["abs", "sign", "cs_rank", "cs_zscore", "cs_demean", "cs_scale"])
+def test_an_idempotent_operator_cannot_nest_directly_in_itself(name):
+    """f(f(x)) == f(x), verified on real panels, so the nested form is a longer spelling."""
+    with pytest.raises(TypeError_, match="idempotent"):
+        Op(name, (Op(name, (CLOSE,)),))
+
+
+@pytest.mark.parametrize("name", ["neg", "inverse"])
+def test_an_involution_cannot_nest_directly_in_itself(name):
+    """f(f(x)) == x, so the pair is a two-node way of writing its own input."""
+    with pytest.raises(TypeError_, match="undoes itself"):
+        Op(name, (Op(name, (CLOSE,)),))
+
+
+def test_different_idempotent_operators_may_still_compose():
+    """Only a self-nest is pointless; mixing them is a genuinely different transform."""
+    assert parse("abs(neg(close))").type is Type.PANEL
+    assert parse("cs_rank(cs_zscore(close))").type is Type.PANEL
+    assert parse("sign(cs_demean(close))").type is Type.PANEL
+
+
+def test_a_single_application_is_always_fine():
+    for text in ("neg(close)", "abs(close)", "cs_rank(close)", "inverse(close)"):
+        assert parse(text).type is Type.PANEL
+
+
+def test_indirect_self_nesting_is_still_reachable():
+    """Normalising this away would need algebra; the rule stays deliberately narrow."""
+    assert parse("cs_rank(ts_mean(cs_rank(close), 5))").type is Type.PANEL

@@ -86,15 +86,10 @@ class Op:
                 f"{self.name} needs at least one non-scalar argument; "
                 "an all-scalar expression folds to a constant and carries no signal"
             )
-        if sig.is_linear and any(
+        if sig.rejects_self_nesting and any(
             isinstance(child, Op) and child.name == self.name for child in self.children
         ):
-            raise TypeError_(
-                f"{self.name} is linear, so nesting it directly in itself is redundant: "
-                "the composition is another linear filter with a simpler form, and "
-                "because linear filters commute every ordering of the windows produces "
-                "the same signal under a different name"
-            )
+            raise TypeError_(f"{self.name} {_SELF_NEST_REASON[_nesting_class(sig)]}")
 
         if sig.returns is ReturnRule.SAME_AS_FIRST:
             rtype = arg_types[0]
@@ -109,6 +104,31 @@ class Op:
     @property
     def type(self) -> Type:
         return self._type  # type: ignore[attr-defined]
+
+
+#: Why a given operator gains nothing from being nested in itself. Kept separate from
+#: the check so each identity is stated once, in the terms that make it obvious.
+_SELF_NEST_REASON = {
+    "linear": (
+        "is linear, so nesting it directly in itself is redundant: the composition is "
+        "another linear filter with a simpler form, and because linear filters commute "
+        "every ordering of the windows produces the same signal under a different name"
+    ),
+    "idempotent": (
+        "is idempotent — f(f(x)) equals f(x) — so nesting it in itself computes exactly "
+        "what the single application already computed"
+    ),
+    "involution": (
+        "undoes itself — f(f(x)) equals x — so the nested pair is a two-node way of "
+        "writing its own input"
+    ),
+}
+
+
+def _nesting_class(sig) -> str:
+    if sig.is_linear:
+        return "linear"
+    return "idempotent" if sig.is_idempotent else "involution"
 
 
 Expr = Const | Feature | Op
