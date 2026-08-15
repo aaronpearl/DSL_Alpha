@@ -276,10 +276,33 @@ def test_in_sample_success_on_noise_does_not_survive_the_holdout(make_ctx):
     impressive in-sample ICIR on a pure random walk. The point is not that this cannot
     happen; it is that the alpha must not survive being scored on data the search never
     saw. This is the empirical case for the deflated Sharpe ratio.
+
+    Decay is a claim about the *average* draw, so it is measured over several seeds. A
+    single draw decides nothing: selection inflates in-sample ICIR in expectation, but on
+    any one noise sample the out-of-sample number can land higher by chance. An earlier
+    version asserted on one draw and duly failed on CI when an unrelated change shifted
+    which alpha the search selected.
     """
+    ratios = []
+    for seed in (9, 17, 23, 31, 47):
+        ratio = _noise_decay_ratio(make_ctx, seed)
+        if ratio is not None:
+            ratios.append(ratio)
+
+    if len(ratios) < 3:
+        pytest.skip("holdout too short to score enough of the selected alphas")
+
+    assert float(np.mean(ratios)) < 1.0, (
+        f"noise-fitted alphas held up out of sample: mean OOS/IS = "
+        f"{np.mean(ratios):.2f} over {len(ratios)} seeds"
+    )
+
+
+def _noise_decay_ratio(make_ctx, seed: int) -> float | None:
+    """|OOS ICIR| / |IS ICIR| for the best alpha the search finds on one noise sample."""
     # Long enough that the holdout can still score an alpha with a year-long lookback.
     base = make_ctx(seed=3, n_dates=1600)
-    rng = np.random.default_rng(0)
+    rng = np.random.default_rng(seed)
     close = pd.DataFrame(
         100 * np.exp(np.cumsum(rng.normal(0, 0.01, base.panels["close"].shape), axis=0)),
         index=base.index,
@@ -291,19 +314,17 @@ def test_in_sample_success_on_noise_does_not_survive_the_holdout(make_ctx):
     ctx = Context(panels=panels, market=base.market, sectors=base.sectors, min_names_per_sector=5)
 
     is_ctx, oos_ctx = split_context(ctx, 0.6)
-    result = evolve(is_ctx, generations=6, population_size=24, seed=9)
-    assert result.best, "expected the search to latch onto something in-sample"
+    result = evolve(is_ctx, generations=6, population_size=24, seed=seed)
+    if not result.best:
+        return None
 
     best = result.best[0]
-    oos_fwd = forward_returns(oos_ctx.panels["close"], 5)
-    oos = evaluate_fitness(best.expr, oos_ctx, oos_fwd)
-    if not np.isfinite(oos.icir):
-        pytest.skip(f"holdout too short to score {canonical(best.expr)} ({oos.rejected})")
-    # In-sample ICIR on noise is inflated by selection; out of sample it should collapse.
-    assert abs(oos.icir) < abs(best.fitness.icir), (
-        f"noise-fitted alpha held up out of sample: {canonical(best.expr)} "
-        f"IS={best.fitness.icir:+.3f} OOS={oos.icir:+.3f}"
-    )
+    oos = evaluate_fitness(best.expr, oos_ctx, forward_returns(oos_ctx.panels["close"], 5))
+    if not np.isfinite(oos.icir) or not np.isfinite(best.fitness.icir):
+        return None
+    if abs(best.fitness.icir) == 0:
+        return None
+    return abs(oos.icir) / abs(best.fitness.icir)
 
 
 # --- diversity pressure ------------------------------------------------------
