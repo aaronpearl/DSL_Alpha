@@ -215,7 +215,7 @@ MAX_ELITE_SIMILARITY = 0.6
 def adaptive_similarity(
     population: list[Individual],
     floor: float = MAX_ELITE_SIMILARITY,
-    percentile: float = 25.0,
+    percentile: float = 80.0,
 ) -> float:
     """A similarity threshold that keeps biting as the population improves.
 
@@ -223,9 +223,15 @@ def adaptive_similarity(
     median pairwise correlation was 0.64; 0.6 fires now, but it was calibrated against
     that same population and goes quiet the moment it succeeds in lowering it.
 
-    Taking a low percentile of the current generation's own pairwise similarity keeps the
-    screen engaged wherever the population actually sits. `floor` bounds it from above so
-    an already-diverse generation is not crowded for no reason.
+    The threshold tracks a **high** percentile of the generation's own pairwise
+    similarity, so it always catches the most-similar tail wherever that tail happens to
+    sit, and `floor` bounds it from above so it can tighten but never loosen past the
+    calibrated value.
+
+    A low percentile looks adaptive and is not: setting the threshold at the 25th
+    percentile rejects 75% of pairs by construction, whatever the population looks like.
+    Measured on a diverse random population that came out at 0.021 — tight enough to
+    crowd out anything correlated at all and collapse the elite set to one or two.
     """
     prints = [i.fitness.fingerprint for i in population if i.fitness.fingerprint is not None]
     if len(prints) < 8:

@@ -1286,3 +1286,53 @@ def test_the_search_is_sized_for_the_space_it_now_covers():
     config = LoopConfig()
     assert config.population_size >= 400
     assert config.generations_per_cycle >= 20
+
+
+def test_the_adaptive_threshold_tightens_but_never_loosens():
+    """A low percentile only looks adaptive: at the 25th it rejects 75% of pairs by
+    construction, and on a diverse population that came out at 0.021 — tight enough to
+    crowd out anything correlated at all."""
+    from search.evolve import MAX_ELITE_SIMILARITY, adaptive_similarity
+
+    rng = np.random.default_rng(0)
+    shared = rng.normal(size=256)
+    converged = [
+        Individual(
+            parse("cs_rank(close)"),
+            Fitness(value=1.0, fingerprint=shared + rng.normal(0, 0.15, 256)),
+        )
+        for _ in range(24)
+    ]
+    diverse = [
+        Individual(parse("cs_rank(close)"), Fitness(value=1.0, fingerprint=rng.normal(size=256)))
+        for _ in range(24)
+    ]
+
+    assert adaptive_similarity(converged) == pytest.approx(MAX_ELITE_SIMILARITY)
+    tightened = adaptive_similarity(diverse)
+    assert 0.0 < tightened < MAX_ELITE_SIMILARITY
+
+
+def test_the_adaptive_threshold_does_not_collapse_the_elite_set():
+    """Too tight a screen leaves one elite and starves elitism entirely."""
+    from search.evolve import adaptive_similarity, diverse_top
+
+    rng = np.random.default_rng(1)
+    # Genuinely different shapes, or the skeleton cap of three binds first and the test
+    # measures that instead — which is what a first version of it did.
+    shapes = [
+        "cs_rank(close)",
+        "ts_mean(volume, 20)",
+        "abs(ts_delta(high, 10))",
+        "cs_demean(ts_std(low, 30))",
+        "ts_slope(typical_price, 60)",
+        "log(dollar_volume)",
+        "tanh(ts_rank(rsi, 15))",
+        "neg(ts_sum(overnight_ret, 5))",
+    ]
+    population = [
+        Individual(parse(text), Fitness(value=1.0 - i * 0.01, fingerprint=rng.normal(size=256)))
+        for i, text in enumerate(shapes * 3)
+    ]
+    chosen = diverse_top(population, k=8, max_similarity=adaptive_similarity(population))
+    assert len(chosen) >= 4, f"only {len(chosen)} elites survived the screen"
