@@ -19,6 +19,7 @@ taught you nothing you can act on tomorrow.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -38,6 +39,8 @@ from search.seeds import seed_expressions
 # Imported rather than defined here: `library/reset.py` clears these, and having it
 # reach into `research` for the path put a cycle in the import graph.
 CHECKPOINT_DIR = _CHECKPOINT_DIR
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -280,11 +283,11 @@ def run_loop(
         create_schema(conn)
     except Exception as exc:  # noqa: BLE001 - the search is useful without a library
         if verbose:
-            print(f"library unavailable ({exc}); running without persistence", flush=True)
+            log.warning("library unavailable (%s); running without persistence", exc)
 
     state, population = load_checkpoint(name, checkpoint_dir)
     if verbose:
-        print(
+        log.info(
             f"snapshot {snapshot.name}  train {len(train.index)} dates"
             f"  resuming at cycle {state.cycle}",
             flush=True,
@@ -299,11 +302,11 @@ def run_loop(
         factors = load_factor_matrix(train.index)
         if factors is None:
             if verbose:
-                print("factor returns unavailable; scoring raw IC", flush=True)
+                log.info("factor returns unavailable; scoring raw IC")
         else:
             fitness_kwargs["factors"] = factors
             if verbose:
-                print(f"scoring residual of {factors.shape[1]} risk factors", flush=True)
+                log.info(f"scoring residual of {factors.shape[1]} risk factors")
 
     evaluator_cm = None
     try:
@@ -319,7 +322,7 @@ def run_loop(
         )
         if verbose:
             chosen = config.processes or default_processes(per_worker)
-            print(memory_plan(per_worker, chosen), flush=True)
+            log.info(memory_plan(per_worker, chosen))
     except Exception:  # noqa: BLE001 - fall back to in-process scoring
         evaluator_cm = None
 
@@ -337,13 +340,13 @@ def run_loop(
             if not explore and not seeds and config.use_seed_catalogue:
                 seeds = seed_expressions()
                 if verbose:
-                    print(f"  seeding from the catalogue ({len(seeds)})", flush=True)
+                    log.info(f"  seeding from the catalogue ({len(seeds)})")
             if verbose:
                 mode = "fresh random" if explore else f"seeded ({len(seeds)})"
-                print(f"\ncycle {state.cycle + 1}/{config.cycles}  start: {mode}", flush=True)
+                log.info(f"\ncycle {state.cycle + 1}/{config.cycles}  start: {mode}")
             prior = library_fingerprints(conn, train, config.crowding_prior_size)
             if verbose and prior:
-                print(f"  crowding against {len(prior)} library alphas", flush=True)
+                log.info(f"  crowding against {len(prior)} library alphas")
             result = evolve(
                 train,
                 generations=config.generations_per_cycle,
@@ -389,7 +392,7 @@ def run_loop(
                 population = [ind.expr for ind in result.best[:keep]]
                 state.restarts += 1
                 if verbose:
-                    print(
+                    log.info(
                         f"  restarting: {result.stopped_because} after "
                         f"{result.generations_run} generations; "
                         f"carrying {len(population)} of the best forward",
@@ -404,7 +407,7 @@ def run_loop(
             if verbose:
                 families = Counter(canonical(i.expr).split("(")[0] for i in result.best[:40])
                 spread = ", ".join(f"{name} {n}" for name, n in families.most_common(4))
-                print(
+                log.info(
                     f"cycle {state.cycle}/{config.cycles} done  "
                     f"tried {result.trials} ({state.total_trials} total)  "
                     f"elapsed {state.elapsed_seconds / 60:.0f}m",
@@ -414,13 +417,13 @@ def run_loop(
                     # This cycle's own result, kept distinct from the running best: a
                     # fresh-random cycle reporting the all-time best reads as though it
                     # rediscovered it, which is the opposite of what happened.
-                    print(
+                    log.info(
                         f"  this cycle : {cycle_best.value:+.4f}  {canonical(cycle_best.expr)}",
                         flush=True,
                     )
-                    print(f"  families   : {spread}", flush=True)
+                    log.info(f"  families   : {spread}")
                 marker = "  <- new best" if improved else ""
-                print(
+                log.info(
                     f"  best ever  : {state.best_value:+.4f}  {state.best_expression}{marker}",
                     flush=True,
                 )
@@ -445,7 +448,7 @@ def _persist(
             config={"crowding_penalty": config.crowding_penalty, "horizon": config.horizon},
         )
     except Exception as exc:  # noqa: BLE001 - persistence must not end the run
-        print(f"could not persist cycle: {exc}", flush=True)
+        log.warning("could not persist cycle: %s", exc)
 
 
 class _NullContext:

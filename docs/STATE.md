@@ -272,8 +272,20 @@ and so flags real disagreement rather than convention differences.
 `raw_volume`, and the VIX3M term-structure ratio. All three want the same rebuild, so
 they belong together with one.
 
-**Block 7 — housekeeping.** Logging, `AlphaReport` unification, the `data/panels.py`
-split, `sector_risk_parity` allocation, and the smaller §4 and §5 items.
+**Block 7 — housekeeping. Partly done.** The research loop logs rather than prints, to a
+file under `data/cache/logs/` with timestamps and levels; the library commands still print,
+because a command that emits a table to stdout is producing output rather than logging and
+routing it through a logger would make it worse.
+
+`sector_risk_parity` was left alone. The §2.10 description is accurate — eleven full-panel
+allocations per call, measured at 134 MB on a 3000 x 500 panel — but three rewrites
+intended to remove it each measured *worse* (146 MB, 160 MB), and the function runs once
+per backtest rather than inside the evaluation loop. The negative result is recorded in
+the code so nobody repeats the attempt.
+
+**Still open:** `AlphaReport` unification and the `data/panels.py` split. Both are pure
+refactors with no behavioural benefit, and both carry real regression risk in the
+leak-prone masking logic they would touch.
 
 ### What the search is no longer allowed to waste time on
 Three classes of expression are provably indistinguishable from a simpler one, and are

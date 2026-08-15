@@ -8,7 +8,9 @@ is being executed after already being imported. Running the package avoids that.
 from __future__ import annotations
 
 import argparse
+import logging
 
+from .logging_setup import configure
 from .runner import LoopConfig, run_loop
 
 
@@ -49,6 +51,10 @@ def main() -> None:
     )
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
+
+    path = configure(name=args.name, level=logging.WARNING if args.quiet else logging.INFO)
+    if path and not args.quiet:
+        logging.getLogger(__name__).info("logging to %s", path)
 
     run_loop(
         LoopConfig(
