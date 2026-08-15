@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from backtesting.returns import forward_returns
 from dsl import Context
 from ensemble import (
     build_design,
@@ -21,6 +22,7 @@ from ensemble import (
     sector_rank,
     spearman,
 )
+from ensemble.features import CONTEXT_FEATURES
 
 
 @pytest.fixture
@@ -75,6 +77,23 @@ def test_a_larger_embargo_removes_more_training_data(dates):
 # --- design matrix -----------------------------------------------------------
 
 
+@pytest.fixture
+def ens_ctx(dsl_context):
+    return dsl_context
+
+
+@pytest.fixture
+def ensemble_signals(dsl_context):
+    """Two alphas with a little real signal, so the ensemble has something to combine."""
+    rng = np.random.default_rng(0)
+    target = forward_returns(dsl_context.panels["close"], 5)
+    noise = _panel(rng, dsl_context)
+    return {
+        "a": (target.rank(axis=1, pct=True) + 0.6 * noise).fillna(0.0),
+        "b": (target.shift(1).rank(axis=1, pct=True) + 0.9 * noise).fillna(0.0),
+    }
+
+
 def _panel(rng, ctx, scale=1.0):
     return pd.DataFrame(
         rng.normal(size=(len(ctx.index), len(ctx.columns))) * scale,
@@ -100,7 +119,10 @@ def test_design_matrix_aligns_alphas_and_target(dsl_context):
     rng = np.random.default_rng(0)
     signals = {"a": _panel(rng, dsl_context), "b": _panel(rng, dsl_context)}
     design = build_design(signals, dsl_context, horizon=5)
-    assert design.feature_names == ["a", "b"]
+    # The alphas, plus the market-context columns the booster conditions on.
+    assert design.alpha_names == ["a", "b"]
+    assert design.feature_names[:2] == ["a", "b"]
+    assert set(design.context_names) == set(CONTEXT_FEATURES)
     assert len(design.x) == len(design.y) == len(design.dates)
     assert design.y.notna().all(), "rows without a target must be dropped"
     assert design.y.between(0, 1).all(), "target is a rank"
@@ -222,3 +244,144 @@ def test_model_defaults_are_regularised():
     assert model.max_depth == 3
     assert model.learning_rate <= 0.05
     assert model.l2_regularization > 0
+
+
+# --- what the ensemble has to beat -------------------------------------------
+
+
+def test_baselines_are_reported_alongside_the_score(ensemble_signals, ens_ctx):
+    """Without these there is no way to tell combining from re-deriving the best input."""
+    from ensemble import fit_ensemble
+
+    result = fit_ensemble(ensemble_signals, ens_ctx, compute_importances=False)
+    assert set(result.baselines) == {"equal_weighted_alphas", "best_single_alpha"}
+    assert np.isfinite(result.baselines["best_single_alpha"])
+    assert np.isfinite(result.lift_over_best_alpha)
+
+
+def test_iterations_are_chosen_on_the_folds_not_fixed(ensemble_signals, ens_ctx):
+    """max_iter was pinned at 300 with early stopping off — the one hyperparameter
+    most in need of data was the one getting none."""
+    from ensemble.features import build_design
+    from ensemble.model import ITERATION_GRID, select_iterations
+
+    design = build_design(ensemble_signals, ens_ctx)
+    assert select_iterations(design) in ITERATION_GRID
+
+
+def test_iteration_selection_returns_the_grid_point_the_folds_preferred(ensemble_signals, ens_ctx):
+    """With early stopping disabled `n_iter_` always equals `max_iter`, so reading the
+    count off a fitted model selects nothing — a first attempt here "chose" 300 every
+    time. This pins the mechanism rather than a data-dependent answer.
+    """
+    from ensemble.features import build_design
+    from ensemble.model import cross_validate, select_iterations
+
+    design = build_design(ensemble_signals, ens_ctx)
+    grid = (50, 200)
+    scored = {n: np.mean(cross_validate(design, model_kwargs={"max_iter": n})[0]) for n in grid}
+    assert select_iterations(design, grid=grid) == max(scored, key=scored.get)
+
+
+# --- the book is built from the tails ----------------------------------------
+
+
+def test_tail_weighting_favours_the_ends_of_the_book():
+    from ensemble.model import TAIL_WEIGHT_FLOOR, tail_weights
+
+    weights = tail_weights(np.array([0.0, 0.25, 0.5, 0.75, 1.0]))
+    assert weights[0] == pytest.approx(1.0)
+    assert weights[-1] == pytest.approx(1.0)
+    assert weights[2] == pytest.approx(TAIL_WEIGHT_FLOOR)
+    assert weights[1] < weights[0] and weights[3] < weights[4]
+
+
+def test_the_middle_of_the_book_is_downweighted_not_discarded():
+    """The model still needs to know where the middle is."""
+    from ensemble.model import tail_weights
+
+    assert tail_weights(np.array([0.5]))[0] > 0
+
+
+# --- market context ----------------------------------------------------------
+
+
+def test_context_columns_are_present_and_causal(ens_ctx):
+    """A booster can only condition alpha weights on regime if it can see the regime."""
+    from ensemble.features import CONTEXT_FEATURES, context_frame
+
+    frame = context_frame(ens_ctx, ens_ctx.index)
+    assert set(frame.columns) <= set(CONTEXT_FEATURES)
+
+    # Nothing may move when the future changes.
+    cut = len(ens_ctx.index) // 2
+    tampered = ens_ctx.panels["close"].copy()
+    tampered.iloc[cut:] *= 5.0
+    from dsl import Context
+
+    future = Context(
+        panels={**ens_ctx.panels, "close": tampered},
+        market=ens_ctx.market,
+        sectors=ens_ctx.sectors,
+        min_names_per_sector=ens_ctx.min_names_per_sector,
+    )
+    after = context_frame(future, future.index)
+    pd.testing.assert_frame_equal(frame.iloc[:cut], after.iloc[:cut])
+
+
+def test_context_can_be_switched_off(ensemble_signals, ens_ctx):
+    from ensemble.features import build_design
+
+    design = build_design(ensemble_signals, ens_ctx, with_context=False)
+    assert design.feature_names == design.alpha_names
+
+
+# --- importance error bars ---------------------------------------------------
+
+
+def test_importances_come_with_a_dispersion(ensemble_signals, ens_ctx):
+    """Three repeats gave a point estimate with no way to separate A>B from noise."""
+    from ensemble import fit_ensemble
+
+    result = fit_ensemble(ensemble_signals, ens_ctx, compute_importances=True)
+    assert not result.importances.empty
+    assert list(result.importance_std.index) == list(result.importances.index)
+    assert (result.importance_std >= 0).all()
+
+
+def test_the_embargo_is_longer_than_the_label_span():
+    """Five matched the label window but not the serial correlation around it."""
+    from ensemble.model import DEFAULT_EMBARGO
+
+    assert DEFAULT_EMBARGO >= 10
+
+
+def test_the_lightgbm_backend_is_optional():
+    """The default path must not require a binary dependency."""
+    from ensemble.model import default_model, lightgbm_available
+
+    assert default_model(0) is not None
+    if lightgbm_available():
+        assert default_model(0, backend="lightgbm") is not None
+
+
+def test_an_alpha_with_no_values_on_this_segment_is_dropped(dsl_context):
+    """Its lookback can exceed the segment. Kept, it reaches the booster's binning code
+    and fails there with an error naming neither the alpha nor the segment."""
+    from ensemble.features import build_design
+
+    rng = np.random.default_rng(0)
+    usable = _panel(rng, dsl_context)
+    empty = pd.DataFrame(np.nan, index=dsl_context.index, columns=dsl_context.columns)
+
+    design = build_design({"good": usable, "empty": empty}, dsl_context)
+    assert design.alpha_names == ["good"]
+    assert "empty" not in design.feature_names
+
+
+def test_a_design_with_nothing_usable_says_why(dsl_context):
+    from ensemble.features import build_design
+
+    empty = pd.DataFrame(np.nan, index=dsl_context.index, columns=dsl_context.columns)
+    with pytest.raises(ValueError, match="lookback"):
+        build_design({"a": empty}, dsl_context)

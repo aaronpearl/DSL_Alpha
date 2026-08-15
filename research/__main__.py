@@ -8,47 +8,95 @@ is being executed after already being imported. Running the package avoids that.
 from __future__ import annotations
 
 import argparse
+import logging
 
+from .logging_setup import configure
 from .runner import LoopConfig, run_loop
 
 
 def main() -> None:
+    """Every flag defaults to `None`, so `LoopConfig` is the single source of truth.
+
+    Repeating the defaults here shadowed it: the dataclass said population 400 and this
+    said 120, so a change to the dataclass had no effect on anyone running the command.
+    That is the same shape as a feature with no caller — the value existed, was correct,
+    and never reached production.
+    """
+    defaults = LoopConfig()
     parser = argparse.ArgumentParser(
-        prog="python -m research", description="Run the alpha research loop."
+        prog="python -m research",
+        description="Run the alpha research loop.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("--cycles", type=int, default=20)
-    parser.add_argument("--generations", type=int, default=10)
-    parser.add_argument("--population", type=int, default=120)
-    parser.add_argument("--processes", type=int, default=None)
+    parser.add_argument("--cycles", type=int, default=defaults.cycles, help="search cycles to run")
+    parser.add_argument(
+        "--generations",
+        type=int,
+        default=defaults.generations_per_cycle,
+        help="generations per cycle, before the convergence checks",
+    )
+    parser.add_argument(
+        "--population",
+        type=int,
+        default=defaults.population_size,
+        help="individuals per generation",
+    )
+    parser.add_argument(
+        "--processes",
+        type=int,
+        default=defaults.processes,
+        help="worker processes; unset sizes the pool against free memory",
+    )
     parser.add_argument("--name", default="default", help="checkpoint name; keeps runs apart")
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=defaults.seed, help="reproducibility")
     parser.add_argument(
         "--patience",
         type=int,
-        default=4,
+        default=defaults.patience,
         help="generations without improvement before a cycle is declared converged",
     )
     parser.add_argument(
         "--random-fraction",
         type=float,
-        default=0.75,
+        default=defaults.random_cycle_fraction,
         dest="random_fraction",
         help="share of cycles starting from a completely fresh random population",
     )
     parser.add_argument(
         "--min-diversity",
         type=float,
-        default=0.05,
+        default=defaults.min_diversity,
         dest="min_diversity",
         help="population diversity below this also ends a cycle",
+    )
+    parser.add_argument(
+        "--crowding-prior",
+        type=int,
+        default=defaults.crowding_prior_size,
+        dest="crowding_prior",
+        help="library alphas in the crowding reference set; 0 lets cycles rediscover them",
+    )
+    parser.add_argument(
+        "--no-seed-catalogue",
+        action="store_true",
+        help="start seeded cycles blind instead of from the hand-written expressions",
+    )
+    parser.add_argument(
+        "--raw-ic",
+        action="store_true",
+        help="score raw IC instead of the residual the known factors cannot explain",
     )
     parser.add_argument(
         "--no-restart",
         action="store_true",
         help="continue from the converged population instead of restarting",
     )
-    parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--quiet", action="store_true", help="warnings only")
     args = parser.parse_args()
+
+    path = configure(name=args.name, level=logging.WARNING if args.quiet else logging.INFO)
+    if path and not args.quiet:
+        logging.getLogger(__name__).info("logging to %s", path)
 
     run_loop(
         LoopConfig(
@@ -61,6 +109,9 @@ def main() -> None:
             min_diversity=args.min_diversity,
             restart_on_convergence=not args.no_restart,
             random_cycle_fraction=args.random_fraction,
+            crowding_prior_size=args.crowding_prior,
+            use_seed_catalogue=not args.no_seed_catalogue,
+            factor_orthogonal=not args.raw_ic,
         ),
         name=args.name,
         verbose=not args.quiet,

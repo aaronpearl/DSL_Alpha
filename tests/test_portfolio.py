@@ -231,3 +231,163 @@ def test_summary_and_report_are_populated(market):
     assert set(s) >= {"net_sharpe", "gross_sharpe", "annual_cost_drag", "daily_turnover"}
     assert np.isfinite(s["net_sharpe"])
     assert "net Sharpe" in r.report()
+
+
+# --- the risk model ----------------------------------------------------------
+
+
+def _risk_panels(n=300, seed=0):
+    """Two names with deliberately different volatilities, in two sectors."""
+    rng = np.random.default_rng(seed)
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=n)))
+    cols = ["QUIET", "WILD", "MID", "CALM"]
+    vols = {"QUIET": 0.005, "WILD": 0.045, "MID": 0.015, "CALM": 0.006}
+    close = pd.DataFrame(
+        {c: 100 * np.exp(np.cumsum(rng.normal(0, v, n))) for c, v in vols.items()},
+        index=idx,
+        columns=cols,
+    )
+    volume = pd.DataFrame(1e7, index=idx, columns=cols)
+    sectors = pd.DataFrame([["A", "A", "B", "B"]] * n, index=idx, columns=cols)
+    return close, volume, sectors
+
+
+def test_inverse_vol_scaling_shrinks_the_volatile_name():
+    """A unit of signal in a 4.5%-a-day name is not a unit of signal in a 0.5% one."""
+    from backtesting.risk import inverse_vol_scale, trailing_volatility
+
+    close, _, _ = _risk_panels()
+    signal = pd.DataFrame(1.0, index=close.index, columns=close.columns)
+    scaled = inverse_vol_scale(signal, trailing_volatility(close)).dropna()
+
+    assert scaled["WILD"].mean() < scaled["QUIET"].mean()
+
+
+def test_the_volatility_floor_stops_a_halted_name_exploding():
+    """A stock that stopped moving would otherwise divide to an enormous position."""
+    from backtesting.risk import MIN_ANNUAL_VOL, trailing_volatility
+
+    close, _, _ = _risk_panels()
+    close["QUIET"] = 100.0  # perfectly flat
+    assert trailing_volatility(close)["QUIET"].dropna().min() >= MIN_ANNUAL_VOL
+
+
+def test_sector_risk_parity_moves_gross_toward_the_calmer_sector():
+    from backtesting.risk import sector_risk_parity, trailing_volatility
+
+    close, _, sectors = _risk_panels()
+    vol = trailing_volatility(close)
+    weights = pd.DataFrame(0.25, index=close.index, columns=close.columns)
+    weights[["WILD", "MID"]] *= -1  # a real book is long and short
+
+    balanced = sector_risk_parity(weights, sectors, vol).dropna()
+    # Sector A holds the wildest name, so it should end up with less gross than B.
+    gross_a = balanced[["QUIET", "WILD"]].abs().sum(axis=1)
+    gross_b = balanced[["MID", "CALM"]].abs().sum(axis=1)
+    assert gross_a.mean() < gross_b.mean()
+
+
+def test_sector_risk_parity_preserves_total_gross():
+    """It reallocates risk between sectors; it must not quietly change leverage."""
+    from backtesting.risk import sector_risk_parity, trailing_volatility
+
+    close, _, sectors = _risk_panels()
+    weights = pd.DataFrame(0.25, index=close.index, columns=close.columns)
+    weights[["WILD", "MID"]] *= -1
+    balanced = sector_risk_parity(weights, sectors, trailing_volatility(close))
+
+    before = weights.abs().sum(axis=1)
+    after = balanced.abs().sum(axis=1)
+    usable = after > 0
+    assert np.allclose(after[usable], before[usable], rtol=1e-9)
+
+
+def test_capacity_is_enforced_not_merely_reported():
+    """The estimate existed and nothing acted on it."""
+    from backtesting.risk import capacity_cap
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=10)))
+    weights = pd.DataFrame({"A": [0.5] * 10}, index=idx)
+    adv = pd.DataFrame({"A": [1e6] * 10}, index=idx)
+
+    capped = capacity_cap(weights, adv, capital=1e8, max_participation=0.05)
+    assert (capped["A"] <= 0.05 * 1e6 / 1e8 + 1e-12).all()
+
+
+def test_beta_is_measured_against_the_universe():
+    from backtesting.risk import book_beta
+
+    idx = pd.bdate_range("2020-01-01", periods=200)
+    rng = np.random.default_rng(0)
+    market = pd.Series(rng.normal(0, 0.01, 200), index=idx)
+
+    assert book_beta(2.0 * market, market) == pytest.approx(2.0, rel=1e-6)
+    assert book_beta(pd.Series(rng.normal(0, 0.01, 200), index=idx), market) == pytest.approx(
+        0.0, abs=0.2
+    )
+
+
+def test_concentration_counts_effective_names():
+    from backtesting.risk import concentration
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=5)))
+    spread = pd.DataFrame(0.25, index=idx, columns=list("ABCD"))
+    lumpy = pd.DataFrame({"A": [0.97] * 5, "B": [0.01] * 5, "C": [0.01] * 5, "D": [0.01] * 5})
+    lumpy.index = idx
+
+    assert concentration(spread)["effective_names"] == pytest.approx(4.0)
+    assert concentration(lumpy)["effective_names"] < 1.2
+
+
+# --- costs the first net number used to be missing ---------------------------
+
+
+def test_impact_scales_with_the_names_volatility():
+    """A flat coefficient overcharges quiet mega-caps and undercharges volatile names —
+    which is exactly where a cross-sectional signal's tail positions sit."""
+    from backtesting.costs import CostModel
+    from backtesting.risk import trailing_volatility
+
+    close, _, _ = _risk_panels()
+    multiplier = CostModel().impact_multiplier(trailing_volatility(close)).dropna()
+    assert multiplier["WILD"].mean() > multiplier["QUIET"].mean()
+
+
+def test_no_volatility_leaves_the_impact_charge_unchanged():
+    from backtesting.costs import CostModel
+
+    assert CostModel().impact_multiplier(None) == 1.0
+
+
+def test_the_short_book_is_financed():
+    """Omitting borrow flatters every net number."""
+    from backtesting.costs import CostModel
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=252)))
+    weights = pd.DataFrame({"A": [0.5] * 252, "B": [-0.5] * 252}, index=idx)
+
+    annual = CostModel().borrow_charge(weights, capital=1e8).sum()
+    assert annual == pytest.approx(0.5 * 40 / 1e4, rel=0.02)
+
+
+def test_a_long_only_book_pays_no_borrow():
+    from backtesting.costs import CostModel
+
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=10)))
+    weights = pd.DataFrame({"A": [0.5] * 10}, index=idx)
+    assert CostModel().borrow_charge(weights, capital=1e8).sum() == 0.0
+
+
+def test_the_backtest_reports_beta_and_concentration():
+    from backtesting import PortfolioConfig, run_backtest
+
+    close, volume, sectors = _risk_panels(n=400)
+    rng = np.random.default_rng(1)
+    signal = pd.DataFrame(rng.normal(size=close.shape), index=close.index, columns=close.columns)
+    signal = signal.sub(signal.mean(axis=1), axis=0)
+
+    result = run_backtest(signal, close, volume, config=PortfolioConfig(), sectors=sectors)
+    assert np.isfinite(result.beta)
+    assert result.concentration["effective_names"] > 0
+    assert 0.0 <= result.turnover_cap_binding <= 1.0
+    assert "beta" in result.report()

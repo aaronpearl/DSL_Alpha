@@ -19,6 +19,7 @@ taught you nothing you can act on tomorrow.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -27,20 +28,33 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from dsl import Expr, canonical, parse
-from search import evolve, split_context
+from data.panels_io import latest_snapshot, load_context
+from data.paths import CHECKPOINT_DIR as _CHECKPOINT_DIR
+from dsl import Expr, canonical, evaluate_alpha, parse
+from search import evolve
+from search.evolve import split_context
 from search.fitness import Fitness
+from search.seeds import seed_expressions
 
-from .panels_io import latest_snapshot, load_context
+# Imported rather than defined here: `library/reset.py` clears these, and having it
+# reach into `research` for the path put a cycle in the import graph.
+CHECKPOINT_DIR = _CHECKPOINT_DIR
 
-CHECKPOINT_DIR = Path(__file__).parent.parent / "data" / "cache" / "research"
+log = logging.getLogger(__name__)
 
 
 @dataclass
 class LoopConfig:
-    cycles: int = 20
-    generations_per_cycle: int = 10
-    population_size: int = 120
+    #: Fewer, longer cycles at a larger population. The feature set went from 6 to 30 —
+    #: a fivefold increase in leaf cardinality and more than that in reachable
+    #: expressions — while the population did not move, so the search space grew by
+    #: roughly an order of magnitude against unchanged throughput. A population of 120
+    #: over a space this size cannot hold more than a handful of distinct lineages, which
+    #: is why cycles converge and `patience` fires: the early stop is the loop correctly
+    #: detecting that it has run out of ideas at that size.
+    cycles: int = 8
+    generations_per_cycle: int = 25
+    population_size: int = 400
     horizon: int = 5
     seed: int = 0
     max_depth: int = 4
@@ -70,6 +84,18 @@ class LoopConfig:
     random_cycle_fraction: float = 0.75
     train_fraction: float = 0.6
     validation_fraction: float = 0.2
+    #: Score each candidate on the return stream the known risk premia cannot explain,
+    #: rather than on its raw IC. Without this the search spends thousands of trials
+    #: rediscovering momentum — which it did, producing a top twenty that was one idea
+    #: printed twenty times. Falls back silently to raw IC if the factor file is
+    #: unavailable, since an offline run is better than no run.
+    factor_orthogonal: bool = True
+    #: How many library alphas the crowding reference set carries. Zero disables it and
+    #: restores the behaviour where every cycle could rediscover what the library holds.
+    crowding_prior_size: int = 50
+    #: Start a seeded cycle from the hand-written catalogue when the library has nothing
+    #: to offer, rather than falling back to a blind random population.
+    use_seed_catalogue: bool = True
 
 
 @dataclass
@@ -177,6 +203,64 @@ def library_seed(conn, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATO
     return seeds
 
 
+def library_fingerprints(conn, ctx, limit: int = 50) -> list:
+    """Fingerprints of the strongest alphas the library already holds.
+
+    The crowding reference set used to start empty every generation, so the search knew
+    what this generation contained and nothing about what it had already found. With most
+    cycles starting from a fresh random population, it was free to walk back into the same
+    basin every time — and the diversity metrics could not see it, because they measure
+    spread *within* a top-20 and cannot tell that this top-20 is where the last five
+    cycles ended up too.
+
+    Computed once per cycle rather than per generation: evaluating fifty alphas over the
+    full training panel is not something to repeat every few seconds.
+    """
+    if conn is None:
+        return []
+    try:
+        from dsl import parse
+        from library.show import top_alphas
+        from search.fitness import fingerprint
+
+        rows = top_alphas(conn, limit)
+    except Exception:  # noqa: BLE001 - a search without a library still runs
+        return []
+
+    prints = []
+    for expression in rows.get("expression", []):
+        try:
+            prints.append(fingerprint(evaluate_alpha(parse(expression), ctx)))
+        except Exception:  # noqa: BLE001 - an unevaluable stored alpha is not a crash
+            continue
+    return prints
+
+
+def context_bytes(ctx) -> int:
+    """Roughly how much memory one loaded context occupies.
+
+    Measured rather than assumed, because it grew fivefold when the feature set did.
+    """
+    return int(sum(panel.memory_usage(deep=True).sum() for panel in ctx.panels.values()))
+
+
+def load_factor_matrix(index: pd.DatetimeIndex) -> np.ndarray | None:
+    """Fama-French factor returns aligned to the training dates, or None if unavailable.
+
+    Returned as a plain array rather than a frame because it is passed to every worker
+    in the pool and then into the inner scoring loop, where a DataFrame lookup per
+    candidate would be pure overhead.
+    """
+    try:
+        from data.factors import align_factors, fetch_factors
+
+        aligned = align_factors(fetch_factors(), index)
+    except Exception:  # noqa: BLE001 - an offline run is better than no run
+        return None
+    values = aligned.to_numpy(dtype=float)
+    return values if np.isfinite(values).any() else None
+
+
 def run_loop(
     config: LoopConfig | None = None,
     name: str = "default",
@@ -199,26 +283,45 @@ def run_loop(
         create_schema(conn)
     except Exception as exc:  # noqa: BLE001 - the search is useful without a library
         if verbose:
-            print(f"library unavailable ({exc}); running without persistence", flush=True)
+            log.warning("library unavailable (%s); running without persistence", exc)
 
     state, population = load_checkpoint(name, checkpoint_dir)
     if verbose:
-        print(
+        log.info(
             f"snapshot {snapshot.name}  train {len(train.index)} dates"
             f"  resuming at cycle {state.cycle}",
-            flush=True,
         )
+
+    # Each worker holds its own copy of the panel, so the pool's memory is
+    # (workers x context). The context grew fivefold when the feature set did.
+    per_worker = context_bytes(full)
+
+    fitness_kwargs: dict = {}
+    if config.factor_orthogonal:
+        factors = load_factor_matrix(train.index)
+        if factors is None:
+            if verbose:
+                log.info("factor returns unavailable; scoring raw IC")
+        else:
+            fitness_kwargs["factors"] = factors
+            if verbose:
+                log.info(f"scoring residual of {factors.shape[1]} risk factors")
 
     evaluator_cm = None
     try:
-        from search.parallel import ParallelEvaluator
+        from search.parallel import ParallelEvaluator, default_processes, memory_plan
 
         evaluator_cm = ParallelEvaluator(
             snapshot,
             horizon=config.horizon,
             train_fraction=config.train_fraction,
             processes=config.processes,
+            context_bytes=per_worker,
+            fitness_kwargs=fitness_kwargs,
         )
+        if verbose:
+            chosen = config.processes or default_processes(per_worker)
+            log.info(memory_plan(per_worker, chosen))
     except Exception:  # noqa: BLE001 - fall back to in-process scoring
         evaluator_cm = None
 
@@ -229,9 +332,20 @@ def run_loop(
             # Most cycles start blind. A seeded minority refines what blind search finds.
             explore = rng.random() < config.random_cycle_fraction
             seeds = [] if explore else (population or library_seed(conn, config.seed_from_library))
+            # A cycle with nothing to seed from starts on the hand-written catalogue
+            # rather than blind. The library seeding path fed only on what the search
+            # found last time, which is the feedback loop `--random-fraction` exists to
+            # break: the seeds are whatever won, so the next cycle confirms it.
+            if not explore and not seeds and config.use_seed_catalogue:
+                seeds = seed_expressions()
+                if verbose:
+                    log.info(f"  seeding from the catalogue ({len(seeds)})")
             if verbose:
                 mode = "fresh random" if explore else f"seeded ({len(seeds)})"
-                print(f"\ncycle {state.cycle + 1}/{config.cycles}  start: {mode}", flush=True)
+                log.info(f"\ncycle {state.cycle + 1}/{config.cycles}  start: {mode}")
+            prior = library_fingerprints(conn, train, config.crowding_prior_size)
+            if verbose and prior:
+                log.info(f"  crowding against {len(prior)} library alphas")
             result = evolve(
                 train,
                 generations=config.generations_per_cycle,
@@ -246,6 +360,8 @@ def run_loop(
                 verbose=verbose,
                 patience=config.patience,
                 min_diversity=config.min_diversity,
+                fitness_kwargs=fitness_kwargs,
+                crowding_prior=prior,
             )
 
             state.cycle += 1
@@ -275,11 +391,10 @@ def run_loop(
                 population = [ind.expr for ind in result.best[:keep]]
                 state.restarts += 1
                 if verbose:
-                    print(
+                    log.info(
                         f"  restarting: {result.stopped_because} after "
                         f"{result.generations_run} generations; "
                         f"carrying {len(population)} of the best forward",
-                        flush=True,
                     )
             else:
                 population = [ind.expr for ind in result.best[: config.population_size]]
@@ -290,25 +405,22 @@ def run_loop(
             if verbose:
                 families = Counter(canonical(i.expr).split("(")[0] for i in result.best[:40])
                 spread = ", ".join(f"{name} {n}" for name, n in families.most_common(4))
-                print(
+                log.info(
                     f"cycle {state.cycle}/{config.cycles} done  "
                     f"tried {result.trials} ({state.total_trials} total)  "
                     f"elapsed {state.elapsed_seconds / 60:.0f}m",
-                    flush=True,
                 )
                 if cycle_best is not None:
                     # This cycle's own result, kept distinct from the running best: a
                     # fresh-random cycle reporting the all-time best reads as though it
                     # rediscovered it, which is the opposite of what happened.
-                    print(
+                    log.info(
                         f"  this cycle : {cycle_best.value:+.4f}  {canonical(cycle_best.expr)}",
-                        flush=True,
                     )
-                    print(f"  families   : {spread}", flush=True)
+                    log.info(f"  families   : {spread}")
                 marker = "  <- new best" if improved else ""
-                print(
+                log.info(
                     f"  best ever  : {state.best_value:+.4f}  {state.best_expression}{marker}",
-                    flush=True,
                 )
     return state
 
@@ -331,7 +443,7 @@ def _persist(
             config={"crowding_penalty": config.crowding_penalty, "horizon": config.horizon},
         )
     except Exception as exc:  # noqa: BLE001 - persistence must not end the run
-        print(f"could not persist cycle: {exc}", flush=True)
+        log.warning("could not persist cycle: %s", exc)
 
 
 class _NullContext:

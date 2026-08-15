@@ -2,6 +2,56 @@
 
 Guidance for Claude Code (claude.ai/code) when working in this repository.
 
+## The standard
+
+**`docs/CONFORMANCE.md` is what every change is checked against.** It states invariants,
+layer contracts and parameter values as properties that must hold, and ends with a
+pass/fail checklist in §11. Walk that checklist before proposing a change as done.
+
+When the code and CONFORMANCE.md disagree, **the code is wrong** — unless you can make the
+case that the document is wrong, in which case edit the document first and record why.
+
+When a rule cannot be evaluated because nothing measures it, that is a **conformance
+failure in its own right**, not a blank to skip past.
+
+Precedence when documents conflict:
+
+```
+docs/CONFORMANCE.md  >  docs/CODE_REVIEW.md  >  docs/DSL_Alpha_Master_Review.md  >  docs/BLUEPRINT.md
+```
+
+`DSL_Alpha_Master_Review.md` is historical. `REVIEW_RESPONSE.md` is the record of what was
+done about it and is closed — new work is recorded in `docs/STATE.md`.
+
+## Every capability needs a caller, a reachability test, and a measurement
+
+This project has shipped the same failure four times: a validation pipeline that sat
+unwired while the library filled with 638 untested alphas; a factor matrix that
+`evaluate_fitness` accepted, `evolve` forwarded and `runner.py` never supplied; a
+`capacity_estimate` that was reported and never acted on; and five operators that are
+legal in the type system, correctly implemented, unit-tested, and cannot appear in any
+expression the search will score.
+
+All four passed a green test suite. So for any new operator, feature, gate or parameter:
+
+1. **A caller.** A default of `None` that silently disables a feature is
+   indistinguishable from the feature being absent.
+2. **A reachability test.** Not "does it compute the right answer" but *can the system
+   actually produce it end to end* — generator emits it, construction rules accept it,
+   fitness scores it. Structural rejection rules interact; an unrelated cap elsewhere can
+   make a correct operator unreachable, and a unit test on that operator will not notice.
+3. **A measurement.** After wiring, measure the thing changing: how often the operator
+   appears in a real population, how often the gate fires, how much the parameter moves
+   the result. A gate that fires zero times and a feature whose ablation changes nothing
+   are both indistinguishable from not having done the work.
+
+*Tests confirm that code does what it was written to do; they do not notice when what it
+was written to do is wrong.*
+
+Docstrings are load-bearing here. A module docstring describing code that no longer exists
+is a defect, not a cosmetic issue — update it in the same commit as the change it
+describes.
+
 ## Project Purpose
 
 This is an end-to-end alpha generation system for U.S. equities (S&P 500 universe), built around a

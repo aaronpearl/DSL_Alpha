@@ -6,6 +6,8 @@ python -m library show --rejections     which gate stopped the rest
 python -m library show --alpha <hash>   one alpha in full
 python -m library prune --dry-run       what would be collapsed as duplicates
 python -m library prune                 collapse them
+python -m library validate              score stored alphas out of sample
+python -m library reset                 empty the library
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ def main() -> None:
         from .show import main as run
     elif command == "prune":
         from .prune import main as run
+    elif command == "validate":
+        from .validate import main as run
     elif command == "reset":
         from .reset import main as run
     else:

@@ -1,0 +1,27 @@
+ticker,old_sector,new_sector,effective_date,note
+T,Telecommunication Services,Communication Services,2018-09-24,whole sector renamed and widened
+VZ,Telecommunication Services,Communication Services,2018-09-24,whole sector renamed and widened
+CTL,Telecommunication Services,Communication Services,2018-09-24,whole sector renamed and widened
+GOOGL,Information Technology,Communication Services,2018-09-24,Alphabet class A
+GOOG,Information Technology,Communication Services,2018-09-24,Alphabet class C
+FB,Information Technology,Communication Services,2018-09-24,"Facebook, later Meta"
+TWTR,Information Technology,Communication Services,2018-09-24,Twitter
+EA,Information Technology,Communication Services,2018-09-24,Electronic Arts
+ATVI,Information Technology,Communication Services,2018-09-24,Activision Blizzard
+TTWO,Information Technology,Communication Services,2018-09-24,Take-Two Interactive
+DIS,Consumer Discretionary,Communication Services,2018-09-24,Walt Disney
+CMCSA,Consumer Discretionary,Communication Services,2018-09-24,Comcast
+NFLX,Consumer Discretionary,Communication Services,2018-09-24,Netflix
+CHTR,Consumer Discretionary,Communication Services,2018-09-24,Charter Communications
+DISCA,Consumer Discretionary,Communication Services,2018-09-24,Discovery class A
+DISCK,Consumer Discretionary,Communication Services,2018-09-24,Discovery class C
+FOX,Consumer Discretionary,Communication Services,2018-09-24,Twenty-First Century Fox class B
+FOXA,Consumer Discretionary,Communication Services,2018-09-24,Twenty-First Century Fox class A
+VIAB,Consumer Discretionary,Communication Services,2018-09-24,Viacom class B
+CBS,Consumer Discretionary,Communication Services,2018-09-24,CBS Corporation
+OMC,Consumer Discretionary,Communication Services,2018-09-24,Omnicom Group
+IPG,Consumer Discretionary,Communication Services,2018-09-24,Interpublic Group
+NWS,Consumer Discretionary,Communication Services,2018-09-24,News Corp class B
+NWSA,Consumer Discretionary,Communication Services,2018-09-24,News Corp class A
+DISH,Consumer Discretionary,Communication Services,2018-09-24,DISH Network
+TRIP,Consumer Discretionary,Communication Services,2018-09-24,TripAdvisor

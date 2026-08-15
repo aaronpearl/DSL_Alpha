@@ -138,12 +138,32 @@ def mutate_leaf(expr: Expr, rng: np.random.Generator, attempts: int = 24) -> Exp
     return expr
 
 
-#: Structural mutation explores; window and leaf mutation refine. Weighted towards
-#: refinement, since most structural changes to a working alpha destroy it.
+def mutate_hoist(expr: Expr, rng: np.random.Generator) -> Expr:
+    """Promote a randomly chosen panel-typed subtree to the root.
+
+    The search could bury a good sub-expression deep inside a mediocre tree and had no
+    way to get it out again: subtree mutation replaces a branch, window and leaf
+    mutation tweak in place, and crossover moves material *between* trees. Nothing
+    extracted a working part from its unhelpful surroundings.
+
+    It is also a parsimony pressure that costs nothing — every hoist strictly shrinks
+    the tree.
+    """
+    candidates = [n for n in nodes(expr) if n.type is Type.PANEL and n is not expr]
+    if not candidates:
+        return expr
+    return candidates[int(rng.integers(len(candidates)))]
+
+
+#: Structural mutation explores; window and leaf mutation refine; hoisting extracts.
+#: Weighted towards refinement, since most structural changes to a working alpha destroy
+#: it — and `mutate_subtree` came down from 0.35 because 35% structural churn is too
+#: much once a cycle is converging.
 MUTATIONS = (
-    (mutate_subtree, 0.35),
+    (mutate_subtree, 0.20),
     (mutate_window, 0.40),
     (mutate_leaf, 0.25),
+    (mutate_hoist, 0.15),
 )
 
 

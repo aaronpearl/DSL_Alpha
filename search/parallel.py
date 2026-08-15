@@ -26,6 +26,108 @@ from .fitness import Fitness, evaluate_fitness
 _CONTEXT = None
 _FORWARD = None
 _KWARGS: dict = {}
+_DAILY_FORWARD = None
+
+
+#: Share of *currently free* memory the pool may take. Not a share of total: the machine
+#: this runs on has other things open, and the number that matters is what is actually
+#: spare right now.
+MEMORY_BUDGET = 0.60
+
+#: Each worker needs more than one context. Evaluating a tree allocates an intermediate
+#: panel per node, and pandas does not return that memory to the OS promptly. Measured
+#: against steady-state RSS this multiplier is conservative.
+TRANSIENT_FACTOR = 1.8
+
+
+def total_memory_bytes() -> int | None:
+    """Physical RAM, or None where the platform will not say."""
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def available_memory_bytes() -> int | None:
+    """Memory that is actually free right now, not the size of the machine.
+
+    Budgeting against total RAM is what made an earlier attempt at this useless: the
+    machine had 19 GB and 9 GB free, and a pool sized against 19 GB swapped the moment
+    it started. Reads `MemAvailable` on Linux and `vm_stat` on macOS; falls back to
+    total, which is better than nothing but is why the caller should still be able to
+    override.
+    """
+    try:
+        with open("/proc/meminfo") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+
+    try:
+        import subprocess
+
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+        page = int(out.split("page size of")[1].split("bytes")[0].strip())
+        free = 0
+        for label in ("Pages free", "Pages inactive", "Pages speculative"):
+            for line in out.splitlines():
+                if line.startswith(label):
+                    free += int(line.split(":")[1].strip().rstrip("."))
+        return free * page
+    except Exception:  # noqa: BLE001 - any failure falls through to total
+        return total_memory_bytes()
+
+
+def default_processes(context_bytes: int | None = None) -> int:
+    """How many workers to run, given that each holds its own copy of the panel.
+
+    Every worker loads the full context — that is the point, since pickling panels per
+    task would cost more than it saves — so the pool's memory is roughly
+    (workers x context x transients), *on top of* the parent's own copy.
+
+    Sizing by core count alone was safe when the DSL had six features and a context was
+    ~225 MB. At thirty features it is not, and getting this wrong does not degrade
+    performance gracefully: the machine swaps and then dies.
+    """
+    cores = max(1, (os.cpu_count() or 2) - 1)
+    available = available_memory_bytes()
+    if not context_bytes or not available:
+        return cores
+
+    # The parent holds a context too, and it is already resident.
+    spare = available * MEMORY_BUDGET - context_bytes
+    affordable = int(spare // (context_bytes * TRANSIENT_FACTOR))
+    return max(1, min(cores, affordable))
+
+
+#: Free memory below which a run stops rather than continuing into swap. Chosen so the
+#: machine stays usable: this is what is left for the OS and everything else open.
+MEMORY_FLOOR = 1_500_000_000
+
+
+def memory_is_critical(floor: int = MEMORY_FLOOR) -> bool:
+    """Whether free memory has fallen far enough that continuing risks the machine.
+
+    Sizing the pool at start-up is not enough on a machine somebody is using: they open
+    a browser, free memory halves, and a run that was comfortable becomes fatal. This is
+    checked between generations, which is frequent enough to react and rare enough to
+    cost nothing.
+    """
+    available = available_memory_bytes()
+    return available is not None and available < floor
+
+
+def memory_plan(context_bytes: int, processes: int) -> str:
+    """One line describing what the run intends to occupy, for printing before it does."""
+    available = available_memory_bytes() or 0
+    projected = context_bytes * (1 + processes * TRANSIENT_FACTOR)
+    return (
+        f"{processes} workers x {context_bytes / 1e9:.2f} GB "
+        f"(+{TRANSIENT_FACTOR:.1f}x transients) + parent "
+        f"= ~{projected / 1e9:.1f} GB of {available / 1e9:.1f} GB free"
+    )
 
 
 def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dict) -> None:
@@ -35,19 +137,27 @@ def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dic
 
     warnings.filterwarnings("ignore")
     from backtesting.returns import forward_returns
-    from research.panels_io import load_context
+    from data.panels_io import load_context
 
     from .evolve import split_context
+
+    global _DAILY_FORWARD
 
     full = load_context(Path(snapshot))
     _CONTEXT = split_context(full, train_fraction)[0]
     _FORWARD = forward_returns(_CONTEXT.panels["close"], horizon)
     _KWARGS = kwargs
+    # The one-day forward panel is needed to build each alpha's return stream for the
+    # factor regression. Recomputing it per worker is far cheaper than pickling a panel
+    # of this size to every one of them at start-up.
+    if kwargs.get("factors") is not None:
+        _DAILY_FORWARD = forward_returns(_CONTEXT.panels["close"], 1)
 
 
 def _score_one(text: str) -> tuple[str, Fitness]:
     try:
-        return text, evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **_KWARGS)
+        extra = {"daily_fwd": _DAILY_FORWARD} if _DAILY_FORWARD is not None else {}
+        return text, evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **_KWARGS, **extra)
     except Exception as exc:  # noqa: BLE001 - one bad candidate must not kill the pool
         return text, Fitness(value=float("-inf"), rejected=type(exc).__name__)
 
@@ -70,12 +180,13 @@ class ParallelEvaluator:
         horizon: int = 5,
         train_fraction: float = 0.6,
         processes: int | None = None,
+        context_bytes: int | None = None,
         fitness_kwargs: dict | None = None,
     ) -> None:
         self.snapshot = Path(snapshot)
         self.horizon = horizon
         self.train_fraction = train_fraction
-        self.processes = processes or max(1, (os.cpu_count() or 2) - 1)
+        self.processes = processes or default_processes(context_bytes)
         self.fitness_kwargs = fitness_kwargs or {}
         self._pool = None
 

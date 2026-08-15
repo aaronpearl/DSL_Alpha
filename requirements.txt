@@ -1,9 +1,22 @@
-pandas>=2.2
+# Pinned rather than floated. The sector-neutral invariant is asserted byte-identical
+# and the deflated-Sharpe arithmetic is compared to fixed thresholds, so a minor-version
+# change in how a reduction accumulates can move a result without breaking a test.
+# Reproducing a run from six months ago has to give the same numbers.
+numpy==2.5.1
+pandas==3.0.5
+scikit-learn==1.9.0
+scipy==1.18.0
+
+# Data access and storage.
 lxml>=5.0
 requests>=2.32
 pyarrow>=17.0
-scipy>=1.14
-scikit-learn>=1.5
 psycopg[binary]>=3.2
+
+# Optional: enables the LightGBM backend in ensemble/model.py. Neither the suite nor
+# the default path requires it.
+lightgbm>=4.5
+
+# Development.
 pytest>=8.0
 ruff>=0.6

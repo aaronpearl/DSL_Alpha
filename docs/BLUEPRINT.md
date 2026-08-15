@@ -71,10 +71,11 @@
 
 ## DSL operator spec
 
-47 operators. The set follows Kakushadze, "101 Formulaic Alphas" (arXiv:1601.00991) for
-the time-series and elementwise primitives, and the group-operator conventions of
-WorldQuant BRAIN and Microsoft Qlib for the cross-sectional ones. The authoritative
-signatures live in `dsl/registry.py`; this table is the summary.
+57 operators over 30 panel features and 1 market series. The set follows Kakushadze,
+"101 Formulaic Alphas" (arXiv:1601.00991) for the time-series and elementwise
+primitives, and the group-operator conventions of WorldQuant BRAIN and Microsoft Qlib
+for the cross-sectional ones. The authoritative signatures live in `dsl/registry.py`;
+this table is the summary.
 
 **Naming.** `ts_` marks the time axis (along dates, per asset), `cs_` the cross-section
 (within `(date, sector)`), and no prefix means elementwise. The prefix makes the axis an
@@ -82,19 +83,44 @@ operator works on visible at a glance, which matters when reading GA output. Ope
 are written in function form — `add`, `sub`, `mul`, `div`, `gt`, `lt` rather than
 `+ - * / > <` — so the canonical text is unambiguous to parse.
 
-| Family | Operators |
-|---|---|
-| Time-series, unary `(T, window:int) -> T` | `ts_mean` `ts_std` `ts_rank` `ts_sum` `ts_product` `ts_min` `ts_max` `ts_argmin` `ts_argmax` `ts_median` `ts_zscore` `ts_skew` `ts_kurt` `ts_decay_linear` `ts_slope` `ts_delay` `ts_returns` `ts_delta` |
-| Time-series, binary `(T, T, window:int) -> T` | `ts_corr` `ts_cov` |
-| Cross-sectional `(Panel) -> Panel` | `cs_rank` `cs_zscore` `cs_demean` `cs_scale` `cs_winsorize(max_std:int)` |
-| Elementwise, unary `(T) -> T` | `abs` `log` `sign` `sqrt` `neg` `inverse` `tanh` `signed_power(exponent:int)` |
-| Elementwise, binary | `add` `sub` `mul` `div` `maximum` `minimum` |
-| Comparison `-> Bool` | `gt` `lt` `ge` `le` |
-| Logical | `and` `or` `not` |
-| Selection | `where(Bool, T, T) -> T` |
+`dsl/registry.py` is authoritative for the operator set and their signatures. It is not
+reproduced here: a table in a document has no way to stay in step with a registry in
+code, and this one had drifted to 47 operators while the registry held 57.
+
+To read the current set:
+
+```bash
+.venv/bin/python -c "
+from dsl import OPERATORS
+for name, sig in sorted(OPERATORS.items()):
+    print(f'{name:18} arity {sig.arity}  params {sig.params or \"()\"}')"
+```
 
 `T` is `Panel` or `MarketSeries`; shape is preserved, and a panel combined with a market
 series broadcasts to a panel.
+
+### Features
+
+The DSL began with five price panels plus VIX. Twenty-five more are derived from adjusted
+OHLCV at load time, so existing pinned snapshots gain them without a re-ingest.
+
+| Group | Features | Computed in |
+|---|---|---|
+| Raw | `open` `high` `low` `close` `volume` | vendor |
+| Price and turnover | `typical_price` `dollar_volume` `overnight_ret` `intraday_ret` `amihud_illiq` | `data/derived.py` |
+| Daily variance | `pk_var` `gk_var` `rs_var` `yz_var` | `data/derived.py` |
+| Technical indicators | `rsi` `macd_norm` `bollinger_pct_b` `bollinger_width` `atr_norm` `stochastic_k` `cci` `williams_r` `adx` `mfi` `cmf` `ultimate_osc` `aroon_osc` `donchian_pos` `obv_norm` `trix` | `data/indicators.py` |
+| Market | `vix` | CBOE |
+
+**Daily estimators are features; smoothing is the search's job.** Nothing derived takes a
+window — the search supplies one with the window mutation it already has. That keeps the
+operator set orthogonal, which is what makes the redundancy rules provable rather than
+approximate. Recursive indicators (Wilder-smoothed RSI, ATR, ADX) are precomputed because
+re-running their recursion inside a mutating tree is both slow and pointless.
+
+Unbounded indicators are normalised before they reach the DSL — OBV by turnover, MACD and
+ATR by price — because a `cs_rank` over a raw running total would rank market
+capitalisation rather than accumulation.
 
 ### Admission rules
 1. **Causal only.** Every time-series operator reads `[t-w+1, t]` and nothing later.
@@ -134,10 +160,97 @@ than avoid the operators.
   test over random trees: perturbing data at `t+1..T` must leave the output at `t`
   bit-identical. That test is the leakage guarantee for the whole DSL.
 
+## Conditional expressions: two budgets, not one
+
+Deep boolean nesting is the main overfitting vector in formulaic genetic programming —
+each branch carves history into cases, and enough of them memorise which episodes to
+trade. The first attempt at containing it counted branching operators and comparisons
+against a single cap.
+
+That conflated two different risks. **A comparison feeding one consumer carves history
+once; a comparison feeding a nested boolean tree carves it many times.** And because a
+boolean value has no leaf — nothing in `FEATURES` produces one — every conditional
+expression must spend a comparison before it begins. The cheapest legal
+`trade_when(gt(a,b), x, lt(c,d))` therefore cost three against a budget of two, and five
+operators became unreachable: `trade_when`, `xor`, `and`, `or`, `not`.
+
+The budgets are now separate: at most two branching nodes, at most one connective, and
+comparisons uncapped because their consumers already bound them. That admits
+`where(and(gt, lt), x, y)` — the tightest genuinely-conditional form worth having — while
+deeply nested boolean trees still die.
+
+The same "booleans have no leaf" fact broke generation independently. Drawing children
+blind and relying on the type check to reject mismatches works when most draws are the
+right shape; for a boolean slot it essentially never succeeds. Boolean arguments are now
+filled from the set of operators that can produce a boolean, which is the standard
+strongly-typed-GP treatment (Montana 1995).
+
+## What the search scores, and what validation scores
+
+The search is paid for **what the known risk premia do not explain**. Factor attribution
+used to run only at validation, by which point thousands of trials had been spent
+rediscovering momentum — and a 60-day slope of normalised price is momentum. Scoring the
+factor residual means the twentieth momentum variant is worth what the first was worth
+minus everything the first already claimed.
+
+That has a consequence worth stating plainly: **every term that discounts the magnitude
+must be computed on the same object the magnitude is computed on.** A momentum clone is
+precisely the case where a raw-signal multiplier and a residual magnitude diverge — the
+clone keeps a strong, stable raw IC while the residual it is scored on collapses, so it
+collects near-full credit from a term meant to discount it. The error runs in favour of
+exactly the alphas the orthogonalisation exists to suppress.
+
+Monotonicity could not follow. Quantile spread is defined against *returns*, so measuring
+it on a residual return series would require residualising the forward-return panel as
+well. It is therefore a Tier-1 validation gate rather than a search term: estimated on
+more data, and a binary reject is a cleaner statement than a continuous discount computed
+against the wrong object.
+
+Costs are charged as **fractions of the edge, never subtractions from it**, so the
+trade-off means the same thing at any signal scale. As subtractions they were calibrated
+against a raw ICIR of 0.1-0.2; when the magnitude term became a residual Sharpe an order
+of magnitude smaller, the same constants dwarfed the signal and the search silently began
+ranking candidates by cheapness.
+
 ## Validation methodology
-- IC/ICIR: [what, why, threshold]
-- PCA: [what it's screening for]
-- Fama-French: [which factors, how used]
+
+The rationale; `docs/CONFORMANCE.md` §6 states the thresholds as properties, and
+`docs/STATE.md` records what currently holds.
+
+**IC is measured inside the sector.** The root contract demeans and L1-scales within
+`(date, sector)`, so a signal arriving at the harness carries no cross-sector variation
+at all. Correlating it against whole-universe forward returns puts every bit of
+cross-sector return variance into the denominator, where it is noise with respect to this
+signal. Measured on the panel, sector effects are f = 0.434 of cross-sectional return
+variance, so measured IC was depressed by about sqrt(1-f) = 0.75 — the system was reading
+roughly three-quarters of the IC its alphas had. Whole-universe IC is still reported,
+because the gap between the two says how much of a signal is cross-sector, which for a
+sector-neutral book is exactly the part that is never traded.
+
+**Thresholds are calibrated, not chosen.** A round number encodes a belief about how large
+a chance result is, and that belief has to be checked against the data. Two nulls are
+used: block-resampled forward returns, which destroys the signal-return alignment while
+preserving the serial structure that overlapping labels induce; and expressions drawn from
+the generator and scored normally, which is the null a search actually faces since it makes
+thousands of draws and keeps the best. The second is stricter and is the one the gates
+read. Values live in `data/reference/thresholds.json` with the null, snapshot, segment and
+date, because a threshold without its provenance is another round number.
+
+**Orientation is decided in sample.** Which way round an alpha trades is a property fixed
+on training data and carried with the alpha. Choosing it from the out-of-sample IC is a
+selection made on the test segment — one binary degree of freedom, worth roughly a
+doubling of the trial count. An out-of-sample sign that contradicts the in-sample sign is
+a failed forecast and a rejection, never a free flip.
+
+**Trials are charged on the segment being judged.** Selection on the training segment
+consumes no degrees of freedom on a segment the search never loaded. What inflates results
+is the number of candidates scored *there*, discounted by how much they repeat one another.
+The search's raw count is kept as a reported cross-check.
+
+**The gates are ordered cheap-first and each records why it fired.** "Rejected" without a
+reason teaches nothing about the search, and the distribution of reasons is the fastest
+way to see which gate is actually doing the work — the answer, for a long time, was that
+the IC gate was doing none of it while the deflated Sharpe did all of it.
 
 ## Research notes
 - Wikipedia S&P 500 page → current-components table carries GICS Sector, GICS
@@ -169,6 +282,14 @@ than avoid the operators.
   mutual fund NAVs and carries no index data, so VIX is sourced independently.
 
 ## Sector reference data
+
+**Sectors are time-varying.** The September 2018 GICS restructure created Communication
+Services and moved twenty-three names into it from Information Technology and Consumer
+Discretionary, alongside the whole of Telecommunication Services — Alphabet, Facebook,
+Disney, Comcast and Netflix among them. A static map labels those names Communication
+Services back to 2004, which ranks them against a peer group that did not exist and
+leaves their real sectors short of members. The movers are recorded in
+`data/reference/gics_2018_restructure.csv` and applied by `data/panels.py:sector_frame`.
 
 Implemented in `data/universe.py` (+ `data/sic_gics.py`), producing committed reference
 tables under `data/reference/`. Sectors resolve through three tiers, and **every row

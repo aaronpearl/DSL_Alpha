@@ -7,7 +7,10 @@ ensemble collinearity to overfit.
 
 Pruning keeps the better of any correlated pair. "Better" is the out-of-sample verdict
 where one exists and search fitness otherwise, so a validated alpha is never displaced
-by an unvalidated one that merely scored well in-sample.
+by an unvalidated one that merely scored well in-sample. That ordering only does its job
+once `python -m library validate` has run: with no verdicts every alpha ties at zero and
+the tie is broken by in-sample fitness, which is the quantity most inflated by the search
+that selected it. Validate first, then prune.
 
 **Superseded alphas are marked, not deleted.** The deflated Sharpe ratio needs to know
 how many candidates were examined — that is the whole basis of the multiple-testing
@@ -156,7 +159,7 @@ def main() -> None:
     import warnings
 
     warnings.filterwarnings("ignore")
-    from research.panels_io import latest_snapshot, load_context
+    from data.panels_io import latest_snapshot, load_context
 
     from .store import connect
 

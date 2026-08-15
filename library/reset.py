@@ -15,7 +15,7 @@ import argparse
 import shutil
 from pathlib import Path
 
-from research.runner import CHECKPOINT_DIR
+from data.paths import CHECKPOINT_DIR
 
 from .store import connect
 

@@ -30,14 +30,37 @@ import pandas as pd
 class CostModel:
     #: One-way spread cost, in basis points of traded notional.
     spread_bps: float = 2.0
-    #: Impact in basis points at 100% participation of average daily volume.
+    #: Impact in basis points at 100% participation of average daily volume, for a name
+    #: of `reference_annual_vol` volatility. The empirical law is
+    #: impact ~ Y * sigma * sqrt(trade / ADV), so the coefficient belongs to a
+    #: volatility, not to the market as a whole — a flat charge overcharges quiet
+    #: mega-caps and undercharges volatile names, which is exactly where a
+    #: cross-sectional signal's tail positions sit.
     impact_bps_at_full_adv: float = 100.0
+    #: The volatility the calibration above refers to. Chosen so a typical S&P 500 name
+    #: reproduces the previous flat behaviour and the change is a redistribution rather
+    #: than a level shift.
+    reference_annual_vol: float = 0.25
+    #: Annual cost of borrowing the short book, in basis points. General-collateral S&P
+    #: 500 names are cheap, but not free, and omitting it flatters every net number.
+    borrow_bps_per_year: float = 40.0
     #: Trailing window for the average daily dollar volume estimate.
     adv_window: int = 20
 
     def dollar_volume(self, close: pd.DataFrame, volume: pd.DataFrame) -> pd.DataFrame:
         """Trailing average daily dollar volume, using only past sessions."""
         return (close * volume).rolling(self.adv_window, min_periods=self.adv_window).mean()
+
+    def impact_multiplier(self, volatility: pd.DataFrame | None) -> pd.DataFrame | float:
+        """Scale the impact coefficient by each name's volatility."""
+        if volatility is None:
+            return 1.0
+        return (volatility / self.reference_annual_vol).clip(lower=0.1, upper=10.0)
+
+    def borrow_charge(self, weights: pd.DataFrame, capital: float) -> pd.Series:
+        """Daily financing cost of the short side, in fractions of capital."""
+        short_notional = weights.clip(upper=0.0).abs().sum(axis=1)
+        return short_notional * (self.borrow_bps_per_year / 1e4) / 252.0
 
     def charge(
         self, traded_notional: pd.DataFrame, adv: pd.DataFrame, capital: float

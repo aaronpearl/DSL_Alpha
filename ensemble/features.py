@@ -14,12 +14,13 @@ a hundred ordinary ones.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
 
 from backtesting.returns import forward_returns
+from data.market import market_context
 from dsl import Context
 
 
@@ -30,9 +31,58 @@ class DesignMatrix:
     dates: pd.DatetimeIndex
     assets: pd.Index
     feature_names: list[str]
+    #: Alpha columns only, excluding the market-context columns. Permutation importance
+    #: and the equal-weight baseline both want the alphas rather than everything.
+    alpha_names: list[str] = field(default_factory=list)
 
     def __len__(self) -> int:
         return len(self.y)
+
+    @property
+    def context_names(self) -> list[str]:
+        return [n for n in self.feature_names if n not in set(self.alpha_names)]
+
+
+#: Columns describing the market rather than any one stock. A booster is exactly the
+#: tool for conditioning alpha weights on regime — mean reversion pays in a jumpy tape,
+#: momentum in a trending one — and it cannot do that if the only thing it sees is the
+#: alphas themselves.
+CONTEXT_FEATURES = (
+    "vix",
+    "vix_change",
+    "dispersion",
+    "market_vol20",
+    "breadth",
+    "sector_code",
+    "month",
+)
+
+
+def context_frame(ctx: Context, index: pd.DatetimeIndex) -> pd.DataFrame:
+    """Per-date market context, aligned to `index`.
+
+    Everything here is knowable on the date it is stamped with: the VIX close, its
+    one-day change, the cross-sectional dispersion of that day's returns. Nothing looks
+    forward, which the causality tests hold us to.
+    """
+    vix = ctx.market.get("vix")
+    vix = pd.Series(np.nan, index=index) if vix is None else vix.reindex(index)
+
+    # The market series come from `data/market.py`, the same code the DSL reads them
+    # from. Computing "cross-sectional dispersion" here as well would be two definitions
+    # that can drift apart — the `correlation_matrix` duplication in a new place.
+    shared = market_context(ctx.panels["close"])
+    return pd.DataFrame(
+        {
+            "vix": vix,
+            "vix_change": vix.diff(),
+            "dispersion": shared["dispersion"].reindex(index),
+            "market_vol20": shared["market_vol20"].reindex(index),
+            "breadth": shared["breadth"].reindex(index),
+            "month": pd.Series(index.month, index=index, dtype=float),
+        },
+        index=index,
+    )
 
 
 def sector_rank(values: pd.DataFrame, sectors: pd.DataFrame, min_names: int = 5) -> pd.DataFrame:
@@ -54,6 +104,7 @@ def build_design(
     ctx: Context,
     horizon: int = 5,
     min_features: int = 1,
+    with_context: bool = True,
 ) -> DesignMatrix:
     """Stack alpha signals and the ranked forward return into aligned rows.
 
@@ -77,13 +128,39 @@ def build_design(
     keep = frame["target"].notna() & (frame[names].notna().sum(axis=1) >= min_features)
     frame = frame[keep]
 
+    # An alpha whose lookback exceeds the segment evaluates to nothing at all. Keeping
+    # the empty column lets it reach the booster, which then tries to compute binning
+    # thresholds for a feature with no values and fails deep inside sklearn with an
+    # error that names neither the alpha nor the segment.
+    names = [n for n in names if frame[n].notna().any()]
+    if not names:
+        raise ValueError(
+            "no alpha has a single value on this segment; the segment is probably "
+            "shorter than their lookbacks"
+        )
+
     index = frame.index
+    dates = pd.DatetimeIndex(index.get_level_values(0))
+    assets = index.get_level_values(1)
+
+    columns = list(names)
+    if with_context:
+        context = context_frame(ctx, ctx.index).reindex(dates)
+        context.index = frame.index
+        # Sector as an integer code rather than one column per sector: the booster
+        # splits on it happily and the width does not grow with the taxonomy.
+        sector_codes = ctx.sectors.stack(future_stack=True).reindex(frame.index)
+        context["sector_code"] = pd.factorize(sector_codes)[0].astype(float)
+        frame = frame.join(context)
+        columns += list(CONTEXT_FEATURES)
+
     return DesignMatrix(
-        x=frame[names],
+        x=frame[columns],
         y=frame["target"],
-        dates=pd.DatetimeIndex(index.get_level_values(0)),
-        assets=index.get_level_values(1),
-        feature_names=names,
+        dates=dates,
+        assets=assets,
+        feature_names=columns,
+        alpha_names=names,
     )
 
 

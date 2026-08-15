@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
-from .registry import FEATURES, OPERATORS, WINDOW_PARAM
+from .registry import FEATURES, OPERATORS, REDUNDANT_NESTS, WINDOW_PARAM
 from .types import ReturnRule, Type, broadcast
 
 
@@ -90,6 +90,14 @@ class Op:
             isinstance(child, Op) and child.name == self.name for child in self.children
         ):
             raise TypeError_(f"{self.name} {_SELF_NEST_REASON[_nesting_class(sig)]}")
+
+        for child in self.children:
+            if isinstance(child, Op) and (self.name, child.name) in REDUNDANT_NESTS:
+                raise TypeError_(
+                    f"{self.name} of {child.name} re-normalises an already normalised "
+                    "series: the result is the inner form under a slightly different "
+                    "window, which costs a node and buys only in-sample fit"
+                )
 
         if sig.returns is ReturnRule.SAME_AS_FIRST:
             rtype = arg_types[0]

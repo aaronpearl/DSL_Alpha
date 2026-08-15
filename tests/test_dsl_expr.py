@@ -366,10 +366,34 @@ def test_a_linear_operator_cannot_nest_directly_in_itself(name):
         Op(name, (inner,), (20,))
 
 
-def test_non_linear_operators_may_still_nest():
-    """ts_rank does not commute, so nesting it is a genuinely different filter."""
-    assert Op("ts_rank", (Op("ts_rank", (CLOSE,), (3,)),), (7,)).type is Type.PANEL
-    assert Op("ts_zscore", (Op("ts_zscore", (CLOSE,), (5,)),), (20,)).type is Type.PANEL
+@pytest.mark.parametrize(
+    ("outer", "inner"),
+    [
+        ("ts_rank", "ts_rank"),
+        ("ts_zscore", "ts_zscore"),
+        ("ts_zscore", "ts_rank"),
+        ("ts_rank", "ts_zscore"),
+    ],
+)
+def test_a_normaliser_may_not_wrap_another_normaliser(outer, inner):
+    """Stacked time-series normalisation is a node spent on in-sample fit.
+
+    These are not *exactly* idempotent — the windows differ, so a rank of a rank is
+    technically a different filter — which is why they escape `rejects_self_nesting`.
+    But the difference is a hair, and the search was visibly walking through the gap:
+    `ts_zscore(ts_zscore(high, 252), 10)` reached the top twenty by buying a fraction of
+    fitness for a whole extra node. Judged not worth the bloat it invites.
+    """
+    with pytest.raises(TypeError_, match="re-normalises"):
+        Op(outer, (Op(inner, (CLOSE,), (5,)),), (20,))
+
+
+def test_a_normaliser_may_still_wrap_anything_else():
+    """The rule is narrow: only normaliser-on-normaliser."""
+    assert Op("ts_zscore", (Op("ts_mean", (CLOSE,), (5,)),), (20,)).type is Type.PANEL
+    assert Op("ts_rank", (Op("ts_slope", (CLOSE,), (5,)),), (20,)).type is Type.PANEL
+    # Cross-sectional and time-series normalisation answer different questions.
+    assert Op("cs_rank", (Op("ts_zscore", (CLOSE,), (20,)),)).type is Type.PANEL
 
 
 def test_linear_operators_may_nest_through_something_else():

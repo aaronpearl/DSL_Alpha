@@ -12,7 +12,6 @@ import pytest
 
 from backtesting import (
     alpha_correlation,
-    block_bootstrap_ic,
     deflated_sharpe_ratio,
     forward_returns,
     ic_half_life,
@@ -20,20 +19,23 @@ from backtesting import (
     information_ratio_from_ic,
     max_drawdown,
     monotonicity,
-    permutation_test,
     quantile_labels,
     quantile_returns,
     quantile_turnover,
     rank_autocorrelation,
     rank_ic,
-    score,
     sharpe,
     signal_half_life,
     spread_series,
-    walk_forward,
 )
 from backtesting.metrics import decay_profile, newey_west_tstat
 from dsl import parse
+from validation import (
+    block_bootstrap_ic,
+    permutation_test,
+    score,
+    walk_forward,
+)
 
 N_DATES, N_NAMES = 400, 60
 

@@ -25,6 +25,15 @@ import pandas as pd
 from .costs import CostModel, capacity_estimate
 from .metrics import TRADING_DAYS, max_drawdown, sharpe
 from .returns import EXECUTION_GAP
+from .risk import (
+    BETA_ALARM,
+    book_beta,
+    capacity_cap,
+    concentration,
+    inverse_vol_scale,
+    sector_risk_parity,
+    trailing_volatility,
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +45,15 @@ class PortfolioConfig:
     #: Cap on one-way turnover per day, as a fraction of capital. None disables it.
     max_turnover: float | None = 0.20
     capital: float = 100_000_000.0
+    #: Divide the signal by each name's trailing volatility before sizing, so a unit of
+    #: signal means a unit of risk rather than a unit of conviction.
+    risk_scaling: bool = True
+    #: Give each sector gross exposure inversely proportional to its own volatility.
+    sector_risk_parity: bool = True
+    #: Clip positions to what the name's liquidity can carry. `capacity_estimate` used
+    #: to report a ceiling that nothing enforced.
+    enforce_capacity: bool = True
+    max_participation: float = 0.05
 
 
 @dataclass
@@ -46,6 +64,13 @@ class BacktestResult:
     turnover: pd.Series = field(default_factory=pd.Series)
     weights: pd.DataFrame = field(default_factory=pd.DataFrame)
     capacity: pd.Series = field(default_factory=pd.Series)
+    #: Realised beta against the equal-weighted universe. Sector-neutral is not
+    #: beta-neutral and nothing in the engine constrains it, so it is at least reported.
+    beta: float = float("nan")
+    #: Share of days the turnover cap bound. A strategy that constantly wants to trade
+    #: more than it can is a capacity problem wearing a performance costume.
+    turnover_cap_binding: float = float("nan")
+    concentration: dict[str, float] = field(default_factory=dict)
 
     def summary(self) -> dict[str, float]:
         net, gross = self.returns.dropna(), self.gross_returns.dropna()
@@ -61,16 +86,24 @@ class BacktestResult:
             "median_capacity": float(self.capacity.dropna().median())
             if len(self.capacity.dropna())
             else float("nan"),
+            "beta": self.beta,
+            "turnover_cap_binding": self.turnover_cap_binding,
+            **self.concentration,
         }
 
     def report(self) -> str:
         s = self.summary()
+        drifted = np.isfinite(s["beta"]) and abs(s["beta"]) > BETA_ALARM
+        alarm = "  <- unhedged market exposure" if drifted else ""
         return (
             f"  net Sharpe {s['net_sharpe']:+.2f}   gross {s['gross_sharpe']:+.2f}"
             f"   (cost drag {s['annual_cost_drag']:.2%}/yr)\n"
             f"  net return {s['net_annual_return']:+.2%}/yr   maxDD {s['max_drawdown']:.1%}"
             f"   turnover {s['daily_turnover']:.1%}/day\n"
-            f"  capacity ~${s['median_capacity'] / 1e6:,.0f}m   over {s['n_days']:.0f} days"
+            f"  capacity ~${s['median_capacity'] / 1e6:,.0f}m   over {s['n_days']:.0f} days\n"
+            f"  beta {s['beta']:+.2f}{alarm}"
+            f"   effective names {s.get('effective_names', float('nan')):.0f}"
+            f"   turnover cap bound {s['turnover_cap_binding']:.0%} of days"
         )
 
 
@@ -127,6 +160,8 @@ def run_backtest(
     config: PortfolioConfig | None = None,
     costs: CostModel | None = None,
     gap: int = EXECUTION_GAP,
+    sectors: pd.DataFrame | None = None,
+    variance: pd.DataFrame | None = None,
 ) -> BacktestResult:
     """Simulate trading a forecast, with costs.
 
@@ -136,9 +171,19 @@ def run_backtest(
     config = config or PortfolioConfig()
     costs = costs or CostModel()
 
-    targets = target_weights(signal, config)
+    volatility = trailing_volatility(close, variance=variance)
+    sized = inverse_vol_scale(signal, volatility) if config.risk_scaling else signal
+
+    targets = target_weights(sized, config)
+    if config.sector_risk_parity and sectors is not None:
+        targets = sector_risk_parity(targets, sectors, volatility)
     daily_return = close.pct_change().shift(-(gap + 1))  # earned from t+gap to t+gap+1
     adv = costs.dollar_volume(close, volume)
+    if config.enforce_capacity:
+        targets = capacity_cap(targets, adv, config.capital, config.max_participation)
+
+    impact_scale = costs.impact_multiplier(volatility).reindex_like(targets)
+    impact_values = impact_scale.to_numpy() if isinstance(impact_scale, pd.DataFrame) else None
 
     dates = signal.index
     names = signal.columns
@@ -158,11 +203,14 @@ def run_backtest(
         with np.errstate(divide="ignore", invalid="ignore"):
             participation = np.where(day_adv > 0, trade_size * config.capital / day_adv, 0.0)
         spread_cost = trade_size * config.capital * (costs.spread_bps / 1e4)
+        # Impact scales with the name's own volatility, not with a market-wide average.
+        vol_factor = 1.0 if impact_values is None else np.nan_to_num(impact_values[i], nan=1.0)
         impact_cost = (
             trade_size
             * config.capital
             * np.sqrt(np.clip(np.nan_to_num(participation), 0, None))
             * (costs.impact_bps_at_full_adv / 1e4)
+            * vol_factor
         )
         cost_fraction = (spread_cost + impact_cost).sum() / config.capital
 
@@ -176,16 +224,31 @@ def run_backtest(
         held = traded * (1.0 + realised)
 
     gross = pd.Series(gross_rows, index=dates, name="gross")
-    cost = pd.Series(cost_rows, index=dates, name="cost")
     weights = pd.DataFrame(weight_rows, index=dates, columns=names)
+    # The short book is financed every day it is held, not only on the days it trades.
+    cost = pd.Series(cost_rows, index=dates, name="cost") + costs.borrow_charge(
+        weights, config.capital
+    )
     # The final `gap + 1` rows have no realised return yet.
     valid = daily_return.notna().any(axis=1)
 
+    turnover_series = pd.Series(turnover_rows, index=dates, name="turnover").where(valid)
+    net = (gross - cost).where(valid).rename("net")
+    market = close.pct_change().shift(-(gap + 1)).mean(axis=1)
+    binding = (
+        float((turnover_series.dropna() >= (config.max_turnover or np.inf) - 1e-9).mean())
+        if config.max_turnover
+        else 0.0
+    )
+
     return BacktestResult(
-        returns=(gross - cost).where(valid).rename("net"),
+        returns=net,
+        beta=book_beta(net, market),
+        turnover_cap_binding=binding,
+        concentration=concentration(weights, sectors),
         gross_returns=gross.where(valid),
         costs=cost.where(valid),
-        turnover=pd.Series(turnover_rows, index=dates, name="turnover").where(valid),
+        turnover=turnover_series,
         weights=weights,
         capacity=capacity_estimate(adv, weights),
     )

@@ -21,6 +21,8 @@ draws from noise.
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -32,8 +34,14 @@ from dsl import Context, Expr, canonical, expr_hash
 from .fitness import Fitness, FitnessCache, evaluate_fitness, similarity
 from .generate import initial_population, random_alpha
 from .operators import crossover, mutate
+from .parallel import MEMORY_FLOOR, memory_is_critical
+from .simplify import skeleton
 
 #: train, validation, holdout. The middle segment exists to absorb threshold tuning.
+#: Dates dropped from the end of each segment so a forward label cannot straddle the
+#: seam. Matches the default 5-day horizon; raise it with the horizon.
+DEFAULT_PURGE = 5
+
 DEFAULT_SPLIT = (0.6, 0.2)
 
 
@@ -46,18 +54,28 @@ def slice_context(ctx: Context, lo: int, hi: int) -> Context:
     )
 
 
-def split_context(ctx: Context, *fractions: float) -> tuple[Context, ...]:
-    """Cut the panel into consecutive date segments.
+def split_context(
+    ctx: Context, *fractions: float, purge: int = DEFAULT_PURGE
+) -> tuple[Context, ...]:
+    """Cut the panel into consecutive date segments, purged at the seams.
 
     Each fraction is the share of the whole panel taken by that segment; the final
     segment takes whatever remains. `split_context(ctx, 0.6, 0.2)` gives train,
     validation and holdout; `split_context(ctx, 0.7)` gives the two-way split.
 
-    Segments are contiguous and ordered, so no later data can leak into an earlier one.
+    Segments are contiguous and ordered, so no later data can leak into an earlier one
+    — but contiguity alone is not enough. A 5-day forward label computed on the last
+    training date is made of prices from the first days of validation, so the search
+    can see, through its own target, data it is supposed to be blind to. `purge` drops
+    that many dates from the end of every segment but the last, which is the same
+    correction `ensemble/cv.py` already applies between folds. It must be at least the
+    label horizon; leaving it at 0 reproduces the old, leaky behaviour.
     """
     fractions = fractions or DEFAULT_SPLIT
     if any(f <= 0 for f in fractions) or sum(fractions) >= 1:
         raise ValueError(f"fractions must be positive and sum to < 1, got {fractions}")
+    if purge < 0:
+        raise ValueError(f"purge must not be negative, got {purge}")
 
     n = len(ctx.index)
     bounds, cursor = [], 0
@@ -68,7 +86,13 @@ def split_context(ctx: Context, *fractions: float) -> tuple[Context, ...]:
         bounds.append((cursor, cut))
         cursor = cut
     bounds.append((cursor, n))
-    return tuple(slice_context(ctx, lo, hi) for lo, hi in bounds)
+
+    # Trim the tail of every segment that is followed by another one. The last segment
+    # runs to the end of the panel, where the labels are NaN anyway.
+    purged = [(lo, hi - purge) for lo, hi in bounds[:-1]] + [bounds[-1]]
+    if any(hi <= lo for lo, hi in purged):
+        raise ValueError(f"purge of {purge} dates leaves a segment empty")
+    return tuple(slice_context(ctx, lo, hi) for lo, hi in purged)
 
 
 @dataclass
@@ -87,13 +111,19 @@ class EvolutionResult:
     history: pd.DataFrame = field(default_factory=pd.DataFrame)
     trials: int = 0
     cache_hits: int = 0
-    #: Why the cycle ended: "generations", "stagnated" or "collapsed".
+    #: Why the cycle ended: "generations", "stagnated", "collapsed" or "memory".
     stopped_because: str = "generations"
     generations_run: int = 0
 
     @property
     def converged(self) -> bool:
-        return self.stopped_because != "generations"
+        """Whether the cycle ended early because it stopped learning.
+
+        Running out of memory is not convergence — the search was still making
+        progress and was interrupted — so a restart on that basis would discard a
+        working population for the wrong reason.
+        """
+        return self.stopped_because in ("stagnated", "collapsed")
 
     def table(self, top: int = 10) -> pd.DataFrame:
         rows = [
@@ -112,7 +142,11 @@ class EvolutionResult:
         return pd.DataFrame(rows)
 
 
-def shared_fitness(population: list[Individual], crowding_penalty: float) -> list[float]:
+def shared_fitness(
+    population: list[Individual],
+    crowding_penalty: float,
+    prior: Sequence[np.ndarray] = (),
+) -> list[float]:
     """Discount each individual by how much it resembles something already better.
 
     Without this the search converges: the first real run returned seven top candidates
@@ -121,12 +155,20 @@ def shared_fitness(population: list[Individual], crowding_penalty: float) -> lis
     spends its budget rediscovering it. Penalising resemblance to higher-ranked
     individuals keeps distinct lineages alive long enough to be explored.
 
+    `prior` is what the **library already holds**. Without it the reference set starts
+    empty every generation, so the search knows only what this generation contains and
+    nothing about what it has already found — and with three cycles in four starting from
+    a fresh random population, it is free to walk back into the same basin every time.
+    Structural diversity metrics cannot see that: they measure spread *within* a top-20
+    and have no way to notice that this cycle's top-20 is the same region as the last
+    five cycles'.
+
     The penalty applies to *selection only*. Recorded fitness stays untouched, so the
     hall of fame still ranks candidates on their own merit.
     """
     if crowding_penalty <= 0:
         return [ind.value for ind in population]
-    shared, seen = [], []
+    shared, seen = [], list(prior)
     for ind in population:
         crowding = max((similarity(ind.fitness.fingerprint, f) for f in seen), default=0.0)
         shared.append(ind.value - crowding_penalty * crowding)
@@ -154,8 +196,62 @@ def population_diversity(population: list[Individual]) -> float:
     return 1.0 - float(np.mean(pairs)) if pairs else 1.0
 
 
+#: How many elites may share one structural skeleton. A numeric similarity threshold
+#: alone let cosmetic variants through — the same tree with `close` swapped for `high`
+#: and `ts_rank` for `ts_zscore` sits just under it — so this is an exact, thresholdless
+#: floor on how many spellings of one shape can hold elite slots at once.
+MAX_PER_SKELETON = 3
+
+#: Fingerprint similarity above which two elites are treated as the same bet.
+#:
+#: Was 0.9, which barely engaged: a full run's top twenty had a *median* pairwise return
+#: correlation of 0.64, so almost nothing reached the threshold and the screen passed a
+#: population that was one idea wearing different clothes. Measured over six seeds on the
+#: real panel, 0.6 takes mean top-ten correlation from 0.454 to 0.350 — lower in five of
+#: the six — while mean best fitness is unchanged at 0.115. Diversity here is free.
+MAX_ELITE_SIMILARITY = 0.6
+
+
+def adaptive_similarity(
+    population: list[Individual],
+    floor: float = MAX_ELITE_SIMILARITY,
+    percentile: float = 80.0,
+) -> float:
+    """A similarity threshold that keeps biting as the population improves.
+
+    A fixed threshold has a short useful life. 0.9 never fired against a population whose
+    median pairwise correlation was 0.64; 0.6 fires now, but it was calibrated against
+    that same population and goes quiet the moment it succeeds in lowering it.
+
+    The threshold tracks a **high** percentile of the generation's own pairwise
+    similarity, so it always catches the most-similar tail wherever that tail happens to
+    sit, and `floor` bounds it from above so it can tighten but never loosen past the
+    calibrated value.
+
+    A low percentile looks adaptive and is not: setting the threshold at the 25th
+    percentile rejects 75% of pairs by construction, whatever the population looks like.
+    Measured on a diverse random population that came out at 0.021 — tight enough to
+    crowd out anything correlated at all and collapse the elite set to one or two.
+    """
+    prints = [i.fitness.fingerprint for i in population if i.fitness.fingerprint is not None]
+    if len(prints) < 8:
+        return floor
+    sample = prints[: min(len(prints), 40)]
+    pairs = [
+        similarity(sample[i], sample[j])
+        for i in range(len(sample))
+        for j in range(i + 1, len(sample))
+    ]
+    if not pairs:
+        return floor
+    return float(min(floor, np.percentile(pairs, percentile)))
+
+
 def diverse_top(
-    population: list[Individual], k: int, max_similarity: float = 0.9
+    population: list[Individual],
+    k: int,
+    max_similarity: float = MAX_ELITE_SIMILARITY,
+    max_per_skeleton: int = MAX_PER_SKELETON,
 ) -> list[Individual]:
     """The best `k` individuals, skipping ones that duplicate a better choice.
 
@@ -164,20 +260,67 @@ def diverse_top(
     that same family into every subsequent generation regardless. In the first long run
     that produced 719 of 1,460 candidates rooted in a single operator.
 
+    Two screens, because they catch different things. Fingerprint similarity is
+    behavioural — it notices two trees that *do* the same thing however they are
+    written. The skeleton cap is structural — it notices twenty printings of one shape
+    that similarity scores at 0.88 and waves through.
+
     Greedy rather than optimal — the aim is only to stop one lineage occupying every
     elite slot, and an exact solution would cost more than it is worth.
     """
     chosen: list[Individual] = []
     skipped: list[Individual] = []
+    shapes: Counter[str] = Counter()
     for individual in population:
         if len(chosen) >= k:
             break
         fp = individual.fitness.fingerprint
-        crowded = any(similarity(fp, c.fitness.fingerprint) > max_similarity for c in chosen)
-        (skipped if crowded else chosen).append(individual)
-    # Backfill from the skipped ones if diversity left slots empty.
-    return (chosen + skipped)[:k]
+        shape = skeleton(individual.expr)
+        crowded = shapes[shape] >= max_per_skeleton or any(
+            similarity(fp, c.fitness.fingerprint) > max_similarity for c in chosen
+        )
+        if crowded:
+            skipped.append(individual)
+        else:
+            chosen.append(individual)
+            shapes[shape] += 1
 
+    # Backfill the slots diversity left empty — but both screens are hard, so a
+    # population that really is one idea yields fewer elites rather than more copies of
+    # it. The generation loop makes up the difference with offspring, which turns a
+    # converged population into exploration instead of into more of itself.
+    #
+    # Only the skeleton cap was hard at first, which left the similarity screen
+    # toothless: near-identical signals were skipped and then handed back the same slots
+    # a moment later, so long as their trees looked different.
+    for individual in skipped:
+        if len(chosen) >= k:
+            break
+        shape = skeleton(individual.expr)
+        fp = individual.fitness.fingerprint
+        if shapes[shape] >= max_per_skeleton:
+            continue
+        if any(similarity(fp, c.fitness.fingerprint) > max_similarity for c in chosen):
+            continue
+        chosen.append(individual)
+        shapes[shape] += 1
+    return chosen[:k]
+
+
+def skeleton_diversity(population: list[Individual]) -> float:
+    """Distinct structural shapes as a share of the population.
+
+    The early-warning number for monoculture. A top-20 of two skeletons scores 0.10;
+    a healthy one scores nearer 0.4 and up.
+    """
+    if not population:
+        return float("nan")
+    return len({skeleton(i.expr) for i in population}) / len(population)
+
+
+#: Population diversity below this raises the mutation rate, above it lowers the rate.
+LOW_DIVERSITY = 0.10
+HIGH_DIVERSITY = 0.30
 
 #: Above this, two individuals are carrying the same signal and only the better is worth
 #: a place in the hall of fame.
@@ -230,11 +373,11 @@ def tournament(
 def evolve(
     ctx: Context,
     generations: int = 20,
-    population_size: int = 80,
+    population_size: int = 2000,
     horizon: int = 5,
-    elite: int = 4,
+    elite: int = 40,
     crossover_rate: float = 0.6,
-    mutation_rate: float = 0.3,
+    mutation_rate: float = 0.45,
     tournament_k: int = 3,
     seed: int = 0,
     max_depth: int = 4,
@@ -242,6 +385,8 @@ def evolve(
     crowding_penalty: float = 0.25,
     verbose: bool = False,
     fitness_kwargs: dict | None = None,
+    memory_floor: int = MEMORY_FLOOR,
+    crowding_prior: Sequence[np.ndarray] = (),
     evaluator=None,
     seed_population: list[Expr] | None = None,
     on_generation=None,
@@ -270,7 +415,11 @@ def evolve(
     rng = np.random.default_rng(seed)
     fwd = forward_returns(ctx.panels["close"], horizon)
     cache = FitnessCache()
-    kwargs = fitness_kwargs or {}
+    kwargs = dict(fitness_kwargs or {})
+    # The factor regression needs a one-day forward panel; derive it once here rather
+    # than making every caller remember to supply it alongside the factor matrix.
+    if kwargs.get("factors") is not None and "daily_fwd" not in kwargs:
+        kwargs["daily_fwd"] = forward_returns(ctx.panels["close"], 1)
 
     def score(expr: Expr) -> Fitness:
         return cache.get(expr, lambda e: evaluate_fitness(e, ctx, fwd, **kwargs))
@@ -314,8 +463,27 @@ def evolve(
             if ind.fitness.viable:
                 remember(hall, ind)
 
+        if memory_is_critical(memory_floor):
+            stopped_because = "memory"
+            if verbose:
+                print(
+                    f"  stopping: free memory below {memory_floor / 1e9:.1f} GB",
+                    flush=True,
+                )
+            break
+
         viable = [ind for ind in population if ind.fitness.viable]
         diversity = population_diversity(population)
+        shapes = skeleton_diversity(population)
+        # Mutate harder when the population starts converging on one idea and back off
+        # when it is already spread out. Cheaper than a full restart, which throws away
+        # a working population that may still have unexplored branches in it.
+        effective_mutation = mutation_rate
+        if np.isfinite(diversity):
+            if diversity < LOW_DIVERSITY:
+                effective_mutation = min(1.0 - crossover_rate, mutation_rate * 1.5)
+            elif diversity > HIGH_DIVERSITY:
+                effective_mutation = mutation_rate * 0.75
         rows.append(
             {
                 "generation": generation,
@@ -323,6 +491,7 @@ def evolve(
                 "median": float(np.median([i.value for i in viable])) if viable else np.nan,
                 "viable": len(viable),
                 "diversity": diversity,
+                "skeletons": shapes,
                 "distinct_tried": cache.trials,
             }
         )
@@ -352,11 +521,18 @@ def evolve(
                 flush=True,
             )
 
-        selection = shared_fitness(population, crowding_penalty)
+        selection = shared_fitness(population, crowding_penalty, prior=crowding_prior)
+        # Elites must leave room for offspring. A default tuned for a large population
+        # (40 of 2000) would otherwise consume a small one entirely, and a generation
+        # made only of survivors evolves nothing.
+        n_elite = max(1, min(elite, population_size // 4))
         # crowding_penalty == 0 disables diversity pressure everywhere, elites included,
         # so the two cannot silently disagree about whether it is switched on.
+        threshold = adaptive_similarity(population)
         elites = (
-            diverse_top(population, elite) if crowding_penalty > 0 else list(population[:elite])
+            diverse_top(population, n_elite, max_similarity=threshold)
+            if crowding_penalty > 0
+            else list(population[:n_elite])
         )
         offspring_exprs: list[Expr] = []
         while len(elites) + len(offspring_exprs) < population_size:
@@ -367,7 +543,7 @@ def evolve(
                     tournament(population, rng, tournament_k, selection).expr,
                     rng,
                 )
-            elif draw < crossover_rate + mutation_rate:
+            elif draw < crossover_rate + effective_mutation:
                 child = mutate(tournament(population, rng, tournament_k, selection).expr, rng)
             else:
                 child = random_alpha(rng, max_depth=max_depth)

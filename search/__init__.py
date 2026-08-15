@@ -4,6 +4,7 @@ from .evolve import (
     DEFAULT_SPLIT,
     EvolutionResult,
     Individual,
+    adaptive_similarity,
     diverse_top,
     evolve,
     remember,
@@ -17,6 +18,7 @@ from .generate import initial_population, random_alpha, random_expr, random_leaf
 from .operators import (
     crossover,
     mutate,
+    mutate_hoist,
     mutate_leaf,
     mutate_subtree,
     mutate_window,
@@ -24,6 +26,7 @@ from .operators import (
     replace_at,
 )
 from .parallel import ParallelEvaluator
+from .simplify import fold_negations, skeleton
 
 __all__ = [
     "ParallelEvaluator",
@@ -34,11 +37,15 @@ __all__ = [
     "Individual",
     "crossover",
     "evaluate_fitness",
+    "adaptive_similarity",
     "diverse_top",
     "evolve",
     "fingerprint",
+    "fold_negations",
+    "skeleton",
     "initial_population",
     "mutate",
+    "mutate_hoist",
     "mutate_leaf",
     "mutate_subtree",
     "mutate_window",
