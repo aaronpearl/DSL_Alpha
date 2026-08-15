@@ -196,9 +196,9 @@ Two more checks have no CLI and are called directly, because both are slow and n
 belongs in a run:
 
 ```python
-from validation.calibration import shuffled_return_null   # recompute a threshold's null
-from search.calibration import random_alpha_null          # the null a search actually faces
-from data.crosscheck import cross_check, sample_tickers   # our closes against Stooq's
+from validation.calibration import shuffled_return_null  # recompute a threshold's null
+from search.calibration import random_alpha_null  # the null a search actually faces
+from data.crosscheck import cross_check, sample_tickers  # our closes against Stooq's
 ```
 
 ## Development
