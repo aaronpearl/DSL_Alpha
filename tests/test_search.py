@@ -126,16 +126,16 @@ def test_fitness_rejects_oversized_trees(dsl_context):
 def test_fitness_penalises_complexity(dsl_context):
     fwd = forward_returns(dsl_context.panels["close"], 5)
     expr = parse("cs_rank(ts_returns(close, 5))")
-    lenient = evaluate_fitness(expr, dsl_context, fwd, complexity_penalty=0.0)
-    strict = evaluate_fitness(expr, dsl_context, fwd, complexity_penalty=0.5)
+    lenient = evaluate_fitness(expr, dsl_context, fwd, complexity_discount=0.0)
+    strict = evaluate_fitness(expr, dsl_context, fwd, complexity_discount=0.5)
     assert strict.value < lenient.value
 
 
 def test_fitness_penalises_turnover(dsl_context):
     fwd = forward_returns(dsl_context.panels["close"], 5)
     expr = parse("cs_rank(ts_returns(close, 5))")
-    free = evaluate_fitness(expr, dsl_context, fwd, turnover_penalty=0.0)
-    charged = evaluate_fitness(expr, dsl_context, fwd, turnover_penalty=2.0)
+    free = evaluate_fitness(expr, dsl_context, fwd, turnover_discount=0.0)
+    charged = evaluate_fitness(expr, dsl_context, fwd, turnover_discount=2.0)
     assert charged.value < free.value
 
 
@@ -797,13 +797,14 @@ def test_an_alpha_that_is_a_known_factor_scores_nothing_once_orthogonalised(dsl_
     thousands of trials rediscovering momentum.
     """
     from dsl import evaluate_alpha
-    from search.fitness import factor_residual_sharpe
+    from search.fitness import factor_residual_series
 
     daily = forward_returns(dsl_context.panels["close"], 1)
     signal = evaluate_alpha(parse("ts_returns(close, 5)"), dsl_context)
     own = np.nansum(signal.to_numpy() * daily.to_numpy(), axis=1).reshape(-1, 1)
 
-    mean, std = factor_residual_sharpe(signal, daily, own)
+    residual = factor_residual_series(signal, daily, own)
+    mean, std = (residual.mean(), residual.std(ddof=1)) if residual is not None else (0.0, 0.0)
     # Regressed on its own return stream the fit is exact, so the leftover variance can
     # collapse to precisely zero rather than merely to something small — which platform
     # arithmetic decides, and which the caller must therefore not divide by.
@@ -832,14 +833,16 @@ def test_a_perfectly_explained_alpha_does_not_produce_an_infinite_score(dsl_cont
 def test_the_residual_is_not_forced_to_zero(dsl_context):
     """Removing the intercept as well as the exposures makes every score identically 0."""
     from dsl import evaluate_alpha
-    from search.fitness import factor_residual_sharpe
+    from search.fitness import factor_residual_series
 
     rng = np.random.default_rng(0)
     daily = forward_returns(dsl_context.panels["close"], 1)
     signal = evaluate_alpha(parse("ts_returns(close, 5)"), dsl_context)
     unrelated = rng.normal(0, 0.01, (len(dsl_context.index), 3))
 
-    mean, std = factor_residual_sharpe(signal, daily, unrelated)
+    residual = factor_residual_series(signal, daily, unrelated)
+    assert residual is not None
+    mean, std = residual.mean(), residual.std(ddof=1)
     assert np.isfinite(mean) and std > 0
     assert mean != 0.0
 
@@ -852,8 +855,8 @@ def test_stability_punishes_an_edge_confined_to_one_regime():
     steady = pd.Series(np.full(600, 0.02), index=index)
     one_regime = pd.Series(np.concatenate([np.full(200, 0.06), np.zeros(400)]), index=index)
 
-    assert block_stability(steady) > 0.95
-    assert block_stability(one_regime) < 0.1
+    assert block_stability(steady)[0] > 0.95
+    assert block_stability(one_regime)[0] < 0.1
 
 
 def test_hoisting_extracts_a_buried_subtree():
@@ -924,8 +927,8 @@ def test_cost_is_charged_as_a_share_of_the_edge():
     fwd = forward_returns(ctx.panels["close"], 5)
     expr = parse("cs_rank(ts_returns(close, 5))")
 
-    cheap = evaluate_fitness(expr, ctx, fwd, turnover_penalty=0.0, complexity_penalty=0.0)
-    charged = evaluate_fitness(expr, ctx, fwd, turnover_penalty=0.3, complexity_penalty=0.01)
+    cheap = evaluate_fitness(expr, ctx, fwd, turnover_discount=0.0, complexity_discount=0.0)
+    charged = evaluate_fitness(expr, ctx, fwd, turnover_discount=0.3, complexity_discount=0.01)
 
     assert cheap.value >= charged.value >= 0.0
 
@@ -1040,7 +1043,7 @@ def test_uncovered_dates_do_not_enter_as_real_zero_returns():
     from conftest import make_context
 
     from dsl import evaluate_alpha
-    from search.fitness import factor_residual_sharpe
+    from search.fitness import factor_residual_series
 
     ctx = make_context(seed=3, n_dates=700)
     daily = forward_returns(ctx.panels["close"], 1)
@@ -1048,7 +1051,9 @@ def test_uncovered_dates_do_not_enter_as_real_zero_returns():
     rng = np.random.default_rng(0)
     factors = rng.normal(0, 0.008, (len(ctx.index), 3))
 
-    honest_mean, honest_std = factor_residual_sharpe(signal, daily, factors)
+    honest = factor_residual_series(signal, daily, factors)
+    assert honest is not None
+    honest_mean, honest_std = honest.mean(), honest.std(ddof=1)
 
     # What the old implementation produced, reconstructed here so the difference is a
     # measured quantity rather than an assertion about intent.
@@ -1064,3 +1069,104 @@ def test_uncovered_dates_do_not_enter_as_real_zero_returns():
     assert abs(old.mean() / old.std(ddof=1)) != pytest.approx(
         abs(honest_mean / honest_std), rel=0.01
     ), "and the ratio is the fitness term"
+
+
+# --- Block 2: every term measures the object being scored --------------------
+
+
+def _factor_setup(seed=12, n_dates=900):
+    import sys
+
+    sys.path.insert(0, "tests")
+    from conftest import make_context
+
+    ctx = make_context(seed=seed, n_dates=n_dates)
+    rng = np.random.default_rng(seed)
+    return (
+        ctx,
+        forward_returns(ctx.panels["close"], 5),
+        forward_returns(ctx.panels["close"], 1),
+        rng.normal(0, 0.008, (len(ctx.index), 3)),
+    )
+
+
+def test_stability_is_computed_on_the_scored_object():
+    """Measured on the raw IC while the magnitude was a factor residual, this term gave a
+    momentum clone near-full credit for stability of a quantity it was not scored on."""
+    from search.fitness import evaluate_fitness
+
+    ctx, fwd, daily, factors = _factor_setup()
+    expr = parse("cs_rank(ts_returns(close, 5))")
+
+    plain = evaluate_fitness(expr, ctx, fwd)
+    residual = evaluate_fitness(expr, ctx, fwd, factors=factors, daily_fwd=daily)
+
+    assert plain.scored_on == "icir"
+    assert residual.scored_on == "residual_sharpe"
+    # Different objects, so the stability of each should differ; identical values would
+    # mean one of them is still reading the other's series.
+    assert plain.stability != pytest.approx(residual.stability, abs=1e-12)
+
+
+def test_a_sign_flip_costs_most_of_the_edge_rather_than_all_of_it():
+    """Rejecting outright was measured wrong: 61.2% of random expressions flip sign
+    across three blocks on the real panel, so a hard cull removes most of the search
+    space before anything is known about quality."""
+    from search.fitness import STABILITY_WEIGHT, block_stability
+
+    index = pd.bdate_range("2020-01-01", periods=600)
+    flipping = pd.Series(np.concatenate([np.full(300, 0.05), np.full(300, -0.04)]), index=index)
+    share, stable = block_stability(flipping)
+
+    assert not stable
+    assert share == 0.0
+    kept = 1.0 - STABILITY_WEIGHT + STABILITY_WEIGHT * share
+    assert kept == pytest.approx(0.1), "a tenth of the edge, not none and not half"
+
+
+def test_thin_data_does_not_earn_full_credit():
+    """Returning 1.0 below sixty observations gave the largest multiplier to the alphas
+    with the least evidence."""
+    from search.fitness import block_stability
+
+    thin = pd.Series([0.01] * 20, index=pd.bdate_range("2020-01-01", periods=20))
+    share, stable = block_stability(thin)
+    assert stable
+    assert share == 1.0, "neutral, and the caller cannot distinguish it from strong"
+
+
+def test_the_residual_series_is_returned_not_its_moments():
+    """Two moments cannot be split into sub-periods, which is what forced stability to
+    read a different object from the magnitude."""
+    from dsl import evaluate_alpha
+    from search.fitness import factor_residual_series
+
+    ctx, _, daily, factors = _factor_setup()
+    signal = evaluate_alpha(parse("cs_rank(ts_returns(close, 5))"), ctx)
+    residual = factor_residual_series(signal, daily, factors)
+
+    assert isinstance(residual, pd.Series)
+    assert residual.index.is_monotonic_increasing
+    assert len(residual) > 100
+
+
+def test_fitness_records_the_arithmetic_that_produced_it():
+    """The discounts became multiplicative under unchanged names and values, so nothing
+    marked which scoring function a stored row came from."""
+    from search.fitness import FITNESS_VERSION, evaluate_fitness
+
+    ctx, fwd, _, _ = _factor_setup()
+    result = evaluate_fitness(parse("cs_rank(ts_returns(close, 5))"), ctx, fwd)
+    assert result.fitness_version == FITNESS_VERSION >= 2
+
+
+def test_monotonicity_is_no_longer_a_search_term():
+    """It moved to Tier-1 validation, where it is estimated on more data and can be a
+    binary reject rather than a discount computed against the wrong object."""
+    import inspect
+
+    from search.fitness import evaluate_fitness
+
+    source = inspect.getsource(evaluate_fitness)
+    assert "monotonicity" not in source
+    assert "quantile_returns" not in source

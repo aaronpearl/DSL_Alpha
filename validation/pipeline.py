@@ -21,8 +21,11 @@ cheap ones run first.
    chose. A real effect sits on a plateau; a fitted one is a spike at one setting.
 7. **Walk-forward agreement** — the share of folds keeping the in-sample sign. Computed
    for a long time before anything gated on it.
-8. **Factor attribution** — what survives the known risk premia.
-9. **Redundancy** — what the library does not already contain.
+8. **Monotonicity** — returns should rise across the quantiles rather than come from one
+   extreme bucket. Moved here from the search, where it was computed on a different
+   object from the one being scored.
+9. **Factor attribution** — what survives the known risk premia.
+10. **Redundancy** — what the library does not already contain.
 
 A candidate must clear every gate. The report records which one stopped it, because
 "rejected" without a reason teaches nothing about the search.
@@ -44,6 +47,8 @@ import pandas as pd
 from backtesting.metrics import (
     deflated_sharpe_ratio,
     ic_summary,
+    monotonicity,
+    quantile_returns,
     rank_ic,
     rank_ic_within_sector,
     sharpe,
@@ -61,6 +66,10 @@ from .sensitivity import SensitivityReport, window_sensitivity
 #: Permutation iterations. 200 resolves a p-value only to about 0.005, which cannot
 #: separate p=0.04 from p=0.06 — the range where the decision actually sits.
 DEFAULT_PERMUTATIONS = 1000
+
+#: Buckets the cross-section is cut into to check the edge is an ordering rather than
+#: one extreme corner.
+N_QUANTILES = 5
 
 
 @dataclass
@@ -83,6 +92,13 @@ class Thresholds:
     #: Share of walk-forward folds whose out-of-sample IC must keep the in-sample sign.
     #: Computed but never gated on until now, which wasted the measurement.
     min_walk_forward_agreement: float = 0.5
+    #: Quantile monotonicity, read in the direction of the IC. Moved here from the search,
+    #: where it was a continuous discount computed on the raw signal while the magnitude
+    #: term was a factor residual — two different objects. Quantile spread is defined
+    #: against returns, so it cannot follow the residual into the search without
+    #: residualising the forward-return panel; as a Tier-1 gate it is estimated on more
+    #: data and a binary reject is a cleaner statement than a discount on the wrong thing.
+    min_monotonicity: float = 0.0
 
 
 @dataclass
@@ -107,6 +123,8 @@ class Verdict:
     #: Whether the out-of-sample IC kept the sign it had in training.
     sign_agrees: bool = True
     walk_forward_decay: float = float("nan")
+    #: Quantile monotonicity, read in the direction of the IC.
+    monotonicity: float = float("nan")
     n_trials_charged: float = float("nan")
     notes: str = ""
 
@@ -226,6 +244,14 @@ def validate(
     )
     if not np.isfinite(verdict.deflated_sharpe) or verdict.deflated_sharpe < t.min_deflated_sharpe:
         verdict.rejected_by = "fails multiple-testing correction"
+        return verdict, signal
+
+    quantiles = quantile_returns(signal, fwd, N_QUANTILES).mean()
+    verdict.monotonicity = float(monotonicity(quantiles) * np.sign(summary["mean"]))
+    if np.isfinite(verdict.monotonicity) and verdict.monotonicity < t.min_monotonicity:
+        # The edge comes from one extreme bucket rather than from an ordering across the
+        # cross-section, which is the shape of a signal that will not survive costs.
+        verdict.rejected_by = "not monotone across quantiles"
         return verdict, signal
 
     perm = permutation_test(signal, fwd, n_iter=permutations, seed=seed)

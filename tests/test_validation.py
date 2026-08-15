@@ -569,14 +569,13 @@ def test_the_recorded_threshold_is_the_one_the_gates_use():
     """Computing a calibration nobody reads is the failure mode this repo has hit four
     times. Assert the wiring, not just the arithmetic."""
     from data.thresholds import calibrated_or_default, is_calibrated
-    from search.fitness import ICIR_SCREEN
     from validation.pipeline import Thresholds
 
     if not is_calibrated("abs_icir"):
         pytest.skip("no calibration recorded in this checkout")
-    expected = calibrated_or_default("abs_icir", -1.0)
-    assert pytest.approx(expected) == ICIR_SCREEN
-    assert Thresholds().min_abs_icir == pytest.approx(expected)
+    # The search's own screen was removed along with the quantile term it existed to
+    # avoid paying for, so the out-of-sample gate is the only reader left.
+    assert Thresholds().min_abs_icir == pytest.approx(calibrated_or_default("abs_icir", -1.0))
 
 
 def test_an_uncalibrated_threshold_falls_back_rather_than_failing():

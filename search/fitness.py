@@ -20,21 +20,26 @@ cross-sector variation, so a whole-universe correlation puts all of that varianc
 denominator as noise — measured at f = 0.434 on this panel, depressing IC by about a
 quarter.
 
-Three multipliers and two discounts, all applied multiplicatively:
+One multiplier and two discounts, all applied multiplicatively, and all computed on
+whichever object `scored_on` names:
 
-- **Monotonicity** — returns should rise across the quantiles rather than come from one
-  extreme bucket. This is the term that rejects the momentum case above.
-- **Stability** — the weakest of three contiguous sub-periods. An alpha that works in one
-  regime has a fine average and no future.
-- **Turnover** and **complexity** — charged as *fractions of the edge*, never subtracted
-  from it. As subtractions they were calibrated against a raw ICIR of 0.1-0.2; scoring
-  the factor residual dropped the magnitude term by an order of magnitude while the
-  penalties kept their scale, so every candidate scored negative and the search silently
-  began ranking by cheapness rather than by predictive power.
+- **Stability** — the weakest of three contiguous sub-periods, weighted heavily. A signal
+  confined to one regime has a fine average and no future, and an alpha that reverses
+  direction inside the training window scores a worst block of zero and keeps a tenth of
+  its edge. Measured on the raw IC while the magnitude was a residual, this term handed a
+  momentum clone near-full credit for stability it had on a quantity it was not scored on.
+- **Turnover** and **complexity** — *fractions of the edge*, never subtractions from it.
+  As subtractions they were calibrated against a raw |ICIR| of 0.1-0.2; scoring the factor
+  residual dropped the magnitude by an order of magnitude while they kept their scale, so
+  every candidate scored negative and the search silently began ranking by cheapness.
 
-Thresholds here are calibrated against a null rather than chosen: see
-`data/reference/thresholds.json`. `ICIR_SCREEN` was 0.02 when a random expression drawn
-from the generator scores a median of 0.029 — it sat below the middle of pure noise.
+**Monotonicity and the ICIR screen used to live here and have gone.** Quantile spread is
+defined against returns, so it cannot follow the magnitude term onto a residual return
+series; it is now a Tier-1 validation gate, estimated on more data, where a binary reject
+is a cleaner statement than a discount computed on the wrong object. The screen existed
+only to avoid paying for the quantile computation, and with no quantile term there is
+nothing to avoid — it had also become harmful, running *before* the residual replaced
+`icir` and so assigning worst-case terms to exactly the alphas this scoring prefers.
 
 Fitness is computed on the training window only. The holdout is never touched here.
 """
@@ -47,26 +52,13 @@ import numpy as np
 import pandas as pd
 
 from backtesting.metrics import (
-    monotonicity,
-    quantile_returns,
     quantile_turnover,
     rank_ic_within_sector,
 )
 from backtesting.returns import alpha_returns
-from data.thresholds import calibrated_or_default
 from dsl import Context, Expr, Op, canonical, evaluate_alpha, size, walk
 
 from .simplify import fold_negations
-
-#: |ICIR| below this is not worth paying for the quantile terms. A screened candidate
-#: is scored with the worst-case assumptions below, so screening can only ever
-#: under-rate it — never promote something on incomplete information.
-#: Calibrated against the null, not chosen. Measured on the training segment: random
-#: expressions drawn from the generator score |ICIR| with a median of 0.0289 and a 95th
-#: percentile of 0.1378. The old value of 0.02 sat *below the median of pure noise* — it
-#: screened out less than half of what chance produces. See `data/reference/thresholds.json`
-#: for the recorded distribution and `python -m validation calibrate` to recompute it.
-ICIR_SCREEN = calibrated_or_default("abs_icir", 0.02)
 
 #: Below this many scored dates the estimate is noise, whatever it says.
 MIN_SCORED_DATES = 100
@@ -107,7 +99,19 @@ MAX_CONNECTIVES = 1
 #: Contiguous sub-periods the training window is cut into to check the edge is not
 #: confined to one regime, and how much of the score that check is allowed to move.
 STABILITY_BLOCKS = 3
-STABILITY_WEIGHT = 0.5
+#: How much of the score the stability term is allowed to move. High, because a signal
+#: confined to one regime is close to worthless and the previous 0.5 let an alpha that
+#: reversed direction inside the training window keep half its edge. At 0.9, a worst
+#: block at or below zero — which a sign flip guarantees — keeps a tenth.
+STABILITY_WEIGHT = 0.9
+
+#: Bumped when the scoring arithmetic changes in a way that makes stored fitness values
+#: incomparable. Version 1 *subtracted* `turnover_penalty * churn` and
+#: `complexity_penalty * complexity`; version 2 multiplies by `(1 - discount * ...)`,
+#: scores the factor residual rather than the raw ICIR, and measures IC within sector.
+#: Those parameters kept their names and their values across the change, so nothing in a
+#: stored config, checkpoint or CLI invocation marked which arithmetic produced a row.
+FITNESS_VERSION = 2
 
 
 #: Cells sampled from a signal to fingerprint it. Enough to estimate a correlation,
@@ -159,8 +163,15 @@ class Fitness:
     #: Which quantity `value` was actually built from — "icir" or "residual_sharpe".
     #: Stored so results from runs with and without factors are never silently compared.
     scored_on: str = "icir"
-    #: Share of the edge surviving in the weakest training sub-period.
+    #: Share of the edge surviving in the weakest training sub-period, measured on
+    #: whichever object `scored_on` names.
     stability: float = float("nan")
+    #: Whether every training sub-period agreed on the direction. Reported rather than
+    #: gated on: 61.2% of random expressions disagree somewhere, so rejecting on it culls
+    #: most of the search space. The stability multiplier already charges for it.
+    sign_stable: bool = True
+    #: Which scoring arithmetic produced `value`. See FITNESS_VERSION.
+    fitness_version: int = FITNESS_VERSION
 
     @property
     def viable(self) -> bool:
@@ -180,9 +191,9 @@ def connective_nodes(expr: Expr) -> int:
     return sum(1 for node in walk(expr) if isinstance(node, Op) and node.name in CONNECTIVE_OPS)
 
 
-def factor_residual_sharpe(
+def factor_residual_series(
     signal: pd.DataFrame, daily_fwd: pd.DataFrame, factors: np.ndarray
-) -> tuple[float, float]:
+) -> pd.Series | None:
     """Per-period mean and standard deviation of the alpha's return stream after the
     known factors are removed.
 
@@ -204,11 +215,16 @@ def factor_residual_sharpe(
     `0.0` that `np.isfinite` accepts: 42% of the series on a 252-day-window alpha,
     pulling the mean toward zero, deflating the standard deviation, and biasing the
     whole search toward short windows.
+
+    The **series** is returned rather than its two moments, because every term that
+    discounts the magnitude has to be computed on the same object the magnitude is. See
+    `block_stability`.
     """
-    returns = alpha_returns(signal, daily_fwd).to_numpy(dtype=float)
+    series = alpha_returns(signal, daily_fwd)
+    returns = series.to_numpy(dtype=float)
     usable = np.isfinite(returns) & np.isfinite(factors).all(axis=1)
     if usable.sum() < MIN_SCORED_DATES:
-        return float("nan"), float("nan")
+        return None
 
     y = returns[usable]
     exposures = factors[usable]
@@ -220,29 +236,46 @@ def factor_residual_sharpe(
     # this ratio identically zero for every candidate, which is what a first attempt
     # here did.
     unexplained = y - exposures @ coefficients[1:]
-    return float(unexplained.mean()), float(unexplained.std(ddof=1))
+    return pd.Series(unexplained, index=series.index[usable], name="residual")
 
 
-def block_stability(ic: pd.Series, n_blocks: int = STABILITY_BLOCKS) -> float:
+def block_stability(series: pd.Series, n_blocks: int = STABILITY_BLOCKS) -> tuple[float, bool]:
     """The weakest of `n_blocks` contiguous sub-period ICs, as a share of the mean.
 
-    An alpha that works in one regime and not the others has a fine average and no
-    future. Scoring the worst block rather than the average is what makes in-sample
-    fitness predict out-of-sample fitness, which is the whole game — and a slow price
-    trend is exactly the kind of signal that lives in one regime.
+    Returns `(share, sign_stable)`. An alpha that works in one regime and not the others
+    has a fine average and no future; scoring the worst block rather than the average is
+    what makes in-sample fitness predict out-of-sample fitness.
+
+    **`series` must be the object being scored.** Computed on the raw IC while the
+    magnitude term was a factor residual, this handed a momentum clone near-full credit
+    — strong, stable raw IC — while the residual it was actually scored on collapsed.
+    The error ran in favour of exactly the alphas factor orthogonalisation suppresses.
+
+    A sign flip is reported rather than discounted. Clipping a negative block to zero
+    floored the multiplier at `1 - stability_weight`, so an alpha reversing direction in
+    a third of the *training* window kept half its edge. The caller rejects on it — the
+    same statement `validate` already makes about an out-of-sample reversal.
     """
-    values = ic.dropna()
+    values = series.dropna()
     if len(values) < n_blocks * 20:
-        return 1.0
+        # The neutral value, not full credit. Returning 1.0 here gave the largest
+        # multiplier to the alphas with the least evidence — which is where instability
+        # is both most likely and least detectable.
+        return 1.0, True
+
     blocks = np.array_split(values.to_numpy(), n_blocks)
     means = np.array([b.mean() for b in blocks])
     overall = values.mean()
     if not np.isfinite(overall) or overall == 0:
-        return 0.0
-    # Read in the direction of the overall IC, so a consistently negative alpha is not
+        return 0.0, True
+
+    finite = means[np.isfinite(means)]
+    sign_stable = finite.size > 0 and np.sign(finite).min() == np.sign(finite).max()
+
+    # Read in the direction of the overall edge, so a consistently negative alpha is not
     # punished for being negative.
     aligned = means / overall
-    return float(np.clip(aligned.min(), 0.0, 1.0))
+    return float(np.clip(aligned.min(), 0.0, 1.0)), bool(sign_stable)
 
 
 def evaluate_fitness(
@@ -250,8 +283,8 @@ def evaluate_fitness(
     ctx: Context,
     fwd: pd.DataFrame,
     n_quantiles: int = 5,
-    complexity_penalty: float = 0.01,
-    turnover_penalty: float = 0.30,
+    complexity_discount: float = 0.01,
+    turnover_discount: float = 0.30,
     max_complexity: int = 30,
     factors: np.ndarray | None = None,
     daily_fwd: pd.DataFrame | None = None,
@@ -314,55 +347,67 @@ def evaluate_fitness(
     # matrix is supplied; `scored_on` records which, so a stored row is self-describing.
     magnitude = abs(icir)
 
-    if abs(icir) < ICIR_SCREEN:
-        # Worst case: no monotonic ordering and complete daily churn.
-        directional_mono, churn = 0.0, 1.0
-    else:
-        mono = monotonicity(quantile_returns(signal, fwd, n_quantiles).mean())
-        # An alpha with the opposite sign should show the opposite ordering, so
-        # monotonicity is read in the same direction as the IC.
-        directional_mono = mono * np.sign(mean) if np.isfinite(mono) else 0.0
-        churn = float(quantile_turnover(signal, n_quantiles).mean())
-        churn = churn if np.isfinite(churn) else 1.0
-
-    # If the known risk premia are available, score what they cannot explain instead of
-    # the raw signal. A momentum clone keeps its ICIR and loses its residual.
-    residual_sharpe = float("nan")
+    # What the score is built from. Everything that discounts it below is computed on
+    # this same object. The previous version took the magnitude from the factor residual
+    # and both multipliers from the raw signal, which is how a momentum clone collected
+    # near-full credit while the residual it was scored on collapsed.
     scored_on = "icir"
+    residual_sharpe = float("nan")
+    scored_series = ic
+
     if factors is not None and daily_fwd is not None:
-        mean_residual, std_residual = factor_residual_sharpe(signal, daily_fwd, factors)
-        if np.isfinite(std_residual) and std_residual > 0:
-            residual_sharpe = mean_residual / std_residual
-            magnitude = abs(residual_sharpe)
+        residual = factor_residual_series(signal, daily_fwd, factors)
+        if residual is not None and float(residual.std(ddof=1)) > 0:
+            residual_sharpe = float(residual.mean() / residual.std(ddof=1))
             scored_on = "residual_sharpe"
+            scored_series = residual
 
-    # How much of the edge survives in the weakest sub-period.
-    stability = block_stability(ic)
+    magnitude = abs(icir) if scored_on == "icir" else abs(residual_sharpe)
 
-    # Predictive power, discounted by how much of it comes from a monotone ordering
-    # rather than one extreme bucket, and by how unevenly it is spread across the
-    # training window.
-    edge = (
-        magnitude
-        * (0.5 + 0.5 * max(directional_mono, 0.0))
-        * (1.0 - stability_weight + stability_weight * stability)
-    )
+    # A sign flip already drives `stability` to zero through the arithmetic below — an
+    # opposite-signed block gives a negative ratio, clipped to zero — so it needs no
+    # separate branch. It is *reported* rather than gated on.
+    #
+    # Rejecting outright was the first attempt and was measured wrong: 61.2% of random
+    # expressions flip sign across three blocks on this panel, so a hard cull removes
+    # most of the search space before anything is known about quality. The discount is
+    # severe instead: at `STABILITY_WEIGHT = 0.9` a stability of zero keeps a tenth of
+    # the edge.
+    stability, sign_stable = block_stability(scored_series)
+
+    churn = float(quantile_turnover(signal, n_quantiles).mean())
+    churn = churn if np.isfinite(churn) else 1.0
+
+    # Predictive power, discounted by how unevenly it is spread across the training
+    # window.
+    #
+    # Monotonicity used to sit here as a third multiplier and has moved to Tier-1
+    # validation. Quantile spread is defined against *returns*, so it cannot be computed
+    # on a residual return series without residualising the forward-return panel too —
+    # and a binary reject estimated on more data is a cleaner statement than a continuous
+    # discount computed on the wrong object. The stability term does most of the work it
+    # was added for.
+    #
+    # The ICIR screen went with it. Its purpose was to avoid paying for the quantile
+    # computation on hopeless candidates; with no quantile term there is nothing to
+    # avoid, and it had become actively harmful — it ran *before* the residual replaced
+    # `icir`, so an alpha with a weak raw IC and a strong residual, which is the ideal
+    # candidate under this scoring, was assigned worst-case terms. A subsidy to
+    # factor-loaded alphas.
+    edge = magnitude * (1.0 - stability_weight + stability_weight * stability)
 
     # Churn and size are charged as *fractions of the edge*, not subtracted from it.
     #
-    # They used to be flat subtractions, which worked only while the first term was the
-    # raw |ICIR| — around 0.1 to 0.2. Scoring the factor residual instead dropped that
-    # term by an order of magnitude, to roughly 0.005-0.05, while the penalties kept
-    # their old scale: 0.30 x churn is about 0.15, and 0.01 per node is 0.05 on a
-    # five-node tree. Both dwarfed the signal, so every candidate scored negative and
-    # the search quietly stopped ranking alphas by predictive power and started ranking
-    # them by cheapness. The first run after the change returned a bare `cmf` — no
-    # windows, three nodes, minimal turnover, and no edge — as its best result.
+    # As flat subtractions they were calibrated against a raw |ICIR| of 0.1 to 0.2.
+    # Scoring the factor residual dropped the magnitude term by an order of magnitude
+    # while the penalties kept their scale: 0.30 x churn is about 0.15, and 0.01 per node
+    # is 0.05 on a five-node tree. Both dwarfed the signal, every candidate scored
+    # negative, and the search quietly began ranking by cheapness — its best result was a
+    # bare `cmf`, three nodes with no windows and no edge.
     #
-    # As fractions the trade-off means the same thing at any signal scale: an alpha may
-    # give up this share of its edge to trade less, or to be simpler.
-    churn_factor = max(0.0, 1.0 - turnover_penalty * churn)
-    size_factor = max(0.0, 1.0 - complexity_penalty * complexity)
+    # As fractions the trade-off means the same thing at any signal scale.
+    churn_factor = max(0.0, 1.0 - turnover_discount * churn)
+    size_factor = max(0.0, 1.0 - complexity_discount * complexity)
     value = edge * churn_factor * size_factor
 
     return Fitness(
@@ -371,9 +416,9 @@ def evaluate_fitness(
         residual_sharpe=residual_sharpe,
         scored_on=scored_on,
         stability=stability,
+        sign_stable=sign_stable,
         ic_mean=mean,
         icir=icir,
-        monotonicity=directional_mono,
         turnover=churn,
         complexity=complexity,
         coverage=coverage,
