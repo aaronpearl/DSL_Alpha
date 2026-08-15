@@ -15,6 +15,7 @@ import pytest
 from data.panels_io import PRICE_FIELDS, latest_snapshot, load_context
 from dsl import Context, canonical, parse
 from research import LoopConfig, LoopState, load_checkpoint, save_checkpoint
+from research.runner import run_loop
 from search import evolve, split_context
 from search.parallel import ParallelEvaluator
 
@@ -300,3 +301,99 @@ def test_every_config_field_that_changes_a_run_is_reachable_from_the_cli():
     ).stdout
     for name in ("crowding_prior", "seed_catalogue", "raw-ic", "random-fraction"):
         assert name.replace("_", "-") in help_text or name in help_text, name
+
+
+# --- the loop itself ---------------------------------------------------------
+
+
+def _write_snapshot(directory, n_dates: int = 400):
+    """A snapshot on disk, so `run_loop` can be driven without the pinned panels.
+
+    `load_context` reads seven parquet files and derives the rest itself, so a snapshot
+    is cheap to synthesise. Building one here is what lets the loop be tested in CI,
+    which has no pinned data.
+    """
+    from tests.conftest import make_context
+
+    ctx = make_context(seed=0, n_dates=n_dates)
+    directory.mkdir(parents=True, exist_ok=True)
+    for field in PRICE_FIELDS:
+        ctx.panels[field].to_parquet(directory / f"{field}.parquet")
+    ctx.sectors.to_parquet(directory / "sectors.parquet")
+    pd.DataFrame({"vix": ctx.market["vix"]}).to_parquet(directory / "market.parquet")
+    return directory
+
+
+def test_the_loop_runs_end_to_end(tmp_path, caplog):
+    """`run_loop` is what `python -m research` calls, and nothing tested it.
+
+    Five `log.info(..., flush=True)` calls survived the move from `print` to `logging`
+    and raised `TypeError` on every real run. The suite stayed green because no test
+    called this function at all, and because all five sit behind `if verbose`, which
+    defaults off in every other caller. Hence `verbose=True` here: the logging is part
+    of what is being tested, not incidental to it.
+
+    `caplog.set_level(INFO)` is load-bearing for the same reason. `Logger.info` checks
+    `isEnabledFor` before it ever looks at its keyword arguments, so at pytest's default
+    WARNING level a bad kwarg is never evaluated and the call silently succeeds. Run at
+    the level the CLI actually configures, or this test cannot see the bug it exists for.
+    """
+    import logging
+
+    from tests.test_library import TEST_DSN
+
+    caplog.set_level(logging.INFO)
+
+    config = LoopConfig(
+        cycles=1,
+        generations_per_cycle=2,
+        population_size=8,
+        processes=1,
+        crowding_prior_size=0,
+    )
+    # A test DSN always: with `dsn=None` the loop connects to the working library and
+    # writes this run's throwaway alphas into it.
+    state = run_loop(
+        config=config,
+        name="_test",
+        # Named as a date: `_persist` reads the directory name as the snapshot
+        # timestamp, so a non-date name silently downgrades the run to no library.
+        snapshot=_write_snapshot(tmp_path / "2020-01-01"),
+        dsn=TEST_DSN,
+        verbose=True,
+        checkpoint_dir=tmp_path / "checkpoints",
+    )
+
+    assert state.cycle == 1
+    assert state.total_trials > 0, "a cycle that evaluates nothing has not run"
+    checkpoint = tmp_path / "checkpoints" / "_test_state.json"
+    assert checkpoint.exists(), "the cycle did not checkpoint, so it could not resume"
+
+
+def test_no_logging_call_carries_a_print_only_keyword():
+    """The defect above, pinned at the shape that produced it.
+
+    `flush`, `end`, `sep` and `file` are `print` keywords; `Logger.info` rejects all
+    four at runtime and nothing catches it earlier — not ruff, not import, not a test
+    that never reaches the line.
+    """
+    import ast
+    import pathlib
+
+    offenders = []
+    for path in pathlib.Path(".").rglob("*.py"):
+        if any(part in {".venv", ".agents", "__pycache__"} for part in path.parts):
+            continue
+        try:
+            tree = ast.parse(path.read_text())
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"debug", "info", "warning", "error", "exception"}
+                and any(k.arg in {"flush", "end", "sep", "file"} for k in node.keywords)
+            ):
+                offenders.append(f"{path}:{node.lineno}")
+    assert not offenders, f"print-only keywords passed to a logger: {offenders}"

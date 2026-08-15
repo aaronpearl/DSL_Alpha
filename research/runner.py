@@ -290,7 +290,6 @@ def run_loop(
         log.info(
             f"snapshot {snapshot.name}  train {len(train.index)} dates"
             f"  resuming at cycle {state.cycle}",
-            flush=True,
         )
 
     # Each worker holds its own copy of the panel, so the pool's memory is
@@ -396,7 +395,6 @@ def run_loop(
                         f"  restarting: {result.stopped_because} after "
                         f"{result.generations_run} generations; "
                         f"carrying {len(population)} of the best forward",
-                        flush=True,
                     )
             else:
                 population = [ind.expr for ind in result.best[: config.population_size]]
@@ -411,7 +409,6 @@ def run_loop(
                     f"cycle {state.cycle}/{config.cycles} done  "
                     f"tried {result.trials} ({state.total_trials} total)  "
                     f"elapsed {state.elapsed_seconds / 60:.0f}m",
-                    flush=True,
                 )
                 if cycle_best is not None:
                     # This cycle's own result, kept distinct from the running best: a
@@ -419,13 +416,11 @@ def run_loop(
                     # rediscovered it, which is the opposite of what happened.
                     log.info(
                         f"  this cycle : {cycle_best.value:+.4f}  {canonical(cycle_best.expr)}",
-                        flush=True,
                     )
                     log.info(f"  families   : {spread}")
                 marker = "  <- new best" if improved else ""
                 log.info(
                     f"  best ever  : {state.best_value:+.4f}  {state.best_expression}{marker}",
-                    flush=True,
                 )
     return state
 
