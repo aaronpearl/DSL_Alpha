@@ -56,8 +56,11 @@ January and rescored in June would see different inputs from an unpinned source.
 .venv/bin/python -c 'from data.panels import build_panels, save_panels; save_panels(build_panels())'
 ```
 
-Builds aligned `open/high/low/close/volume` panels, the sector map and the market series
-(VIX), then pins them under `data/cache/panels/<as-of-date>/`. Adjustment is computed from
+Builds aligned `open/high/low/close/volume` panels, the sector map and the VIX series,
+then pins them under `data/cache/panels/<as-of-date>/`. Thirty panel features and five
+market series are **derived from these at load time**, so a new feature reaches an
+existing snapshot without a re-ingest — nine in `data/derived.py`, sixteen technical
+indicators in `data/indicators.py`, and the market context in `data/market.py`. Adjustment is computed from
 a forward total-return index built out of dividends and split factors — never the vendor's
 `adjClose`, which is restated. Every later step loads the most recent snapshot, so the
 whole search is reproducible against a fixed input.
@@ -66,22 +69,33 @@ whole search is reproducible against a fixed input.
 
 ```bash
 .venv/bin/python -m research
-.venv/bin/python -m research --cycles 50 --generations 35 --population 350 --patience 15
+.venv/bin/python -m research --cycles 20 --generations 40 --population 600   # a longer run
 ```
 
 | Flag | Default | What it does |
 |---|---|---|
-| `--cycles` | 20 | How many search cycles to run |
-| `--generations` | 10 | Generations per cycle, before convergence checks |
-| `--population` | 120 | Individuals per generation |
+| `--cycles` | 8 | How many search cycles to run |
+| `--generations` | 25 | Generations per cycle, before convergence checks |
+| `--population` | 400 | Individuals per generation |
 | `--patience` | 4 | Generations without improvement before a cycle is declared converged |
 | `--min-diversity` | 0.05 | Population diversity below this also ends a cycle |
-| `--random-fraction` | 0.75 | Share of cycles starting from a fresh random population rather than seeding from the library |
+| `--random-fraction` | 0.75 | Share of cycles starting from a fresh random population rather than seeding |
+| `--crowding-prior` | 50 | Library alphas in the crowding reference set. `0` lets every cycle rediscover what the library already holds |
+| `--no-seed-catalogue` | off | Start seeded cycles blind instead of from the 26 hand-written expressions |
+| `--raw-ic` | off | Score raw IC instead of the residual the known factors cannot explain |
 | `--no-restart` | off | Continue from the converged population instead of restarting |
-| `--processes` | all cores | Worker processes for scoring |
+| `--processes` | free memory | Worker processes. Unset, the pool is sized against *free* RAM, not total |
 | `--name` | `default` | Checkpoint name; keeps concurrent runs apart |
 | `--seed` | 0 | Reproducibility |
-| `--quiet` | off | Suppress per-generation output |
+| `--quiet` | off | Warnings only |
+
+`python -m research --help` is authoritative — the defaults above come from `LoopConfig`
+and the parser reads them from it, so the two cannot drift.
+
+The run prints its memory plan before starting, e.g. `4 workers x 0.58 GB (+1.8x
+transients) + parent = ~4.8 GB of 11.9 GB free`, and re-checks free memory between
+generations: below 1.5 GB it stops the cycle cleanly rather than swapping the machine.
+Progress also goes to `data/cache/logs/<name>.log` with timestamps and levels.
 
 A cycle ends early once it stops learning. The working population is discarded and a fresh
 one generated, while the hall of fame persists to the library — that's how the search
@@ -99,15 +113,27 @@ it finds. Nothing it writes has been tested until you run step 5.
 .venv/bin/python -m library validate --segment holdout  # spends the final reserve
 ```
 
-Runs each stored alpha through every acceptance gate on data the search never loaded:
-out-of-sample IC, deflated Sharpe against the effective trial count, permutation test,
-window sensitivity, walk-forward, Fama-French attribution, and redundancy against what's
-already accepted. Records a verdict for each — including which gate stopped it — plus
-train and out-of-sample metrics, so per-alpha decay is visible.
+Runs each stored alpha through **nine gates** on data the search never loaded: coverage,
+out-of-sample IC, orientation, quantile monotonicity, a permutation test, window
+sensitivity, walk-forward agreement, Fama-French attribution, and redundancy against
+what's already accepted. Records a verdict for each — including which gate stopped it —
+plus train and out-of-sample metrics, so per-alpha decay is visible.
+
+This is **Tier 1**: pool admission, which asks *"is this noise?"*. It deliberately omits
+the deflated Sharpe, because at a bar of ~2.0 annualised that gate asks *"would I trade
+this alpha alone?"* — a question nobody intends to answer yes to about one weak signal,
+and the reason a permissive pool never formed. **Tier 2** (`validation/strategy.py`) asks
+it of the combined net-of-cost forecast instead, together with PBO via combinatorial
+purged cross-validation and the Harvey-Liu-Zhu t > 3.0 hurdle.
+
+Thresholds are calibrated against a null rather than chosen, and recorded in
+`data/reference/thresholds.json` with the null, snapshot, segment and date. The old round
+numbers sat at or below the median of what a random expression scores — the IC gate was
+admitting half of pure noise.
 
 Defaults to the **validation** segment, not the holdout. A holdout keeps its meaning only
 while unexamined, and this command is meant to be re-run; `--segment holdout` is for the
-final check. Other flags: `--horizon` (default 5 days), `--permutations` (default 200),
+final check. Other flags: `--horizon` (default 5 days), `--permutations` (default 1000 — 200 cannot separate p=0.04 from p=0.06),
 `--quiet`.
 
 ### 6. Prune — collapse alphas that restate one another
@@ -148,6 +174,33 @@ make every survivor look more significant than it is.
 Clears the database **and** the run checkpoints together. Clearing one without the other
 doesn't reset anything: the next run resumes mid-cycle and writes the same alphas back.
 
+### Checking the measurement layer
+
+```bash
+.venv/bin/pytest tests/test_reference_alphas.py -q
+```
+
+Six published effects — 12-1 momentum, one-month and one-week reversal, low volatility,
+Amihud illiquidity, volume shock — implemented as DSL expressions and scored end to end,
+plus three controls: a random signal and a misaligned alpha that must be flat, and a
+**leaking canary** built from the forward return that must score overwhelmingly. Without
+that last one, "the reference alphas were flat" and "this harness cannot detect anything"
+are the same observation.
+
+The controls run anywhere; the published effects need the pinned snapshot and skip without
+one. This is the canary for every future change to the data layer — if published alphas
+stop recovering, the problem is the data or the plumbing and no search result means
+anything.
+
+Two more checks have no CLI and are called directly, because both are slow and neither
+belongs in a run:
+
+```python
+from validation.calibration import shuffled_return_null   # recompute a threshold's null
+from search.calibration import random_alpha_null          # the null a search actually faces
+from data.crosscheck import cross_check, sample_tickers   # our closes against Stooq's
+```
+
 ## Development
 
 ```bash
@@ -167,6 +220,8 @@ must never be pointed at the working library — there's a guard test enforcing 
 | `data/cache/tiingo/` | Raw downloaded price history (gitignored) |
 | `data/cache/panels/<date>/` | Pinned panel snapshots the search scores against |
 | `data/cache/research/` | Run checkpoints, one per `--name` |
+| `data/cache/logs/` | Research run logs, one per `--name`, with timestamps and levels |
+| `data/reference/thresholds.json` | Calibrated acceptance thresholds, with the null and date each came from |
 | PostgreSQL `dsl_alpha` | Alpha library: expressions, metrics, verdicts, run history |
 
 Override the database with `DSL_ALPHA_DSN`, and the test database with

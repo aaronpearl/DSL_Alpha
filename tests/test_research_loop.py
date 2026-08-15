@@ -263,3 +263,37 @@ def test_the_factor_matrix_lines_up_with_the_training_dates():
     if matrix is None:
         pytest.skip("no cached factor returns available")
     assert matrix.shape[0] == len(index)
+
+
+def test_the_cli_does_not_shadow_the_config_defaults():
+    """Repeating defaults in argparse meant a change to `LoopConfig` had no effect on
+    anyone running the command: the dataclass said population 400 and the CLI said 120.
+    Same shape as a feature with no caller — the value existed, was correct, and never
+    reached production."""
+    import subprocess
+
+    from research.runner import LoopConfig
+
+    defaults = LoopConfig()
+    text = subprocess.run(
+        [".venv/bin/python", "-m", "research", "--help"], capture_output=True, text=True
+    ).stdout
+    # Generated with ArgumentDefaultsHelpFormatter, so the dataclass values appear
+    # verbatim in the help output.
+    for name, value in (
+        ("--cycles", defaults.cycles),
+        ("--generations", defaults.generations_per_cycle),
+        ("--population", defaults.population_size),
+    ):
+        assert f"default: {value}" in text, f"{name} does not report {value}"
+
+
+def test_every_config_field_that_changes_a_run_is_reachable_from_the_cli():
+    """A field nobody can set is a field nobody uses."""
+    import subprocess
+
+    help_text = subprocess.run(
+        [".venv/bin/python", "-m", "research", "--help"], capture_output=True, text=True
+    ).stdout
+    for name in ("crowding_prior", "seed_catalogue", "raw-ic", "random-fraction"):
+        assert name.replace("_", "-") in help_text or name in help_text, name
