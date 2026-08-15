@@ -271,12 +271,14 @@ def test_the_cli_does_not_shadow_the_config_defaults():
     Same shape as a feature with no caller — the value existed, was correct, and never
     reached production."""
     import subprocess
+    import sys
 
     from research.runner import LoopConfig
 
     defaults = LoopConfig()
+    # `sys.executable`, not a hardcoded path: CI has no `.venv/`.
     text = subprocess.run(
-        [".venv/bin/python", "-m", "research", "--help"], capture_output=True, text=True
+        [sys.executable, "-m", "research", "--help"], capture_output=True, text=True
     ).stdout
     # Generated with ArgumentDefaultsHelpFormatter, so the dataclass values appear
     # verbatim in the help output.
@@ -291,9 +293,10 @@ def test_the_cli_does_not_shadow_the_config_defaults():
 def test_every_config_field_that_changes_a_run_is_reachable_from_the_cli():
     """A field nobody can set is a field nobody uses."""
     import subprocess
+    import sys
 
     help_text = subprocess.run(
-        [".venv/bin/python", "-m", "research", "--help"], capture_output=True, text=True
+        [sys.executable, "-m", "research", "--help"], capture_output=True, text=True
     ).stdout
     for name in ("crowding_prior", "seed_catalogue", "raw-ic", "random-fraction"):
         assert name.replace("_", "-") in help_text or name in help_text, name
