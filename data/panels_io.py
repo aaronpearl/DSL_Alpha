@@ -26,6 +26,7 @@ import pandas as pd
 from dsl import Context
 
 from .derived import with_derived
+from .market import market_context
 from .paths import PANEL_DIR  # noqa: F401
 
 #: Fields pinned on disk. Everything else the DSL can name is derived from these at
@@ -69,25 +70,28 @@ def load_context(
     """Rebuild a Context from a pinned snapshot."""
     snapshot = snapshot or latest_snapshot()
     raw = {f: pd.read_parquet(snapshot / f"{f}.parquet") for f in PRICE_FIELDS}
-    if dtype:
-        # Cast before deriving, not after. Casting afterwards means every intermediate
-        # in `with_derived` is built at float64 first, which doubles peak memory during
-        # load for no benefit — the values are about to be narrowed anyway.
-        raw = {name: frame.astype(dtype) for name, frame in raw.items()}
-    panels = with_derived(raw)
+
+    # Derive at full precision, narrow afterwards. An earlier version narrowed first, to
+    # keep the load peak down, and that silently cost the range-based variance
+    # estimators: they are differences of logs of nearby quantities, so `ln(H/L)` on a
+    # narrow bar leaves few significant digits in float32 and the squared term fewer
+    # still. `derive` now forces float64 internally as well, so the guarantee does not
+    # depend on this caller getting the order right.
+    panels = with_derived(raw, dtype=dtype, exact=EXACT_PANELS)
     if dtype:
         panels = {
             name: frame if name in EXACT_PANELS else frame.astype(dtype)
             for name, frame in panels.items()
         }
-        # `close` is re-read at full precision: it is the only panel used as a level
-        # rather than a shape, and forward returns compound from it.
-        panels["close"] = pd.read_parquet(snapshot / "close.parquet")
     sectors = pd.read_parquet(snapshot / "sectors.parquet")
-    market = pd.read_parquet(snapshot / "market.parquet")
+    # The pinned market frame carries whatever was fetched (VIX); the derived series are
+    # computed from the panels, so a snapshot predating them still gains them.
+    stored = pd.read_parquet(snapshot / "market.parquet")
+    market = {name: stored[name] for name in stored.columns}
+    market.update(market_context(panels["close"]))
     return Context(
         panels=panels,
-        market={c: market[c] for c in market.columns},
+        market=market,
         sectors=sectors,
         min_names_per_sector=min_names_per_sector,
     )

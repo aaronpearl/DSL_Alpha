@@ -146,12 +146,22 @@ backtesting  -> (nothing)
 data         -> dsl
 search       -> backtesting, data, dsl
 validation   -> backtesting, dsl
-ensemble     -> backtesting, dsl
+ensemble     -> backtesting, data, dsl
 library      -> backtesting, data, dsl, search, validation
 research     -> data, dsl, library, search
 ```
 
-> **Test:** an acyclicity test enforces this. It exists; keep it.
+> **Test:** a test asserts this exact edge set, not merely acyclicity. Acyclicity alone
+> is too weak — a `validation -> search` edge introduces no cycle and still inverts the
+> pipeline direction, which is how one slipped in unnoticed.
+
+**Amendment, 2026-08-15.** `ensemble -> data` was added. The ensemble's context features
+and the DSL's market series were two implementations of the same quantities — "cross
+sectional dispersion" computed twice, free to drift apart — which §3's own rule against
+duplicated primitives forbids. Unifying them on `data/market.py` gives the ensemble a
+dependency on `data`, which is a downward edge in the same direction every other layer
+already takes and does not invert the pipeline. The document was incomplete rather than
+the code wrong.
 
 **Ownership rules:**
 

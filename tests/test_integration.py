@@ -170,7 +170,9 @@ ALLOWED = {
     "data": {"dsl"},
     "search": {"backtesting", "data", "dsl"},
     "validation": {"backtesting", "dsl", "data"},
-    "ensemble": {"backtesting", "dsl"},
+    # `data` added 2026-08-15: the ensemble reads its market context from
+    # `data/market.py` rather than computing a second definition of dispersion.
+    "ensemble": {"backtesting", "data", "dsl"},
     "library": {"backtesting", "data", "dsl", "search", "validation"},
     "research": {"data", "dsl", "library", "search"},
 }

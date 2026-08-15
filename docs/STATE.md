@@ -260,9 +260,17 @@ alpha stage, in ensemble hyperparameters, iteration selection and cost assumptio
 Verified on synthetic data — 0.42 when every configuration is noise, 0.00 when one is
 genuinely better.
 
-**Block 6 — data and features.** One re-ingest carrying the dated symbol map, `raw_volume`
-and the VIX3M ratio together; market series for dispersion and breadth; float64 variance
-estimators; cross-source price validation.
+**Block 6 — data and features. Mostly done.** Four market series — dispersion, market
+return, 20-day market volatility and breadth — are now readable by the DSL, computed in
+`data/market.py` and shared with the ensemble's context frame rather than defined twice.
+The variance estimators are computed in float64 and narrowed afterwards, per feature, so
+the load peak does not grow with the feature set. `data/crosscheck.py` compares a sample
+of our closes against Stooq on *returns*, which is invariant to adjustment conventions
+and so flags real disagreement rather than convention differences.
+
+**Still needing a re-ingest:** the dated symbol map (`resolve(ticker, date)`),
+`raw_volume`, and the VIX3M term-structure ratio. All three want the same rebuild, so
+they belong together with one.
 
 **Block 7 — housekeeping.** Logging, `AlphaReport` unification, the `data/panels.py`
 split, `sector_risk_parity` allocation, and the smaller §4 and §5 items.

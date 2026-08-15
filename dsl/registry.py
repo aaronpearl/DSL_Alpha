@@ -282,5 +282,12 @@ FEATURES: dict[str, Type] = {
     "obv_norm": Type.PANEL,
     "trix": Type.PANEL,
     # --- market context ------------------------------------------------------
+    # Computed in `data/market.py`, and shared with the ensemble's context frame rather
+    # than defined twice. The DSL had only `vix` while the ensemble conditioned on four
+    # more, so the combiner could see the regime and the search could not.
     "vix": Type.MARKET,
+    "dispersion": Type.MARKET,
+    "market_return": Type.MARKET,
+    "market_vol20": Type.MARKET,
+    "breadth": Type.MARKET,
 }

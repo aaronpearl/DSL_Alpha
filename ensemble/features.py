@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from backtesting.returns import forward_returns
+from data.market import market_context
 from dsl import Context
 
 
@@ -46,7 +47,15 @@ class DesignMatrix:
 #: tool for conditioning alpha weights on regime — mean reversion pays in a jumpy tape,
 #: momentum in a trending one — and it cannot do that if the only thing it sees is the
 #: alphas themselves.
-CONTEXT_FEATURES = ("vix", "vix_change", "dispersion", "sector_code", "month")
+CONTEXT_FEATURES = (
+    "vix",
+    "vix_change",
+    "dispersion",
+    "market_vol20",
+    "breadth",
+    "sector_code",
+    "month",
+)
 
 
 def context_frame(ctx: Context, index: pd.DatetimeIndex) -> pd.DataFrame:
@@ -59,15 +68,17 @@ def context_frame(ctx: Context, index: pd.DatetimeIndex) -> pd.DataFrame:
     vix = ctx.market.get("vix")
     vix = pd.Series(np.nan, index=index) if vix is None else vix.reindex(index)
 
-    close = ctx.panels["close"]
-    daily = close.pct_change()
+    # The market series come from `data/market.py`, the same code the DSL reads them
+    # from. Computing "cross-sectional dispersion" here as well would be two definitions
+    # that can drift apart — the `correlation_matrix` duplication in a new place.
+    shared = market_context(ctx.panels["close"])
     return pd.DataFrame(
         {
             "vix": vix,
             "vix_change": vix.diff(),
-            # How spread out returns are today. High dispersion is when a
-            # cross-sectional bet has something to bet on.
-            "dispersion": daily.std(axis=1).reindex(index),
+            "dispersion": shared["dispersion"].reindex(index),
+            "market_vol20": shared["market_vol20"].reindex(index),
+            "breadth": shared["breadth"].reindex(index),
             "month": pd.Series(index.month, index=index, dtype=float),
         },
         index=index,
