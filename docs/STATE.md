@@ -70,6 +70,26 @@ the depressed IC statistic, the below-noise thresholds, a fitness term that fabr
 zero returns on 42% of a long-window alpha's history, and five operators the search could
 not reach. A re-run is the first thing Block 3 needs.
 
+**Measured after Blocks 1 and 2**, on a real run of the corrected pipeline
+(2 cycles x 6 generations x 150, seeded, factor-orthogonal scoring):
+
+```
+CONFORMANCE §5 diversity targets, top 20
+  distinct skeletons        13      target >= 8      PASS
+  median pairwise |corr|    0.248   target < 0.5     PASS
+  sign spread               16/4    both present     PASS
+```
+
+All three pass for the first time. The sign spread had been stuck at 20/0 across every
+previous run and had no explanation; it moved once the scoring statistic, the thresholds
+and the reachable operator set were all corrected together. `where` and `gt` now appear in
+the top twenty, which they could not have done at all before Block 1 — the conditional
+operators were unreachable.
+
+Best fitness is positive again (+0.059) rather than the negative values every candidate
+scored while flat penalties dwarfed a residual-scale magnitude term, and population
+diversity held at 0.93-0.95 rather than collapsing.
+
 **The open question is still open.** Whether the pipeline finds nothing because there is
 nothing, or because the measurement is wrong, is not answered by any of this — it is
 answered by Block 3, which scores six published reference alphas end to end. Until that
