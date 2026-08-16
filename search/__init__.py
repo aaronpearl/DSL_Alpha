@@ -1,7 +1,9 @@
 """Genetic search over DSL expression space."""
 
 from .evolve import (
+    DEFAULT_GRAMMAR,
     DEFAULT_SPLIT,
+    GRAMMARS,
     EvolutionResult,
     Individual,
     adaptive_similarity,
@@ -43,6 +45,8 @@ __all__ = [
     "fingerprint",
     "fold_negations",
     "skeleton",
+    "GRAMMARS",
+    "DEFAULT_GRAMMAR",
     "initial_population",
     "mutate",
     "mutate_hoist",
