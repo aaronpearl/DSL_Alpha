@@ -233,6 +233,41 @@ def test_summary_and_report_are_populated(market):
     assert "net Sharpe" in r.report()
 
 
+def test_delisting_returns_are_never_assumed_silently(market):
+    close, volume = market
+    result = run_backtest(oracle_signal(close), close, volume)
+    assert result.delisting_provenance == "not modelled"
+    assert result.summary()["annual_delisting_adjustment"] == 0.0
+
+
+def test_explicit_delisting_returns_require_provenance(market):
+    close, volume = market
+    delistings = pd.DataFrame(0.0, index=close.index, columns=close.columns)
+    with pytest.raises(ValueError, match="provenance"):
+        run_backtest(
+            oracle_signal(close),
+            close,
+            volume,
+            delisting_returns=delistings,
+        )
+
+
+def test_explicit_delisting_adjustment_is_reported(market):
+    close, volume = market
+    signal = neutral_signal(close)
+    delistings = pd.DataFrame(0.0, index=close.index, columns=close.columns)
+    delistings.iloc[100, 0] = -0.5
+    result = run_backtest(
+        signal,
+        close,
+        volume,
+        delisting_returns=delistings,
+        delisting_provenance="CRSP DLRET extract 2026-08-15",
+    )
+    assert result.delisting_provenance.startswith("CRSP")
+    assert result.delisting_adjustment.abs().sum() > 0
+
+
 # --- the risk model ----------------------------------------------------------
 
 

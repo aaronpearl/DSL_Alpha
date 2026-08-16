@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import combinations
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -114,6 +115,7 @@ def probability_of_backtest_overfitting(
     test_blocks: int = DEFAULT_TEST_BLOCKS,
     max_paths: int = DEFAULT_PATHS,
     purge: int = 5,
+    embargo: int = 5,
     seed: int = 0,
 ) -> tuple[float, int]:
     """How often the in-sample best configuration underperforms out of sample.
@@ -126,6 +128,8 @@ def probability_of_backtest_overfitting(
     Returns `(pbo, n_paths)`. A value near 0.5 says the selection carries no information;
     near 0 says the in-sample winner reliably remains a winner.
     """
+    if purge < 0 or embargo < 0:
+        raise ValueError("purge and embargo must be non-negative")
     values = performance.to_numpy(dtype=float)
     n_obs, n_configs = values.shape
     if n_configs < 2 or n_obs < n_blocks * 2:
@@ -135,19 +139,23 @@ def probability_of_backtest_overfitting(
     logits = []
 
     for train, test in combinatorial_splits(n_blocks, test_blocks, max_paths, seed):
-        train_rows = np.concatenate(
-            [np.arange(edges[b], max(edges[b], edges[b + 1] - purge)) for b in train]
-        )
+        train_rows = _purged_partition_rows(edges, train, test, purge, embargo)
         test_rows = np.concatenate([np.arange(edges[b], edges[b + 1]) for b in test])
         if train_rows.size < 30 or test_rows.size < 30:
             continue
 
-        in_sample = np.nanmean(values[train_rows], axis=0) / (
-            np.nanstd(values[train_rows], axis=0, ddof=1) + 1e-12
+        with np.errstate(invalid="ignore", divide="ignore"):
+            in_sample = np.nanmean(values[train_rows], axis=0) / (
+                np.nanstd(values[train_rows], axis=0, ddof=1) + 1e-12
+            )
+            out_sample = np.nanmean(values[test_rows], axis=0) / (
+                np.nanstd(values[test_rows], axis=0, ddof=1) + 1e-12
+            )
+        enough = (np.isfinite(values[train_rows]).sum(axis=0) >= 30) & (
+            np.isfinite(values[test_rows]).sum(axis=0) >= 30
         )
-        out_sample = np.nanmean(values[test_rows], axis=0) / (
-            np.nanstd(values[test_rows], axis=0, ddof=1) + 1e-12
-        )
+        in_sample[~enough] = np.nan
+        out_sample[~enough] = np.nan
         if not np.isfinite(in_sample).any() or not np.isfinite(out_sample).any():
             continue
 
@@ -163,6 +171,24 @@ def probability_of_backtest_overfitting(
     if not logits:
         return float("nan"), 0
     return float(np.mean(np.array(logits) <= 0)), len(logits)
+
+
+def _purged_partition_rows(
+    edges: np.ndarray,
+    train_blocks: tuple[int, ...],
+    test_blocks: tuple[int, ...],
+    purge: int,
+    embargo: int,
+) -> np.ndarray:
+    """Training rows whose labels cannot overlap or trail any held-out block."""
+    n_obs = int(edges[-1])
+    allowed = np.zeros(n_obs, dtype=bool)
+    for block in train_blocks:
+        allowed[edges[block] : edges[block + 1]] = True
+    for block in test_blocks:
+        start, stop = int(edges[block]), int(edges[block + 1])
+        allowed[max(0, start - purge) : min(n_obs, stop + embargo)] = False
+    return np.flatnonzero(allowed)
 
 
 def assess_strategy(
@@ -194,8 +220,8 @@ def assess_strategy(
         observed_sr=verdict.net_sharpe / np.sqrt(252),
         n_trials=max(n_configurations, 1),
         n_obs=len(net),
-        skew=float(net.skew()),
-        kurtosis=float(net.kurtosis() + 3.0),
+        skew=float(cast(Any, net.skew())),
+        kurtosis=float(cast(Any, net.kurtosis())) + 3.0,
         trial_sr_std=trial_sr_std,
     )
     if not np.isfinite(verdict.deflated_sharpe) or verdict.deflated_sharpe < t.min_deflated_sharpe:

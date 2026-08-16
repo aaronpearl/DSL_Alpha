@@ -49,7 +49,7 @@ def screen_correlation(
     if not finite:
         return RedundancyReport(max_correlation=0.0)
 
-    closest = max(finite, key=finite.get)
+    closest = max(finite, key=lambda name: finite[name])
     worst = finite[closest]
     return RedundancyReport(
         max_correlation=float(worst), closest=closest, redundant=worst >= threshold

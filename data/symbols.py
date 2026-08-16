@@ -17,6 +17,7 @@ company's prices is not.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import pandas as pd
@@ -36,7 +37,9 @@ def load_symbol_map() -> dict[str, str]:
         return {}
     df = pd.read_csv(SYMBOL_MAP, dtype=str).fillna("")
     return {
-        row.ticker: row.tiingo_symbol for row in df.itertuples() if row.ticker and row.tiingo_symbol
+        str(row["ticker"]): str(row["tiingo_symbol"])
+        for _, row in df.iterrows()
+        if row["ticker"] and row["tiingo_symbol"]
     }
 
 
@@ -46,6 +49,6 @@ def resolve(ticker: str, overrides: dict[str, str] | None = None) -> str:
     return overrides.get(ticker) or normalize_separator(ticker)
 
 
-def resolve_all(tickers, overrides: dict[str, str] | None = None) -> dict[str, str]:
+def resolve_all(tickers: Iterable[str], overrides: dict[str, str] | None = None) -> dict[str, str]:
     overrides = load_symbol_map() if overrides is None else overrides
     return {t: resolve(t, overrides) for t in tickers}

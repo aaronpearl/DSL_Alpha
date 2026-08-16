@@ -47,7 +47,11 @@ DERIVED_FEATURES = (
 def _log_ratio(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:
     """log(a / b), with non-positive prices treated as missing rather than as -inf."""
     ratio = a / b
-    return np.log(ratio.where(ratio > 0))
+    return pd.DataFrame(
+        np.log(ratio.where(ratio > 0).to_numpy(dtype=float)),
+        index=ratio.index,
+        columns=ratio.columns,
+    )
 
 
 def derive(panels: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
@@ -136,6 +140,6 @@ def with_derived(
     out = dict(panels)
     for produced in (derive(panels), compute_indicators(panels)):
         for name, frame in produced.items():
-            out[name] = frame if (not dtype or name in exact) else frame.astype(dtype)
+            out[name] = frame if (not dtype or name in exact) else frame.astype(np.dtype(dtype))
             del frame
     return out

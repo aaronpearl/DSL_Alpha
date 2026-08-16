@@ -22,14 +22,27 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
+import numpy as np
 import pandas as pd
 import psycopg
 from psycopg.rows import dict_row
 
+from dsl import Expr
+
+if TYPE_CHECKING:
+    from search.evolve import EvolutionResult
+    from validation.pipeline import Verdict
+
+DBRow = dict[str, Any]
+Connection = psycopg.Connection[DBRow]
+
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+MIGRATIONS_PATH = Path(__file__).parent / "migrations"
 DEFAULT_DSN = os.environ.get("DSL_ALPHA_DSN", "postgresql:///dsl_alpha")
 
 
@@ -37,15 +50,92 @@ class LibraryError(Exception):
     """The library could not be reached or written."""
 
 
-def connect(dsn: str = DEFAULT_DSN) -> psycopg.Connection:
+def connect(dsn: str = DEFAULT_DSN) -> Connection:
     try:
-        return psycopg.connect(dsn, row_factory=dict_row, autocommit=False)
+        return cast(Connection, psycopg.connect(dsn, row_factory=dict_row, autocommit=False))
     except psycopg.Error as exc:
-        raise LibraryError(f"cannot connect to {dsn}: {exc}") from exc
+        raise LibraryError(
+            f"cannot connect to {_redact_dsn(dsn)}: {_redact_dsn(str(exc))}"
+        ) from exc
 
 
-def create_schema(conn: psycopg.Connection) -> None:
-    conn.execute(SCHEMA_PATH.read_text())
+def _redact_dsn(dsn: str) -> str:
+    """Remove credentials before a connection string reaches an exception or log."""
+    redacted = re.sub(r"(://[^:/@\s]+:)[^@\s]+@", r"\1***@", dsn)
+    redacted = re.sub(r"(?i)(password\s*=\s*)[^\s]+", r"\1***", redacted)
+    return redacted
+
+
+def create_schema(conn: Connection) -> None:
+    """Create the baseline schema and apply every ordered migration exactly once."""
+    try:
+        conn.execute(SCHEMA_PATH.read_text())
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migration (
+                version INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        applied = {row["version"] for row in conn.execute("SELECT version FROM schema_migration")}
+        for path in sorted(MIGRATIONS_PATH.glob("[0-9][0-9][0-9]_*.sql")):
+            version = int(path.name.split("_", 1)[0])
+            if version in applied:
+                continue
+            conn.execute(path.read_text())
+            conn.execute(
+                "INSERT INTO schema_migration (version, name) VALUES (%s, %s)",
+                (version, path.name),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def schema_version(conn: Connection) -> int:
+    row = conn.execute(
+        "SELECT coalesce(max(version), 0) AS version FROM schema_migration"
+    ).fetchone()
+    if row is None:
+        raise LibraryError("schema version query returned no row")
+    return int(row["version"])
+
+
+def required_schema_version() -> int:
+    """Latest migration tracked by this checkout, without touching the database."""
+    versions = [int(path.name.split("_", 1)[0]) for path in MIGRATIONS_PATH.glob("[0-9]*.sql")]
+    return max(versions, default=0)
+
+
+def require_current_schema(conn: Connection) -> int:
+    """Fail closed when the application role sees an old schema."""
+    actual = schema_version(conn)
+    required = required_schema_version()
+    if actual != required:
+        raise LibraryError(
+            f"database schema is version {actual}, expected {required}; "
+            "run `python -m library migrate` with the migration-owner role"
+        )
+    return actual
+
+
+def claim_holdout(conn: Connection, snapshot_id: int, purpose: str) -> None:
+    """Claim a snapshot's holdout exactly once, atomically across concurrent callers."""
+    row = conn.execute(
+        """
+        INSERT INTO holdout_access (snapshot_id, status, purpose)
+        VALUES (%s, 'claimed', %s)
+        ON CONFLICT (snapshot_id) DO NOTHING
+        RETURNING snapshot_id
+        """,
+        (snapshot_id, purpose),
+    ).fetchone()
+    if row is None:
+        conn.rollback()
+        raise LibraryError(f"holdout for snapshot {snapshot_id} has already been accessed")
     conn.commit()
 
 
@@ -61,9 +151,11 @@ def panel_fingerprint(panels: dict[str, pd.DataFrame]) -> str:
     for name in sorted(panels):
         frame = panels[name]
         digest.update(name.encode())
-        digest.update(pd.util.hash_pandas_object(frame.index).values.tobytes())
+        digest.update(np.asarray(pd.util.hash_pandas_object(frame.index).values).tobytes())
         digest.update(",".join(map(str, frame.columns)).encode())
-        digest.update(pd.util.hash_pandas_object(frame.stack(future_stack=True)).values.tobytes())
+        digest.update(
+            np.asarray(pd.util.hash_pandas_object(frame.stack(future_stack=True)).values).tobytes()
+        )
     return digest.hexdigest()
 
 
@@ -75,16 +167,28 @@ class SnapshotRef:
 
 
 def record_snapshot(
-    conn: psycopg.Connection, panels: dict[str, pd.DataFrame], as_of: pd.Timestamp
+    conn: Connection,
+    panels: dict[str, pd.DataFrame],
+    as_of: pd.Timestamp,
+    *,
+    manifest_hash: str | None = None,
+    snapshot_schema_version: int | None = None,
 ) -> SnapshotRef:
     """Register a panel version, or return the existing row for identical content."""
     close = panels["close"]
     content_hash = panel_fingerprint(panels)
     row = conn.execute(
         """
-        INSERT INTO data_snapshot (as_of, start_date, end_date, n_dates, n_tickers, content_hash)
-        VALUES (%s, %s, %s, %s, %s, %s)
-        ON CONFLICT (as_of, content_hash) DO UPDATE SET as_of = EXCLUDED.as_of
+        INSERT INTO data_snapshot
+            (as_of, start_date, end_date, n_dates, n_tickers, content_hash,
+             manifest_hash, snapshot_schema_version)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (as_of, content_hash) DO UPDATE SET
+            as_of = EXCLUDED.as_of,
+            manifest_hash = coalesce(EXCLUDED.manifest_hash, data_snapshot.manifest_hash),
+            snapshot_schema_version = coalesce(
+                EXCLUDED.snapshot_schema_version, data_snapshot.snapshot_schema_version
+            )
         RETURNING snapshot_id, as_of, content_hash
         """,
         (
@@ -94,13 +198,17 @@ def record_snapshot(
             len(close.index),
             len(close.columns),
             content_hash,
+            manifest_hash,
+            snapshot_schema_version,
         ),
     ).fetchone()
     conn.commit()
+    if row is None:
+        raise LibraryError("snapshot insert returned no row")
     return SnapshotRef(row["snapshot_id"], pd.Timestamp(row["as_of"]), row["content_hash"])
 
 
-def record_alpha(conn: psycopg.Connection, expr) -> str:
+def record_alpha(conn: Connection, expr: Expr) -> str:
     """Insert an alpha if new; return its hash either way."""
     from dsl import canonical, expr_hash, max_lookback, size
 
@@ -117,24 +225,31 @@ def record_alpha(conn: psycopg.Connection, expr) -> str:
 
 
 def record_search_run(
-    conn: psycopg.Connection,
+    conn: Connection,
     snapshot: SnapshotRef,
-    result,
+    result: EvolutionResult,
     train_index: pd.DatetimeIndex,
     seed: int,
     generations: int,
     population: int,
-    config: dict | None = None,
+    config: dict[str, Any] | None = None,
+    factor_data_hash: str | None = None,
+    code_version: str | None = None,
+    fitness_version: int | None = None,
+    status: str = "complete",
 ) -> int:
     """Persist a search run and every candidate it kept."""
     import json
 
+    if fitness_version is None:
+        raise LibraryError("fitness_version is required for every search run")
     run = conn.execute(
         """
         INSERT INTO search_run
             (snapshot_id, seed, generations, population, distinct_trials,
-             train_start, train_end, config)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+             train_start, train_end, config, factor_data_hash, code_version,
+             fitness_version, status)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'running')
         RETURNING run_id
         """,
         (
@@ -146,42 +261,72 @@ def record_search_run(
             train_index.min().date(),
             train_index.max().date(),
             json.dumps(config or {}),
+            factor_data_hash,
+            code_version,
+            fitness_version,
         ),
     ).fetchone()
+    if run is None:
+        raise LibraryError("search run insert returned no row")
     run_id = run["run_id"]
-
-    for individual in result.best:
-        alpha_hash = record_alpha(conn, individual.expr)
-        f = individual.fitness
+    conn.commit()  # Keep an observable running row if the process is interrupted.
+    try:
+        for individual in result.best:
+            alpha_hash = record_alpha(conn, individual.expr)
+            f = individual.fitness
+            conn.execute(
+                """
+                INSERT INTO search_result
+                    (run_id, alpha_hash, fitness, ic_mean, icir, monotonicity, turnover,
+                     residual_sharpe, scored_on, fitness_version, stability, sign_stable)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (run_id, alpha_hash) DO NOTHING
+                """,
+                (
+                    run_id,
+                    alpha_hash,
+                    _f(f.value),
+                    _f(f.ic_mean),
+                    _f(f.icir),
+                    _f(f.monotonicity),
+                    _f(f.turnover),
+                    _f(f.residual_sharpe),
+                    f.scored_on,
+                    f.fitness_version,
+                    _f(f.stability),
+                    f.sign_stable,
+                ),
+            )
+        conn.execute(
+            "UPDATE search_run SET status = %s, finished_at = now() WHERE run_id = %s",
+            (status, run_id),
+        )
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
         conn.execute(
             """
-            INSERT INTO search_result
-                (run_id, alpha_hash, fitness, ic_mean, icir, monotonicity, turnover)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (run_id, alpha_hash) DO NOTHING
+            UPDATE search_run
+            SET status = 'failed', finished_at = now(), error = %s
+            WHERE run_id = %s
             """,
-            (
-                run_id,
-                alpha_hash,
-                _f(f.value),
-                _f(f.ic_mean),
-                _f(f.icir),
-                _f(f.monotonicity),
-                _f(f.turnover),
-            ),
+            (type(exc).__name__, run_id),
         )
-    conn.commit()
+        conn.commit()
+        raise
     return run_id
 
 
 def record_evaluation(
-    conn: psycopg.Connection,
+    conn: Connection,
     alpha_hash: str,
     snapshot: SnapshotRef,
     segment: str,
     horizon: int,
     index: pd.DatetimeIndex,
-    metrics: dict,
+    metrics: dict[str, Any],
+    *,
+    commit: bool = True,
 ) -> None:
     """Store one alpha's metrics on one segment of one snapshot."""
     if segment not in ("train", "validation", "holdout"):
@@ -190,13 +335,14 @@ def record_evaluation(
         """
         INSERT INTO evaluation
             (alpha_hash, snapshot_id, segment, horizon, start_date, end_date,
-             ic_mean, icir, ic_tstat, spread_sharpe, turnover, coverage, n_dates)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             ic_mean, icir, ic_tstat, spread_sharpe, turnover, coverage, n_dates,
+             ic_universe)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id, segment, horizon) DO UPDATE SET
             ic_mean = EXCLUDED.ic_mean, icir = EXCLUDED.icir,
             ic_tstat = EXCLUDED.ic_tstat, spread_sharpe = EXCLUDED.spread_sharpe,
             turnover = EXCLUDED.turnover, coverage = EXCLUDED.coverage,
-            n_dates = EXCLUDED.n_dates
+            n_dates = EXCLUDED.n_dates, ic_universe = EXCLUDED.ic_universe
         """,
         (
             alpha_hash,
@@ -212,20 +358,28 @@ def record_evaluation(
             _f(metrics.get("turnover")),
             _f(metrics.get("coverage")),
             _i(metrics.get("n_dates")),
+            _f(metrics.get("ic_universe")),
         ),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def record_verdict(
-    conn: psycopg.Connection,
-    verdict,
+    conn: Connection,
+    verdict: Verdict,
     snapshot: SnapshotRef,
     n_trials: int,
     run_id: int | None = None,
+    *,
+    segment: str = "validation",
+    commit: bool = True,
 ) -> None:
     """Store an acceptance decision, including the gate that stopped it."""
     from dsl import parse
+
+    if segment not in ("validation", "holdout"):
+        raise LibraryError(f"unknown verdict segment {segment!r}")
 
     alpha_hash = record_alpha(conn, parse(verdict.expression))
     attribution = verdict.attribution
@@ -234,14 +388,14 @@ def record_verdict(
     conn.execute(
         """
         INSERT INTO verdict
-            (alpha_hash, snapshot_id, run_id, accepted, rejected_by, n_trials, oos_icir,
+            (alpha_hash, snapshot_id, segment, run_id, accepted, rejected_by, n_trials, oos_icir,
              deflated_sharpe, permutation_p, alpha_tstat, factor_r2, dominant_factor,
              max_correlation, notes, window_retention, window_sign_agreement,
              walk_forward_agreement, spread_sharpe, n_trials_charged,
-             orientation, sign_agrees, walk_forward_decay)
+             orientation, sign_agrees, walk_forward_decay, monotonicity)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s)
-        ON CONFLICT (alpha_hash, snapshot_id) DO UPDATE SET
+                %s, %s, %s, %s, %s)
+        ON CONFLICT (alpha_hash, snapshot_id, segment) DO UPDATE SET
             accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
             n_trials = EXCLUDED.n_trials,
             oos_icir = EXCLUDED.oos_icir, deflated_sharpe = EXCLUDED.deflated_sharpe,
@@ -254,11 +408,13 @@ def record_verdict(
             spread_sharpe = EXCLUDED.spread_sharpe,
             n_trials_charged = EXCLUDED.n_trials_charged,
             orientation = EXCLUDED.orientation, sign_agrees = EXCLUDED.sign_agrees,
-            walk_forward_decay = EXCLUDED.walk_forward_decay
+            walk_forward_decay = EXCLUDED.walk_forward_decay,
+            monotonicity = EXCLUDED.monotonicity
         """,
         (
             alpha_hash,
             snapshot.snapshot_id,
+            segment,
             run_id,
             verdict.accepted,
             verdict.rejected_by,
@@ -279,12 +435,14 @@ def record_verdict(
             _f(getattr(verdict, "orientation", None)),
             getattr(verdict, "sign_agrees", None),
             _f(getattr(verdict, "walk_forward_decay", None)),
+            _f(getattr(verdict, "monotonicity", None)),
         ),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
-def accepted_alphas(conn: psycopg.Connection, snapshot_id: int | None = None) -> pd.DataFrame:
+def accepted_alphas(conn: Connection, snapshot_id: int | None = None) -> pd.DataFrame:
     """Every alpha the pipeline has accepted, most recent first."""
     sql = """
         SELECT a.alpha_hash, a.expression, a.complexity, a.lookback,
@@ -293,14 +451,14 @@ def accepted_alphas(conn: psycopg.Connection, snapshot_id: int | None = None) ->
         FROM verdict v JOIN alpha a USING (alpha_hash)
         WHERE v.accepted
     """
-    params: tuple = ()
+    params: tuple[object, ...] = ()
     if snapshot_id is not None:
         sql += " AND v.snapshot_id = %s"
         params = (snapshot_id,)
     return pd.DataFrame(conn.execute(sql + " ORDER BY v.created_at DESC", params).fetchall())
 
 
-def rejection_summary(conn: psycopg.Connection) -> pd.DataFrame:
+def rejection_summary(conn: Connection) -> pd.DataFrame:
     """Which gate is doing the work — the reason rejections are kept at all."""
     return pd.DataFrame(
         conn.execute(
@@ -313,7 +471,7 @@ def rejection_summary(conn: psycopg.Connection) -> pd.DataFrame:
     )
 
 
-def _f(value) -> float | None:
+def _f(value: Any) -> float | None:
     """NaN is absent, not a number — SQL should see NULL."""
     if value is None:
         return None
@@ -321,5 +479,5 @@ def _f(value) -> float | None:
     return None if value != value or value in (float("inf"), float("-inf")) else value
 
 
-def _i(value) -> int | None:
+def _i(value: Any) -> int | None:
     return None if value is None or value != value else int(value)

@@ -1,0 +1,11 @@
+-r requirements-runtime.txt
+pytest>=9,<10
+pytest-cov>=6,<8
+hypothesis>=6,<7
+ruff==0.16.2
+mypy>=1.18,<2
+pandas-stubs>=2.3
+pip-audit>=2.9,<3
+pip-tools>=7.5,<8
+bandit>=1.8,<2
+detect-secrets>=1.5,<2

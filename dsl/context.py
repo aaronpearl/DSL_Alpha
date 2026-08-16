@@ -14,6 +14,7 @@ encode today's classification into every past cross-section, which is look-ahead
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -45,8 +46,12 @@ class Context:
     _sector_masks: dict[object, pd.DataFrame] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
-    _mask_arrays: tuple = field(default_factory=tuple, init=False, repr=False, compare=False)
-    _mask_columns: tuple = field(default_factory=tuple, init=False, repr=False, compare=False)
+    _mask_arrays: tuple[np.ndarray, ...] = field(
+        default_factory=tuple, init=False, repr=False, compare=False
+    )
+    _mask_columns: tuple[np.ndarray, ...] = field(
+        default_factory=tuple, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         if not self.panels:
@@ -54,6 +59,8 @@ class Context:
 
         reference_name, reference = next(iter(self.panels.items()))
         index, columns = reference.index, reference.columns
+        if not isinstance(index, pd.DatetimeIndex):
+            raise ContextError("panel index must be a DatetimeIndex")
         if not index.is_monotonic_increasing:
             raise ContextError("panel index must be sorted ascending by date")
         if index.has_duplicates:
@@ -98,8 +105,8 @@ class Context:
         )
 
     @property
-    def index(self) -> pd.Index:
-        return next(iter(self.panels.values())).index
+    def index(self) -> pd.DatetimeIndex:
+        return cast(pd.DatetimeIndex, next(iter(self.panels.values())).index)
 
     @property
     def columns(self) -> pd.Index:
@@ -110,12 +117,12 @@ class Context:
         return self._sector_masks
 
     @property
-    def sector_slices(self) -> tuple:
+    def sector_slices(self) -> tuple[tuple[np.ndarray, np.ndarray], ...]:
         """(mask, column indices) per sector, for reductions that rank."""
         return tuple(zip(self._mask_arrays, self._mask_columns, strict=True))
 
     @property
-    def sector_mask_arrays(self) -> tuple:
+    def sector_mask_arrays(self) -> tuple[np.ndarray, ...]:
         """Sector masks as raw boolean arrays.
 
         Cross-sectional operators run over these rather than the frames: masking a

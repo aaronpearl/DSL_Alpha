@@ -17,6 +17,7 @@ exactly the same harness.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -92,7 +93,7 @@ def lightgbm_available() -> bool:
     return True
 
 
-def default_model(seed: int = 0, backend: str = "sklearn", **kwargs):
+def default_model(seed: int = 0, backend: str = "sklearn", **kwargs: Any) -> Any:
     """Deliberately small trees and heavy regularisation.
 
     The signal-to-noise ratio in cross-sectional equity prediction is low enough that an
@@ -153,7 +154,7 @@ def cross_validate(
     label_horizon: int = 5,
     embargo: int = DEFAULT_EMBARGO,
     seed: int = 0,
-    model_kwargs: dict | None = None,
+    model_kwargs: dict[str, Any] | None = None,
     weight_tails: bool = True,
 ) -> tuple[list[float], list[int]]:
     """Score the ensemble with purged, embargoed, contiguous folds.
@@ -279,7 +280,7 @@ def fit_ensemble(
     n_splits: int = 5,
     embargo: int = DEFAULT_EMBARGO,
     seed: int = 0,
-    model_kwargs: dict | None = None,
+    model_kwargs: dict[str, Any] | None = None,
     compute_importances: bool = True,
 ) -> EnsembleResult:
     """Fit the combiner on one segment, scoring it with purged folds first."""

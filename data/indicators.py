@@ -114,7 +114,9 @@ def macd_normalised(close: pd.DataFrame, fast: int = 12, slow: int = 26) -> pd.D
     return (ema(fast) - ema(slow)) / close.where(close > 0)
 
 
-def bollinger(close: pd.DataFrame, period: int = 20, n_std: float = 2.0):
+def bollinger(
+    close: pd.DataFrame, period: int = 20, n_std: float = 2.0
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Position within the bands, and band width. Both already scale-free."""
     middle = close.rolling(period, min_periods=period).mean()
     sigma = close.rolling(period, min_periods=period).std(ddof=0)
@@ -254,7 +256,9 @@ def obv_normalised(close: pd.DataFrame, volume: pd.DataFrame, period: int = 20) 
     it has been listed, so ranking it across names would rank size. What carries
     information is the recent change relative to the volume that produced it.
     """
-    direction = np.sign(close.diff())
+    direction = pd.DataFrame(
+        np.sign(close.diff().to_numpy(dtype=float)), index=close.index, columns=close.columns
+    )
     obv = (direction * volume).fillna(0.0).cumsum()
     turnover = volume.rolling(period, min_periods=period).sum()
     return obv.diff(period) / turnover.where(turnover > 0)

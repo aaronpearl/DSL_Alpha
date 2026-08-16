@@ -47,7 +47,9 @@ expression can reference its own prediction target.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from .types import ReturnRule, Type
 
@@ -102,7 +104,12 @@ class Signature:
         return self.is_linear or self.is_idempotent or self.is_involution
 
 
-def _sig(name: str, arg_types, returns, **kw) -> Signature:
+def _sig(
+    name: str,
+    arg_types: Iterable[frozenset[Type]],
+    returns: Type | ReturnRule,
+    **kw: Any,
+) -> Signature:
     return Signature(name=name, arg_types=tuple(arg_types), returns=returns, **kw)
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from validation.strategy import (
     HLZ_TSTAT,
@@ -65,6 +66,24 @@ def test_pbo_needs_more_than_one_configuration():
     single = pd.DataFrame({"only": np.random.default_rng(0).normal(0, 0.01, len(INDEX))})
     pbo, paths = probability_of_backtest_overfitting(single)
     assert np.isnan(pbo) and paths == 0
+
+
+def test_cpcv_purges_before_and_embargoes_after_every_test_block():
+    from validation.strategy import _purged_partition_rows
+
+    edges = np.arange(0, 101, 10)
+    test = (2, 7)
+    train = tuple(block for block in range(10) if block not in test)
+    rows = _purged_partition_rows(edges, train, test, purge=3, embargo=4)
+    forbidden = set(range(17, 34)) | set(range(67, 84))
+    assert not (set(rows) & forbidden)
+    assert 16 in rows and 34 in rows and 66 in rows and 84 in rows
+
+
+def test_pbo_rejects_negative_boundary_controls():
+    frame = pd.DataFrame({"a": np.arange(100), "b": np.arange(100)[::-1]})
+    with pytest.raises(ValueError, match="non-negative"):
+        probability_of_backtest_overfitting(frame, n_blocks=4, purge=-1)
 
 
 # --- the tier as a whole ------------------------------------------------------

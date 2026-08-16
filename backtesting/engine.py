@@ -71,6 +71,8 @@ class BacktestResult:
     #: more than it can is a capacity problem wearing a performance costume.
     turnover_cap_binding: float = float("nan")
     concentration: dict[str, float] = field(default_factory=dict)
+    delisting_adjustment: pd.Series = field(default_factory=pd.Series)
+    delisting_provenance: str = "not modelled"
 
     def summary(self) -> dict[str, float]:
         net, gross = self.returns.dropna(), self.gross_returns.dropna()
@@ -88,6 +90,11 @@ class BacktestResult:
             else float("nan"),
             "beta": self.beta,
             "turnover_cap_binding": self.turnover_cap_binding,
+            "annual_delisting_adjustment": float(
+                self.delisting_adjustment.dropna().mean() * TRADING_DAYS
+            )
+            if len(self.delisting_adjustment.dropna())
+            else 0.0,
             **self.concentration,
         }
 
@@ -103,7 +110,8 @@ class BacktestResult:
             f"  capacity ~${s['median_capacity'] / 1e6:,.0f}m   over {s['n_days']:.0f} days\n"
             f"  beta {s['beta']:+.2f}{alarm}"
             f"   effective names {s.get('effective_names', float('nan')):.0f}"
-            f"   turnover cap bound {s['turnover_cap_binding']:.0%} of days"
+            f"   turnover cap bound {s['turnover_cap_binding']:.0%} of days\n"
+            f"  delistings: {self.delisting_provenance}"
         )
 
 
@@ -162,6 +170,8 @@ def run_backtest(
     gap: int = EXECUTION_GAP,
     sectors: pd.DataFrame | None = None,
     variance: pd.DataFrame | None = None,
+    delisting_returns: pd.DataFrame | None = None,
+    delisting_provenance: str | None = None,
 ) -> BacktestResult:
     """Simulate trading a forecast, with costs.
 
@@ -178,21 +188,38 @@ def run_backtest(
     if config.sector_risk_parity and sectors is not None:
         targets = sector_risk_parity(targets, sectors, volatility)
     daily_return = close.pct_change().shift(-(gap + 1))  # earned from t+gap to t+gap+1
+    if delisting_returns is not None:
+        if not delisting_provenance:
+            raise ValueError("delisting_returns require a non-empty provenance description")
+        if not delisting_returns.index.equals(signal.index) or not delisting_returns.columns.equals(
+            signal.columns
+        ):
+            raise ValueError("delisting_returns must align exactly with the signal")
+        delisting = delisting_returns.fillna(0.0)
+        daily_return = daily_return.add(delisting, fill_value=0.0)
+    else:
+        delisting = pd.DataFrame(0.0, index=signal.index, columns=signal.columns)
     adv = costs.dollar_volume(close, volume)
     if config.enforce_capacity:
         targets = capacity_cap(targets, adv, config.capital, config.max_participation)
 
-    impact_scale = costs.impact_multiplier(volatility).reindex_like(targets)
+    raw_impact_scale = costs.impact_multiplier(volatility)
+    impact_scale = (
+        raw_impact_scale.reindex_like(targets)
+        if isinstance(raw_impact_scale, pd.DataFrame)
+        else raw_impact_scale
+    )
     impact_values = impact_scale.to_numpy() if isinstance(impact_scale, pd.DataFrame) else None
 
     dates = signal.index
     names = signal.columns
     held = np.zeros(len(names))
 
-    gross_rows, cost_rows, turnover_rows, weight_rows = [], [], [], []
+    gross_rows, cost_rows, turnover_rows, weight_rows, delisting_rows = [], [], [], [], []
     target_values = targets.to_numpy()
     return_values = daily_return.to_numpy()
     adv_values = adv.to_numpy()
+    delisting_values = delisting.to_numpy()
 
     for i in range(len(dates)):
         target = np.nan_to_num(target_values[i])
@@ -216,6 +243,7 @@ def run_backtest(
 
         realised = np.nan_to_num(return_values[i])
         gross_rows.append(float(traded @ realised))
+        delisting_rows.append(float(traded @ delisting_values[i]))
         cost_rows.append(float(cost_fraction))
         turnover_rows.append(float(one_way))
         weight_rows.append(traded.copy())
@@ -251,4 +279,8 @@ def run_backtest(
         turnover=turnover_series,
         weights=weights,
         capacity=capacity_estimate(adv, weights),
+        delisting_adjustment=pd.Series(
+            delisting_rows, index=dates, name="delisting_adjustment"
+        ).where(valid),
+        delisting_provenance=delisting_provenance or "not modelled",
     )

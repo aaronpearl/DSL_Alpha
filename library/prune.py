@@ -23,6 +23,7 @@ the ensemble while keeping the count honest.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -31,6 +32,7 @@ from backtesting.metrics import alpha_correlation
 from dsl import Context, evaluate_alpha, parse
 
 from .progress import Progress
+from .store import Connection
 
 #: Above this absolute rank correlation, two alphas are the same idea.
 DEFAULT_THRESHOLD = 0.8
@@ -54,12 +56,12 @@ class PruneReport:
         )
 
 
-def ensure_column(conn) -> None:
+def ensure_column(conn: Connection) -> None:
     conn.execute(ADD_COLUMN)
     conn.commit()
 
 
-def candidates(conn, limit: int = 500) -> pd.DataFrame:
+def candidates(conn: Connection, limit: int = 500) -> pd.DataFrame:
     """Live alphas, best first. Already-superseded ones are not reconsidered."""
     return pd.DataFrame(
         conn.execute(
@@ -84,7 +86,7 @@ def candidates(conn, limit: int = 500) -> pd.DataFrame:
 
 
 def prune_correlated(
-    conn,
+    conn: Connection,
     ctx: Context,
     threshold: float = DEFAULT_THRESHOLD,
     limit: int = 500,
@@ -103,7 +105,7 @@ def prune_correlated(
         return PruneReport(pairs=pd.DataFrame())
 
     kept: list[tuple[str, pd.DataFrame]] = []
-    superseded: list[dict] = []
+    superseded: list[dict[str, Any]] = []
     # Each candidate is evaluated against the whole panel and compared with everything
     # kept so far, so this is slow enough to be worth reporting on.
     bar = Progress(len(frame), label="pruning") if show_progress else None
@@ -112,7 +114,8 @@ def prune_correlated(
         if bar is not None:
             bar.update(position, f"kept {len(kept)}, superseded {len(superseded)}")
         try:
-            signal = evaluate_alpha(parse(row.expression), ctx)
+            expression = str(row.expression)
+            signal = evaluate_alpha(parse(expression), ctx)
         except Exception:  # noqa: BLE001 - an unevaluable alpha is left alone
             continue
 
@@ -124,12 +127,12 @@ def prune_correlated(
                 break
 
         if clash is None:
-            kept.append((row.alpha_hash, signal))
+            kept.append((str(row.alpha_hash), signal))
         else:
             superseded.append(
                 {
-                    "alpha_hash": row.alpha_hash,
-                    "expression": row.expression,
+                    "alpha_hash": str(row.alpha_hash),
+                    "expression": expression,
                     "superseded_by": clash[0],
                     "correlation": clash[1],
                 }

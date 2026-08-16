@@ -13,8 +13,13 @@ guarantee is fiction.
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 import requests
@@ -30,6 +35,7 @@ PANEL_DIR = Path(__file__).parent / "cache" / "panels"
 MEMBERSHIP_TABLE = REFERENCE_DIR / "sp500_membership.csv"
 RESTRUCTURE_TABLE = REFERENCE_DIR / "gics_2018_restructure.csv"
 SECTOR_TABLE = REFERENCE_DIR / "sp500_sectors.csv"
+QUARANTINE_TABLE = REFERENCE_DIR / "quarantined_intervals.csv"
 VIX_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
 VIX_CACHE = Path(__file__).parent / "cache" / "vix.csv"
 
@@ -58,6 +64,11 @@ class PanelSet:
     as_of: pd.Timestamp
     #: Intervals excluded because the ticker had been reassigned to another company.
     recycled: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: Dated intervals excluded by an explicit, sourced data-quality decision.
+    quarantined: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: Persisted cross-source evidence. Missing evidence permits inspection but not a
+    #: persistent research run.
+    data_quality_report: dict[str, Any] | None = None
 
     def summary(self) -> pd.DataFrame:
         """Coverage by year, so a data problem is visible before it distorts a search.
@@ -66,11 +77,12 @@ class PanelSet:
         looked at it.
         """
         close = self.panels["close"]
-        by_year = close.notna().sum(axis=1).groupby(close.index.year)
-        sectors = self.sectors.nunique(axis=1).groupby(close.index.year)
+        dates = pd.DatetimeIndex(close.index)
+        by_year = close.notna().sum(axis=1).groupby(dates.year)
+        sectors = self.sectors.nunique(axis=1).groupby(dates.year)
         return pd.DataFrame(
             {
-                "dates": close.notna().any(axis=1).groupby(close.index.year).sum(),
+                "dates": close.notna().any(axis=1).groupby(dates.year).sum(),
                 "mean_names": by_year.mean().round(1),
                 "min_names": by_year.min(),
                 "max_names": by_year.max(),
@@ -92,6 +104,26 @@ def load_membership(path: Path = MEMBERSHIP_TABLE) -> pd.DataFrame:
     if df.empty:
         raise PanelError(f"{path} is empty")
     return df
+
+
+def load_quarantines(path: Path = QUARANTINE_TABLE) -> pd.DataFrame:
+    if not path.exists():
+        return pd.DataFrame(columns=["ticker", "start_date", "end_date", "reason", "source"])
+    return pd.read_csv(path, parse_dates=["start_date", "end_date"])
+
+
+def apply_quarantines(tradeable: pd.DataFrame, quarantines: pd.DataFrame) -> pd.DataFrame:
+    """Blank only the dated interval named by each explicit quarantine row."""
+    out = tradeable.copy()
+    index = pd.DatetimeIndex(out.index)
+    for row in quarantines.itertuples():
+        ticker = str(row.ticker)
+        if ticker not in out.columns:
+            continue
+        start = pd.Timestamp(cast(Any, row.start_date))
+        end = pd.Timestamp(cast(Any, row.end_date)) if pd.notna(row.end_date) else index[-1]
+        out.loc[(index >= start) & (index <= end), ticker] = False
+    return out
 
 
 def load_sectors(path: Path = SECTOR_TABLE) -> pd.Series:
@@ -142,17 +174,19 @@ def sector_frame(
 
     frame = pd.DataFrame({t: sectors.get(t, pd.NA) for t in columns}, index=index, columns=columns)
     for row in restructure.itertuples():
-        if row.ticker not in frame.columns:
+        ticker = str(row.ticker)
+        if ticker not in frame.columns:
             continue
         # Only correct a name we can currently classify. Backfilling an old sector onto
         # a ticker with no reference entry would leave it labelled before the effective
         # date and unknown after it — half-classified, which is worse than unclassified:
         # the early half would silently join a peer group and the late half would not.
-        if frame[row.ticker].isna().all():
+        if frame[ticker].isna().all():
             continue
         # The reference tables record where a name sits *now*, so the correction runs
         # backwards: before the effective date it belonged to the old sector.
-        frame.loc[index < row.effective_date, row.ticker] = row.old_sector
+        effective_date = pd.Timestamp(cast(Any, row.effective_date))
+        frame.loc[index < effective_date, ticker] = str(row.old_sector)
     return frame
 
 
@@ -180,12 +214,40 @@ def membership_mask(
     """True where a ticker was an index member on that date."""
     mask = pd.DataFrame(False, index=index, columns=columns)
     for row in membership.itertuples():
-        if row.ticker not in mask.columns:
+        ticker = str(row.ticker)
+        if ticker not in mask.columns:
             continue
-        end = row.end_date if pd.notna(row.end_date) else index[-1]
-        window = (index >= row.start_date) & (index <= end)
-        mask.loc[window, row.ticker] = True
+        start = pd.Timestamp(cast(Any, row.start_date))
+        end = pd.Timestamp(cast(Any, row.end_date)) if pd.notna(row.end_date) else index[-1]
+        window = (index >= start) & (index <= end)
+        mask.loc[window, ticker] = True
     return mask
+
+
+def symbol_identity_collisions(
+    membership: pd.DataFrame,
+    index: pd.DatetimeIndex,
+    columns: pd.Index,
+    symbols: dict[str, str],
+) -> list[tuple[pd.Timestamp, str, tuple[str, ...]]]:
+    """Dates where two universe tickers resolve to the same vendor history.
+
+    A rename with overlapping membership otherwise creates two columns backed by the
+    same prices and lets one issuer count twice in the cross-section.
+    """
+    active = membership_mask(membership, index, columns)
+    by_symbol: dict[str, list[str]] = {}
+    for ticker in columns:
+        by_symbol.setdefault(symbols[str(ticker)], []).append(str(ticker))
+    collisions = []
+    for symbol, tickers in by_symbol.items():
+        if len(tickers) < 2:
+            continue
+        overlap = active[tickers].sum(axis=1) > 1
+        for date in active.index[overlap]:
+            names = tuple(pd.Index(tickers)[active.loc[date, tickers].to_numpy()])
+            collisions.append((pd.Timestamp(date), symbol, names))
+    return collisions
 
 
 def recycled_intervals(
@@ -207,17 +269,18 @@ def recycled_intervals(
     ordinary IPO or spin-off (Mastercard 2006, Philip Morris 2008) rather than a reuse.
     """
     floor = pd.Timestamp(START_FLOOR) if floor is None else floor
-    suspect = []
+    suspect: list[dict[str, Any]] = []
     for row in membership.itertuples():
-        start = row.start_date
-        if start <= floor or row.ticker not in first_bar:
+        ticker = str(row.ticker)
+        start = pd.Timestamp(cast(Any, row.start_date))
+        if start <= floor or ticker not in first_bar:
             continue
-        begins = first_bar[row.ticker]
-        end = row.end_date if pd.notna(row.end_date) else begins
+        begins = first_bar[ticker]
+        end = pd.Timestamp(cast(Any, row.end_date)) if pd.notna(row.end_date) else begins
         if (begins - start).days > max_start_lag_days and begins <= max(end, begins):
             suspect.append(
                 {
-                    "ticker": row.ticker,
+                    "ticker": ticker,
                     "start_date": start,
                     "end_date": row.end_date,
                     "first_bar": begins,
@@ -297,6 +360,14 @@ def build_panels(
     index = pd.DatetimeIndex(sorted(set().union(*(f.index for f in adjusted.values()))))
     columns = pd.Index(sorted(adjusted))
 
+    collisions = symbol_identity_collisions(membership, index, columns, symbols)
+    if collisions:
+        date, symbol, names = collisions[0]
+        raise PanelError(
+            f"vendor symbol {symbol!r} maps to simultaneous members {names} on "
+            f"{date.date()}; complete the dated rename data before building panels"
+        )
+
     panels = {
         field: pd.DataFrame(
             {t: adjusted[t][field].reindex(index) for t in columns}, index=index, columns=columns
@@ -311,14 +382,22 @@ def build_panels(
     panels = {field: frame.loc[index] for field, frame in panels.items()}
 
     tradeable = membership_mask(membership, index, columns)
+    quarantined = load_quarantines()
+    tradeable = apply_quarantines(tradeable, quarantined)
 
     # Exclude intervals whose price history belongs to a company that took the ticker
     # later. Dropping them loses a little data; keeping them injects foreign returns.
-    first_bar = {t: adjusted[t].index.min() for t in columns if not adjusted[t].empty}
+    first_bar: dict[str, pd.Timestamp] = {
+        str(t): pd.Timestamp(adjusted[str(t)].index.min())
+        for t in columns
+        if not adjusted[str(t)].empty
+    }
     recycled = recycled_intervals(membership, first_bar)
     for row in recycled.itertuples():
-        end = row.end_date if pd.notna(row.end_date) else index[-1]
-        tradeable.loc[(index >= row.start_date) & (index <= end), row.ticker] = False
+        ticker = str(row.ticker)
+        start = pd.Timestamp(cast(Any, row.start_date))
+        end = pd.Timestamp(cast(Any, row.end_date)) if pd.notna(row.end_date) else index[-1]
+        tradeable.loc[(index >= start) & (index <= end), ticker] = False
     stale_frame = pd.DataFrame(
         {t: stale[t].reindex(index).fillna(True) for t in columns}, index=index, columns=columns
     ).astype(bool)
@@ -340,15 +419,79 @@ def build_panels(
         sectors=sectors,
         as_of=pd.Timestamp.today().normalize(),
         recycled=recycled,
+        quarantined=quarantined,
     )
 
 
 def save_panels(panel_set: PanelSet, directory: Path = PANEL_DIR) -> Path:
-    """Pin a panel set on disk under its as-of date, for reproducible scoring."""
+    """Atomically publish an immutable, content-verified panel snapshot."""
+    from .panels_io import SNAPSHOT_MANIFEST, SNAPSHOT_SCHEMA_VERSION, _sha256
+
     target = directory / panel_set.as_of.strftime("%Y-%m-%d")
-    target.mkdir(parents=True, exist_ok=True)
-    for name, frame in panel_set.panels.items():
-        frame.to_parquet(target / f"{name}.parquet", compression="zstd")
-    panel_set.sectors.to_parquet(target / "sectors.parquet", compression="zstd")
-    pd.DataFrame(panel_set.market).to_parquet(target / "market.parquet", compression="zstd")
+    directory.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        raise FileExistsError(f"snapshot already exists and is immutable: {target}")
+
+    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}-", dir=directory))
+    try:
+        for name, frame in panel_set.panels.items():
+            frame.to_parquet(staging / f"{name}.parquet", compression="zstd")
+        panel_set.sectors.to_parquet(staging / "sectors.parquet", compression="zstd")
+        pd.DataFrame(panel_set.market).to_parquet(staging / "market.parquet", compression="zstd")
+        if panel_set.data_quality_report is not None:
+            (staging / "cross_source_report.json").write_text(
+                json.dumps(panel_set.data_quality_report, indent=2, sort_keys=True) + "\n"
+            )
+        for path in staging.iterdir():
+            if path.is_file():
+                with path.open("rb") as handle:
+                    os.fsync(handle.fileno())
+        files = {
+            path.name: {"sha256": _sha256(path), "bytes": path.stat().st_size}
+            for path in sorted(staging.iterdir())
+            if path.is_file()
+        }
+        close = panel_set.panels["close"]
+        manifest = {
+            "schema_version": SNAPSHOT_SCHEMA_VERSION,
+            "as_of": panel_set.as_of.date().isoformat(),
+            "start_date": close.index.min().date().isoformat(),
+            "end_date": close.index.max().date().isoformat(),
+            "n_dates": len(close.index),
+            "n_tickers": len(close.columns),
+            "fields": sorted(panel_set.panels),
+            "dtypes": {
+                name: sorted({str(dtype) for dtype in frame.dtypes})
+                for name, frame in panel_set.panels.items()
+            },
+            "sources": {
+                "prices": "tiingo_raw",
+                "universe": "point_in_time_sp500",
+                "sectors": "committed_reference_tables",
+                "quarantines": "committed_dated_intervals",
+            },
+            "quarantined_intervals": len(panel_set.quarantined),
+            "data_quality": (
+                panel_set.data_quality_report.get("summary")
+                if panel_set.data_quality_report is not None
+                else {"release_passed": False, "reason": "cross-source report missing"}
+            ),
+            "data_quality_report": (
+                "cross_source_report.json" if panel_set.data_quality_report is not None else None
+            ),
+            "files": files,
+        }
+        manifest_path = staging / SNAPSHOT_MANIFEST
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        with manifest_path.open("rb") as handle:
+            os.fsync(handle.fileno())
+        staging.replace(target)
+        directory_descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(directory_descriptor)
+        finally:
+            os.close(directory_descriptor)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     return target

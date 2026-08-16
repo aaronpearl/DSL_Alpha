@@ -15,12 +15,16 @@ import argparse
 import shutil
 from pathlib import Path
 
+import psycopg
+from psycopg import sql
+
 from data.paths import CHECKPOINT_DIR
 
-from .store import connect
+from .store import Connection, connect
 
 #: Order matters: children before parents, so foreign keys stay satisfied.
 TABLES = (
+    "holdout_access",
     "alpha_correlation",
     "verdict",
     "evaluation",
@@ -31,19 +35,22 @@ TABLES = (
 )
 
 
-def counts(conn) -> dict[str, int]:
-    out = {}
+def counts(conn: Connection) -> dict[str, int]:
+    out: dict[str, int] = {}
     for table in TABLES:
         try:
-            out[table] = conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"]
-        except Exception:  # noqa: BLE001 - a table that does not exist has nothing in it
+            query = sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(table))
+            row = conn.execute(query).fetchone()
+            out[table] = int(row["n"]) if row is not None else 0
+        except psycopg.errors.UndefinedTable:
             conn.rollback()
             out[table] = 0
     return out
 
 
-def reset_database(conn) -> None:
-    conn.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
+def reset_database(conn: Connection) -> None:
+    tables = sql.SQL(", ").join(sql.Identifier(table) for table in TABLES)
+    conn.execute(sql.SQL("TRUNCATE {} RESTART IDENTITY CASCADE").format(tables))
     conn.commit()
 
 

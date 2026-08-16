@@ -122,7 +122,7 @@ class Verdict:
     n_trials_charged: float = float("nan")
     notes: str = ""
 
-    def row(self) -> dict:
+    def row(self) -> dict[str, object]:
         return {
             "expression": self.expression,
             "accepted": self.accepted,
@@ -133,6 +133,7 @@ class Verdict:
             "alpha_t": self.attribution.alpha_tstat if self.attribution else np.nan,
             "factor_r2": self.attribution.r_squared if self.attribution else np.nan,
             "max_corr": self.redundancy.max_correlation if self.redundancy else np.nan,
+            "monotonicity": self.monotonicity,
             "win_retention": self.sensitivity.retention if self.sensitivity else np.nan,
         }
 

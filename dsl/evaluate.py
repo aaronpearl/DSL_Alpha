@@ -20,7 +20,10 @@ class EvaluationError(Exception):
     """An expression could not be evaluated against the given context."""
 
 
-def evaluate(expr: Expr, ctx: Context):
+Value = pd.DataFrame | pd.Series | float
+
+
+def evaluate(expr: Expr, ctx: Context) -> Value:
     """Evaluate a node. Panels come back as frames, market series as series."""
     if isinstance(expr, Const):
         return expr.value

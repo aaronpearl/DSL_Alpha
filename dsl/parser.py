@@ -37,7 +37,8 @@ def _tokenize(text: str) -> list[tuple[str, str]]:
         if not m:
             raise ParseError(f"unexpected character {text[pos]!r} at position {pos}")
         kind = m.lastgroup
-        assert kind is not None
+        if kind is None:  # defensive: every branch in _TOKEN is named
+            raise ParseError(f"unclassified token at position {pos}")
         tokens.append((kind, m.group(kind)))
         pos = m.end()
     return tokens

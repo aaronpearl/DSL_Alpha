@@ -6,8 +6,6 @@ then the search began scoring factor residuals — which made `research` import
 `validation` to load a file, an edge CONFORMANCE.md §3 does not permit and one that
 inverts the pipeline direction for no reason.
 
-Fama-French factor returns, from Ken French's data library.
-
 Attribution answers a question the information coefficient cannot: is this alpha
 finding something, or is it re-expressing a risk premium that has been documented for
 thirty years? A signal that loads heavily on HML is a value tilt with extra steps, and
@@ -24,6 +22,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 
 import pandas as pd
@@ -106,7 +105,9 @@ def fetch_factors(cache: Path = FACTOR_CACHE, refresh: bool = False) -> pd.DataF
 
 
 def align_factors(
-    factors: pd.DataFrame, index: pd.DatetimeIndex, columns=FACTOR_COLUMNS
+    factors: pd.DataFrame,
+    index: pd.DatetimeIndex,
+    columns: Sequence[str] = FACTOR_COLUMNS,
 ) -> pd.DataFrame:
     """Restrict factors to the panel's dates, keeping only those actually available."""
     available = [c for c in columns if c in factors.columns]

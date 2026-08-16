@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sys
 
+from .doctor import doctor_exit_code, format_report, run_checks
 from .logging_setup import configure
 from .runner import LoopConfig, run_loop
 
@@ -22,6 +24,21 @@ def main() -> None:
     That is the same shape as a feature with no caller — the value existed, was correct,
     and never reached production.
     """
+    if sys.argv[1:2] == ["doctor"]:
+        doctor_parser = argparse.ArgumentParser(
+            prog="python -m research doctor",
+            description="Read-only readiness checks for a research run.",
+        )
+        doctor_parser.add_argument(
+            "--no-database",
+            action="store_true",
+            help="report PostgreSQL as degraded instead of requiring it",
+        )
+        doctor_args = doctor_parser.parse_args(sys.argv[2:])
+        checks = run_checks(require_database=not doctor_args.no_database)
+        print(format_report(checks))
+        raise SystemExit(doctor_exit_code(checks))
+
     defaults = LoopConfig()
     parser = argparse.ArgumentParser(
         prog="python -m research",
@@ -87,6 +104,11 @@ def main() -> None:
         help="score raw IC instead of the residual the known factors cannot explain",
     )
     parser.add_argument(
+        "--no-library",
+        action="store_true",
+        help="run diagnostically without PostgreSQL persistence",
+    )
+    parser.add_argument(
         "--no-restart",
         action="store_true",
         help="continue from the converged population instead of restarting",
@@ -112,6 +134,7 @@ def main() -> None:
             crowding_prior_size=args.crowding_prior,
             use_seed_catalogue=not args.no_seed_catalogue,
             factor_orthogonal=not args.raw_ic,
+            persist_results=not args.no_library,
         ),
         name=args.name,
         verbose=not args.quiet,

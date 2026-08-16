@@ -181,7 +181,7 @@ def score_signal(signal: pd.DataFrame, ctx: Context, horizon: int = 5) -> dict[s
 
 def score_references(ctx: Context, horizon: int = 5) -> pd.DataFrame:
     """Score every published alpha on one segment, with its expected sign."""
-    rows = []
+    rows: list[dict[str, object]] = []
     for reference in REFERENCE_ALPHAS:
         try:
             signal = evaluate_alpha(parse(reference.expression), ctx)

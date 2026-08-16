@@ -9,8 +9,18 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from data.crosscheck import MAX_SINGLE_GAP, compare, sample_tickers
+from data.crosscheck import (
+    MAX_SINGLE_GAP,
+    CrossCheckError,
+    compare,
+    fetch_yahoo,
+    report_payload,
+    require_release_quality,
+    sample_tickers,
+    write_report,
+)
 
 INDEX = pd.bdate_range("2020-01-01", periods=700)
 
@@ -49,6 +59,16 @@ def test_a_misapplied_split_is_caught_despite_a_low_rate():
     assert check.suspect, "and the single large gap is what must catch it"
 
 
+def test_explicit_cash_action_dates_are_reported_and_excluded():
+    base = _series()
+    alternative = base.copy()
+    alternative.iloc[350:] *= 1.15
+    action_date = pd.DatetimeIndex([base.index[350]])
+    check = compare(base, alternative, excluded_cash_actions=action_date)
+    assert check.excluded_cash_actions == 1
+    assert not check.suspect
+
+
 def test_persistent_low_level_disagreement_is_caught_too():
     base = _series()
     rng = np.random.default_rng(1)
@@ -63,7 +83,75 @@ def test_too_little_overlap_is_reported_not_guessed():
     assert not check.suspect
 
 
+def test_independent_source_validates_response_schema():
+    class Response:
+        status_code = 200
+        content = b"{}"
+
+        @staticmethod
+        def json():
+            return {
+                "chart": {
+                    "error": None,
+                    "result": [
+                        {
+                            "timestamp": [1_577_836_800, 1_577_923_200],
+                            "indicators": {"adjclose": [{"adjclose": [10.0, 11.0]}]},
+                        }
+                    ],
+                }
+            }
+
+    class Session:
+        @staticmethod
+        def get(url, **kwargs):
+            assert "BRK-B" in url
+            assert kwargs["timeout"] == 30
+            return Response()
+
+    out = fetch_yahoo("BRK.B", Session())
+    assert out is not None
+    assert out.tolist() == [10.0, 11.0]
+    assert isinstance(out.index, pd.DatetimeIndex)
+
+
+def test_independent_source_rejects_malformed_payload():
+    class Response:
+        status_code = 200
+        content = b"{}"
+
+        @staticmethod
+        def json():
+            return {"chart": {"error": None, "result": [{}]}}
+
+    class Session:
+        @staticmethod
+        def get(*args, **kwargs):
+            return Response()
+
+    assert fetch_yahoo("AAPL", Session()) is None
+
+
 def test_the_sample_skips_names_without_enough_history():
     frame = pd.DataFrame({"LONG": _series(), "SHORT": _series(1)})
     frame.loc[frame.index[300:], "SHORT"] = np.nan
     assert sample_tickers(frame, n=5) == ["LONG"]
+
+
+def test_cross_source_report_is_persisted_and_release_blocking(tmp_path):
+    frame = pd.DataFrame(
+        [
+            {"ticker": "OK", "error": "", "suspect": False},
+            {"ticker": "BAD", "error": "", "suspect": True},
+        ]
+    )
+    failed = report_payload(frame, snapshot="2026-01-01", seed=7)
+    with pytest.raises(CrossCheckError, match="validation failed"):
+        require_release_quality(failed)
+
+    frame.loc[1, "suspect"] = False
+    passed = report_payload(frame, snapshot="2026-01-01", seed=7)
+    require_release_quality(passed)
+    target = write_report(passed, tmp_path / "crosscheck.json")
+    assert target.read_text().endswith("\n")
+    assert '"release_passed": true' in target.read_text()

@@ -101,6 +101,7 @@ def mutate_window(expr: Expr, rng: np.random.Generator, attempts: int = 24) -> E
     for _ in range(attempts):
         i = candidates[int(rng.integers(len(candidates)))]
         node = all_nodes[i]
+        assert isinstance(node, Op)
         from dsl import OPERATORS
 
         sig = OPERATORS[node.name]

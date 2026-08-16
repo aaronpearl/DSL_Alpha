@@ -22,8 +22,9 @@ draws from noise.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -114,6 +115,15 @@ class EvolutionResult:
     #: Why the cycle ended: "generations", "stagnated", "collapsed" or "memory".
     stopped_because: str = "generations"
     generations_run: int = 0
+    #: Complete memoized scores, used by generation-level checkpoints.
+    cache: dict[str, Fitness] = field(default_factory=dict, repr=False)
+    #: Complete cache cardinality, distinct from candidates first scored in this call.
+    cache_size: int = 0
+    #: State required to continue at the next generation without changing random draws.
+    rng_state: Mapping[str, Any] | None = field(default=None, repr=False)
+    next_generation: int = 0
+    best_so_far: float = float("-inf")
+    stagnant_for: int = 0
 
     @property
     def converged(self) -> bool:
@@ -375,7 +385,7 @@ def evolve(
     generations: int = 20,
     population_size: int = 2000,
     horizon: int = 5,
-    elite: int = 40,
+    elite: int = 16,
     crossover_rate: float = 0.6,
     mutation_rate: float = 0.45,
     tournament_k: int = 3,
@@ -384,12 +394,19 @@ def evolve(
     keep_best: int = 25,
     crowding_penalty: float = 0.25,
     verbose: bool = False,
-    fitness_kwargs: dict | None = None,
+    fitness_kwargs: dict[str, Any] | None = None,
     memory_floor: int = MEMORY_FLOOR,
     crowding_prior: Sequence[np.ndarray] = (),
-    evaluator=None,
+    evaluator: Any = None,
     seed_population: list[Expr] | None = None,
-    on_generation=None,
+    on_generation: Callable[[int, EvolutionResult, list[Expr]], None] | None = None,
+    initial_cache: dict[str, Fitness] | None = None,
+    initial_rng_state: Mapping[str, Any] | None = None,
+    start_generation: int = 0,
+    initial_history: list[dict[str, Any]] | None = None,
+    initial_best_so_far: float = float("-inf"),
+    initial_stagnant_for: int = 0,
+    initial_hall: list[Expr] | None = None,
     patience: int | None = None,
     min_diversity: float = 0.05,
 ) -> EvolutionResult:
@@ -412,9 +429,16 @@ def evolve(
     then restart from a fresh population, which is how a genetic search escapes a local
     optimum it has settled into.
     """
+    if start_generation < 0 or start_generation > generations:
+        raise ValueError("start_generation must be between zero and generations")
     rng = np.random.default_rng(seed)
+    if initial_rng_state is not None:
+        rng.bit_generator.state = initial_rng_state
     fwd = forward_returns(ctx.panels["close"], horizon)
     cache = FitnessCache()
+    if initial_cache:
+        cache.restore(initial_cache)
+    initial_trials = cache.trials
     kwargs = dict(fitness_kwargs or {})
     # The factor regression needs a one-day forward panel; derive it once here rather
     # than making every caller remember to supply it alongside the factor matrix.
@@ -451,13 +475,16 @@ def evolve(
         starting += [e for e in initial_population(rng, population_size - len(starting), max_depth)]
     population = score_batch(starting)
     hall: dict[str, Individual] = {}
-    rows = []
+    for individual in score_batch(list(initial_hall or [])):
+        if individual.fitness.viable:
+            remember(hall, individual)
+    rows = list(initial_history or [])
     stopped_because = "generations"
-    best_so_far = -np.inf
-    stagnant_for = 0
-    generation = 0
+    best_so_far = initial_best_so_far
+    stagnant_for = initial_stagnant_for
+    generation = start_generation - 1
 
-    for generation in range(generations):
+    for generation in range(start_generation, generations):
         population.sort(key=lambda ind: ind.value, reverse=True)
         for ind in population[:keep_best]:
             if ind.fitness.viable:
@@ -551,28 +578,64 @@ def evolve(
         population = elites + score_batch(offspring_exprs)
 
         if on_generation is not None:
-            on_generation(generation, _result(hall, rows, cache))
+            on_generation(
+                generation,
+                _result(
+                    hall,
+                    rows,
+                    cache,
+                    initial_trials=initial_trials,
+                    rng_state=rng.bit_generator.state,
+                    next_generation=generation + 1,
+                    best_so_far=best_so_far,
+                    stagnant_for=stagnant_for,
+                ),
+                [individual.expr for individual in population],
+            )
 
     population.sort(key=lambda ind: ind.value, reverse=True)
     for ind in population[:keep_best]:
         if ind.fitness.viable:
             remember(hall, ind)
 
-    return _result(hall, rows, cache, stopped_because, generation + 1)
+    return _result(
+        hall,
+        rows,
+        cache,
+        stopped_because,
+        generation + 1,
+        initial_trials=initial_trials,
+        rng_state=rng.bit_generator.state,
+        next_generation=generation + 1,
+        best_so_far=best_so_far,
+        stagnant_for=stagnant_for,
+    )
 
 
 def _result(
-    hall: dict,
-    rows: list,
+    hall: dict[str, Individual],
+    rows: list[dict[str, Any]],
     cache: FitnessCache,
     stopped_because: str = "generations",
     generations_run: int = 0,
+    *,
+    initial_trials: int = 0,
+    rng_state: Mapping[str, Any] | None = None,
+    next_generation: int = 0,
+    best_so_far: float = float("-inf"),
+    stagnant_for: int = 0,
 ) -> EvolutionResult:
     return EvolutionResult(
         best=sorted(hall.values(), key=lambda ind: ind.value, reverse=True),
         history=pd.DataFrame(rows).set_index("generation") if rows else pd.DataFrame(),
-        trials=cache.trials,
+        trials=cache.trials - initial_trials,
         cache_hits=cache.hits,
         stopped_because=stopped_because,
         generations_run=generations_run,
+        cache=cache.snapshot(),
+        cache_size=cache.trials,
+        rng_state=rng_state,
+        next_generation=next_generation,
+        best_so_far=best_so_far,
+        stagnant_for=stagnant_for,
     )

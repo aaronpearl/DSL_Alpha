@@ -9,6 +9,7 @@ restates history on every corporate action.
 """
 
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -16,7 +17,7 @@ import pytest
 
 from dsl import expr_hash, parse
 from library import LibraryError, panel_fingerprint
-from library.store import _f, _i
+from library.store import _f, _i, _redact_dsn
 
 pytest_plugins = ()
 
@@ -30,6 +31,7 @@ def _panels(seed: int = 0, n_dates: int = 30, n_names: int = 5, bump: float = 0.
 
 
 TABLES = (
+    "holdout_access",
     "alpha_correlation",
     "verdict",
     "evaluation",
@@ -60,6 +62,8 @@ def conn():
     try:
         connection = connect(TEST_DSN)
     except LibraryError as exc:
+        if os.environ.get("REQUIRE_POSTGRES_TESTS") == "1":
+            pytest.fail(f"required PostgreSQL test database unavailable: {exc}")
         pytest.skip(f"no PostgreSQL test database available: {exc}")
     try:
         create_schema(connection)
@@ -83,6 +87,49 @@ def test_nan_and_infinity_become_null():
     assert _f(1.5) == 1.5
     assert _i(float("nan")) is None
     assert _i(3.0) == 3
+
+
+def test_database_credentials_are_redacted():
+    assert (
+        _redact_dsn(
+            "postgresql://analyst:very-secret@db.internal/alpha"
+        )  # pragma: allowlist secret
+        == "postgresql://analyst:***@db.internal/alpha"
+    )
+
+
+def test_latest_schema_includes_validation_monotonicity():
+    from library.store import required_schema_version
+
+    migration = Path("library/migrations/006_validation_monotonicity.sql").read_text()
+    assert required_schema_version() >= 6
+    assert "ADD COLUMN IF NOT EXISTS monotonicity" in migration
+
+
+def test_top_alpha_report_reads_monotonicity_from_validation():
+    """The obsolete search column was always NULL after monotonicity moved to Tier 1."""
+    from library.show import top_alphas
+
+    class Cursor:
+        def fetchall(self):
+            return []
+
+    class Connection:
+        sql = ""
+
+        def execute(self, query, params):
+            self.sql = query
+            assert params == (20,)
+            return Cursor()
+
+    connection = Connection()
+    assert top_alphas(connection).empty
+    assert "v.monotonicity AS validation_monotonicity" in connection.sql
+    assert "r.monotonicity" not in connection.sql
+    assert "DISTINCT ON (r.alpha_hash)" in connection.sql
+    assert "very-secret" not in _redact_dsn(
+        "host=db.internal user=analyst password=very-secret dbname=alpha"
+    )
 
 
 def test_fingerprint_is_stable_and_content_sensitive():
@@ -154,6 +201,18 @@ def test_evaluations_are_scoped_to_a_segment(conn):
         (alpha_hash,),
     ).fetchall()
     assert {r["segment"]: r["icir"] for r in rows} == {"holdout": 0.03, "train": 0.20}
+
+
+def test_verdicts_are_scoped_to_a_segment(conn):
+    from library import record_snapshot, record_verdict
+    from validation import Verdict
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    verdict = Verdict(expression="cs_rank(close)", alpha_hash="", accepted=False)
+    record_verdict(conn, verdict, snapshot, 10, segment="validation")
+    record_verdict(conn, verdict, snapshot, 10, segment="holdout")
+    rows = conn.execute("SELECT segment FROM verdict ORDER BY segment").fetchall()
+    assert [row["segment"] for row in rows] == ["holdout", "validation"]
 
 
 def test_an_unknown_segment_is_refused(conn):
@@ -242,11 +301,33 @@ def test_nan_metrics_are_stored_as_null(conn):
     assert row["oos_icir"] is None
 
 
+def test_validation_monotonicity_is_persisted(conn):
+    """The search no longer owns this metric; validation must not discard it."""
+    from library import record_snapshot, record_verdict
+    from validation import Verdict
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    record_verdict(
+        conn,
+        Verdict(
+            expression="cs_rank(close)",
+            alpha_hash="",
+            accepted=False,
+            rejected_by="non-monotone quantile returns",
+            monotonicity=-0.37,
+        ),
+        snapshot,
+        n_trials=10,
+    )
+    row = conn.execute("SELECT monotonicity FROM verdict").fetchone()
+    assert row["monotonicity"] == pytest.approx(-0.37)
+
+
 def test_a_search_run_records_its_trial_count(conn):
     """Without the trial count an alpha cannot be corrected for selection bias."""
     from library import record_search_run, record_snapshot
     from search.evolve import EvolutionResult, Individual
-    from search.fitness import Fitness
+    from search.fitness import FITNESS_VERSION, Fitness
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
     result = EvolutionResult(
@@ -261,6 +342,7 @@ def test_a_search_run_records_its_trial_count(conn):
         seed=1,
         generations=10,
         population=50,
+        fitness_version=FITNESS_VERSION,
     )
     row = conn.execute(
         "SELECT distinct_trials FROM search_run WHERE run_id = %s", (run_id,)
@@ -268,6 +350,101 @@ def test_a_search_run_records_its_trial_count(conn):
     assert row["distinct_trials"] == 4321
     stored = conn.execute("SELECT count(*) AS n FROM search_result").fetchone()["n"]
     assert stored == 1
+
+
+def test_unversioned_fitness_run_is_rejected_before_sql():
+    from library import record_search_run
+    from library.store import SnapshotRef
+    from search.evolve import EvolutionResult
+
+    with pytest.raises(LibraryError, match="fitness_version is required"):
+        record_search_run(
+            None,
+            SnapshotRef(1, pd.Timestamp("2026-01-01"), "hash"),
+            EvolutionResult(),
+            _panels()["close"].index,
+            seed=0,
+            generations=1,
+            population=2,
+        )
+
+
+def test_search_results_persist_their_scoring_semantics(conn):
+    from library import record_search_run, record_snapshot
+    from search.evolve import EvolutionResult, Individual
+    from search.fitness import FITNESS_VERSION, Fitness
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    result = EvolutionResult(
+        best=[
+            Individual(
+                parse("cs_rank(close)"),
+                Fitness(
+                    value=0.1,
+                    icir=0.2,
+                    residual_sharpe=0.03,
+                    scored_on="residual_sharpe",
+                    stability=0.7,
+                    sign_stable=False,
+                ),
+            )
+        ],
+        trials=12,
+        generations_run=3,
+    )
+    run_id = record_search_run(
+        conn,
+        snapshot,
+        result,
+        _panels(0)["close"].index,
+        seed=7,
+        generations=3,
+        population=20,
+        config={"horizon": 5, "factor_orthogonal": True},
+        factor_data_hash="factor-hash",
+        code_version="commit-hash",
+        fitness_version=FITNESS_VERSION,
+    )
+    run = conn.execute("SELECT * FROM search_run WHERE run_id = %s", (run_id,)).fetchone()
+    score = conn.execute("SELECT * FROM search_result WHERE run_id = %s", (run_id,)).fetchone()
+    assert run["factor_data_hash"] == "factor-hash"
+    assert run["code_version"] == "commit-hash"
+    assert run["fitness_version"] == FITNESS_VERSION
+    assert score["scored_on"] == "residual_sharpe"
+    assert score["residual_sharpe"] == pytest.approx(0.03)
+    assert score["fitness_version"] == FITNESS_VERSION
+
+
+def test_failed_search_persistence_rolls_back_candidates_and_records_failure(conn, monkeypatch):
+    from library import record_search_run, record_snapshot
+    from search.evolve import EvolutionResult, Individual
+    from search.fitness import Fitness
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    result = EvolutionResult(
+        best=[Individual(parse("cs_rank(close)"), Fitness(value=0.1, icir=0.2))],
+        trials=1,
+    )
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("injected candidate failure")
+
+    monkeypatch.setattr("library.store.record_alpha", fail)
+    with pytest.raises(RuntimeError, match="injected"):
+        record_search_run(
+            conn,
+            snapshot,
+            result,
+            _panels(0)["close"].index,
+            seed=0,
+            generations=1,
+            population=8,
+            fitness_version=2,
+        )
+
+    run = conn.execute("SELECT status, error FROM search_run").fetchone()
+    assert run == {"status": "failed", "error": "RuntimeError"}
+    assert conn.execute("SELECT count(*) AS n FROM search_result").fetchone()["n"] == 0
 
 
 def test_tests_never_point_at_the_working_library():
@@ -407,8 +584,10 @@ def test_counts_survive_a_missing_table():
         """Answers for one table and raises for the rest, as an old schema would."""
 
         def execute(self, sql):
-            if "alpha_correlation" in sql:
-                raise RuntimeError("relation does not exist")
+            import psycopg
+
+            if "alpha_correlation" in str(sql):
+                raise psycopg.errors.UndefinedTable("relation does not exist")
 
             class Result:
                 @staticmethod
@@ -442,7 +621,7 @@ def _record_run(conn, ctx, scored, trials, ic_mean=0.0):
     """Store a search run and its results the way the runner does."""
     from library import record_search_run, record_snapshot
     from search.evolve import EvolutionResult, Individual
-    from search.fitness import Fitness
+    from search.fitness import FITNESS_VERSION, Fitness
 
     snapshot = record_snapshot(conn, ctx.panels, pd.Timestamp("2024-01-02"))
     result = EvolutionResult(
@@ -452,7 +631,14 @@ def _record_run(conn, ctx, scored, trials, ic_mean=0.0):
         trials=trials,
     )
     record_search_run(
-        conn, snapshot, result, ctx.index, seed=0, generations=1, population=len(scored)
+        conn,
+        snapshot,
+        result,
+        ctx.index,
+        seed=0,
+        generations=1,
+        population=len(scored),
+        fitness_version=FITNESS_VERSION,
     )
     return snapshot
 
@@ -517,6 +703,32 @@ def test_the_holdout_is_only_touched_when_asked(conn):
     assert inspect.signature(validate_library).parameters["segment"].default == "validation"
 
 
+def test_the_same_holdout_cannot_be_spent_twice(conn):
+    from library import claim_holdout, record_snapshot
+
+    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
+    claim_holdout(conn, snapshot.snapshot_id, "final strategy review")
+    with pytest.raises(LibraryError, match="already been accessed"):
+        claim_holdout(conn, snapshot.snapshot_id, "second look")
+
+
+def test_schema_migrations_are_ordered_and_idempotent(conn):
+    from library import (
+        create_schema,
+        require_current_schema,
+        required_schema_version,
+        schema_version,
+    )
+
+    first = schema_version(conn)
+    assert first >= 2
+    create_schema(conn)
+    assert schema_version(conn) == first
+    assert require_current_schema(conn) == required_schema_version() == first
+    rows = conn.execute("SELECT version FROM schema_migration ORDER BY version").fetchall()
+    assert [r["version"] for r in rows] == sorted({r["version"] for r in rows})
+
+
 def test_trials_charged_are_search_trials_not_stored_alphas(conn):
     """The DSR needs how many candidates were examined, not how many were kept."""
     from library.validate import total_trials
@@ -542,6 +754,17 @@ def test_orientation_and_selection_come_from_the_same_run(conn):
     assert row.fitness == pytest.approx(0.9), "selection takes the best run"
     assert row.in_sample_ic == pytest.approx(0.04), "and orientation comes from that run"
     assert row.in_sample_ic != 0.0, "the mean of the two would have been exactly zero"
+
+
+def test_candidate_limit_is_applied_after_global_fitness_ordering(conn):
+    ctx = _corr_context(n_dates=300)
+    scored = [(f"ts_mean(close, {window})", float(window)) for window in range(5, 25)]
+    _record_run(conn, ctx, scored, trials=100)
+
+    from library.validate import candidates
+
+    top = candidates(conn, limit=3)
+    assert list(top.fitness) == [24.0, 23.0, 22.0]
 
 
 def test_the_two_validation_paths_cannot_diverge():

@@ -17,6 +17,21 @@ from data.universe import (
     reconstruct_membership,
 )
 
+
+def test_committed_membership_has_no_vendor_identity_collisions():
+    """A renamed issuer may change columns, but cannot exist twice on the same date."""
+    from data.panels import load_membership, symbol_identity_collisions
+    from data.symbols import resolve_all
+
+    membership = load_membership()
+    tickers = sorted(set(membership["ticker"]))
+    dates = pd.bdate_range("2004-01-01", "2026-12-31")
+    collisions = symbol_identity_collisions(
+        membership, dates, pd.Index(tickers), resolve_all(tickers)
+    )
+    assert collisions == []
+
+
 START = pd.Timestamp("2004-01-01")
 
 # Explicit empty override, so tests never read the real reference file from disk.

@@ -13,10 +13,12 @@ redundancy and factor exposure before being combined into a forecast.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install --require-hashes -r requirements-lock.txt
 cp .env.example .env      # then add your Tiingo API token
 createdb dsl_alpha        # the alpha library
 createdb dsl_alpha_test   # the suite truncates, so it needs its own
+.venv/bin/python -m library migrate
+.venv/bin/python -m research doctor
 ```
 
 Every command below assumes `.venv/bin/python`. Activate the virtualenv first if you'd
@@ -53,11 +55,15 @@ January and rescored in June would see different inputs from an unpinned source.
 ### 3. Panel snapshot — pin the inputs the search will see
 
 ```bash
-.venv/bin/python -c 'from data.panels import build_panels, save_panels; save_panels(build_panels())'
+.venv/bin/python -m data.release
 ```
 
 Builds aligned `open/high/low/close/volume` panels, the sector map and the VIX series,
-then pins them under `data/cache/panels/<as-of-date>/`. Thirty panel features and five
+then pins them immutably under `data/cache/panels/<as-of-date>/`. A manifest hashes every
+file and records schema, source provenance, fields, dtypes, and date coverage. Release
+also compares a deterministic sample against Stooq and refuses systematic discrepancies;
+the complete report is part of the hashed snapshot. Thirty
+panel features and five
 market series are **derived from these at load time**, so a new feature reaches an
 existing snapshot without a re-ingest — nine in `data/derived.py`, sixteen technical
 indicators in `data/indicators.py`, and the market context in `data/market.py`. Adjustment is computed from
@@ -83,6 +89,7 @@ whole search is reproducible against a fixed input.
 | `--crowding-prior` | 50 | Library alphas in the crowding reference set. `0` lets every cycle rediscover what the library already holds |
 | `--no-seed-catalogue` | off | Start seeded cycles blind instead of from the 26 hand-written expressions |
 | `--raw-ic` | off | Score raw IC instead of the residual the known factors cannot explain |
+| `--no-library` | off | Explicit diagnostic mode without PostgreSQL persistence |
 | `--no-restart` | off | Continue from the converged population instead of restarting |
 | `--processes` | free memory | Worker processes. Unset, the pool is sized against *free* RAM, not total |
 | `--name` | `default` | Checkpoint name; keeps concurrent runs apart |
@@ -99,8 +106,10 @@ Progress also goes to `data/cache/logs/<name>.log` with timestamps and levels.
 
 A cycle ends early once it stops learning. The working population is discarded and a fresh
 one generated, while the hall of fame persists to the library — that's how the search
-leaves a local optimum without losing what it found. Runs checkpoint every cycle to
-`data/cache/research/`, so interrupting one and rerunning the same `--name` resumes it.
+leaves a local optimum without losing what it found. Runs checkpoint every generation to
+`data/cache/research/`, so interrupting one and rerunning the same `--name` resumes without
+rescoring cached candidates. RNG state, hall of fame, snapshot identity, scoring version,
+and configuration are verified before resume.
 
 **The search only ever sees the training segment.** It scores in-sample and stores whatever
 it finds. Nothing it writes has been tested until you run step 5.
@@ -133,7 +142,9 @@ admitting half of pure noise.
 
 Defaults to the **validation** segment, not the holdout. A holdout keeps its meaning only
 while unexamined, and this command is meant to be re-run; `--segment holdout` is for the
-final check. Other flags: `--horizon` (default 5 days), `--permutations` (default 1000 — 200 cannot separate p=0.04 from p=0.06),
+final check. PostgreSQL atomically claims each snapshot's holdout and rejects a second
+access; historically exposed reserves are marked compromised. Other flags: `--horizon`
+(default 5 days), `--permutations` (default 1000 — 200 cannot separate p=0.04 from p=0.06),
 `--quiet`.
 
 ### 6. Prune — collapse alphas that restate one another
@@ -204,13 +215,20 @@ from data.crosscheck import cross_check, sample_tickers  # our closes against St
 ## Development
 
 ```bash
-.venv/bin/pytest tests/           # test suite (network-free)
-.venv/bin/ruff check .            # lint
-.venv/bin/ruff format .           # format
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/mypy
+.venv/bin/pytest -m "not slow and not postgres"
+DSL_ALPHA_TEST_DSN=postgresql:///dsl_alpha_test REQUIRE_POSTGRES_TESTS=1 \
+  .venv/bin/pytest -m postgres
+.venv/bin/pip-audit -r requirements-runtime.txt
+.venv/bin/bandit -q -lll -r dsl data backtesting search validation ensemble library research
 ```
 
-CI runs all three on every PR. Tests point at `dsl_alpha_test` and truncate it, so they
+CI has separate hermetic, required-PostgreSQL, and security lanes. Tests point at
+`dsl_alpha_test` and truncate it, so they
 must never be pointed at the working library — there's a guard test enforcing that.
+See [docs/OPERATIONS.md](docs/OPERATIONS.md) for migration, recovery, and rollback.
 
 ## Where things live
 

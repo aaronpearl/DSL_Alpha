@@ -15,6 +15,7 @@ depends on its arguments, not on the operator.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 
@@ -223,7 +224,7 @@ def random_expr(
 
 
 def random_alpha(
-    rng: np.random.Generator, max_depth: int = 4, attempts: int = 64, **kwargs
+    rng: np.random.Generator, max_depth: int = 4, attempts: int = 64, **kwargs: Any
 ) -> Expr:
     """A tree that is a valid alpha root — it must evaluate to a panel.
 

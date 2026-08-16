@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -80,7 +80,7 @@ class Assessment:
     # Filled in by `prepare`, which every ordering runs first.
     signal: pd.DataFrame | None = None
     fwd: pd.DataFrame | None = None
-    summary: dict = field(default_factory=dict)
+    summary: dict[str, Any] = field(default_factory=dict)
     daily: pd.Series | None = None
     oriented: pd.Series | None = None
 
@@ -143,6 +143,7 @@ def gate_orientation(a: Assessment) -> str:
         a.verdict.sign_agrees = True
         a.verdict.notes = "oriented out of sample; trials doubled"
 
+    assert a.daily is not None
     a.oriented = a.daily * a.verdict.orientation
     a.verdict.spread_sharpe = sharpe(a.oriented)
     return ""
@@ -162,13 +163,14 @@ def gate_deflated_sharpe(a: Assessment) -> str:
     )
     if a.in_sample_ic is None:
         charged *= 2.0  # the orientation was chosen on the test segment
+    assert a.oriented is not None
     a.verdict.n_trials_charged = charged
     a.verdict.deflated_sharpe = deflated_sharpe_ratio(
         observed_sr=a.verdict.spread_sharpe / np.sqrt(252),
         n_trials=max(int(charged), 1),
         n_obs=int(a.oriented.notna().sum()),
-        skew=float(a.oriented.skew()),
-        kurtosis=float(a.oriented.kurtosis() + 3.0),
+        skew=float(cast(Any, a.oriented.skew())),
+        kurtosis=float(cast(Any, a.oriented.kurtosis())) + 3.0,
         trial_sr_std=a.trial_sr_std,
     )
     value = a.verdict.deflated_sharpe
@@ -179,6 +181,7 @@ def gate_deflated_sharpe(a: Assessment) -> str:
 
 def gate_monotonicity(a: Assessment) -> str:
     """The edge should be an ordering across the cross-section, not one extreme bucket."""
+    assert a.signal is not None and a.fwd is not None
     quantiles = quantile_returns(a.signal, a.fwd, N_QUANTILES).mean()
     a.verdict.monotonicity = float(monotonicity(quantiles) * np.sign(a.summary["mean"]))
     if (
@@ -190,6 +193,7 @@ def gate_monotonicity(a: Assessment) -> str:
 
 
 def gate_permutation(a: Assessment) -> str:
+    assert a.signal is not None and a.fwd is not None
     result = permutation_test(a.signal, a.fwd, n_iter=a.permutations, seed=a.seed)
     a.verdict.permutation_p = result.p_value
     if result.p_value > a.thresholds.max_permutation_p:
@@ -198,6 +202,7 @@ def gate_permutation(a: Assessment) -> str:
 
 
 def gate_window_sensitivity(a: Assessment) -> str:
+    assert a.fwd is not None
     a.verdict.sensitivity = window_sensitivity(
         a.expr,
         a.ctx,
@@ -212,6 +217,7 @@ def gate_window_sensitivity(a: Assessment) -> str:
 
 
 def gate_walk_forward(a: Assessment) -> str:
+    assert a.signal is not None and a.fwd is not None
     result = walk_forward(a.signal, a.fwd, n_folds=4, sectors=a.ctx.sectors)
     a.verdict.walk_forward_agreement = result.oos_hit_rate
     a.verdict.walk_forward_decay = result.decay_ratio
@@ -227,7 +233,9 @@ def gate_walk_forward(a: Assessment) -> str:
 def gate_attribution(a: Assessment) -> str:
     if a.factors is None:
         return ""
-    a.verdict.attribution = attribute(a.oriented, align_factors(a.factors, a.oriented.index))
+    assert a.oriented is not None
+    oriented_index = pd.DatetimeIndex(a.oriented.index)
+    a.verdict.attribution = attribute(a.oriented, align_factors(a.factors, oriented_index))
     if a.verdict.attribution.explained_by_factors(a.thresholds.min_alpha_tstat):
         a.verdict.notes = f"dominant: {a.verdict.attribution.dominant_factor()}"
         return "explained by known factors"
@@ -235,6 +243,7 @@ def gate_attribution(a: Assessment) -> str:
 
 
 def gate_redundancy(a: Assessment) -> str:
+    assert a.signal is not None
     a.verdict.redundancy = screen_correlation(a.signal, a.accepted, a.thresholds.max_correlation)
     if a.verdict.redundancy.redundant:
         a.verdict.notes = f"closest: {a.verdict.redundancy.closest}"

@@ -15,6 +15,7 @@ a hundred ordinary ones.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -122,7 +123,7 @@ def build_design(
 
     stacked = {n: signals[n].stack(future_stack=True) for n in names}
     x = pd.DataFrame(stacked)[names]
-    y = target.stack(future_stack=True).rename("target")
+    y = cast(pd.Series, target.stack(future_stack=True)).rename("target")
 
     frame = x.join(y, how="inner")
     keep = frame["target"].notna() & (frame[names].notna().sum(axis=1) >= min_features)
@@ -149,7 +150,7 @@ def build_design(
         context.index = frame.index
         # Sector as an integer code rather than one column per sector: the booster
         # splits on it happily and the width does not grow with the taxonomy.
-        sector_codes = ctx.sectors.stack(future_stack=True).reindex(frame.index)
+        sector_codes = cast(pd.Series, ctx.sectors.stack(future_stack=True)).reindex(frame.index)
         context["sector_code"] = pd.factorize(sector_codes)[0].astype(float)
         frame = frame.join(context)
         columns += list(CONTEXT_FEATURES)

@@ -13,29 +13,51 @@ SQL, so this exists to make the library browsable at the point of use.
 from __future__ import annotations
 
 import argparse
+from typing import Any
 
 import pandas as pd
 
-from .store import connect
+from .store import Connection, connect
 
 pd.set_option("display.width", 200)
 pd.set_option("display.max_colwidth", 70)
 pd.set_option("display.float_format", lambda v: f"{v:+.4f}")
 
 
-def top_alphas(conn, limit: int = 20) -> pd.DataFrame:
-    """Best candidates any search has produced, by in-sample fitness."""
+def top_alphas(conn: Connection, limit: int = 20) -> pd.DataFrame:
+    """Best candidates by one coherent winning search row.
+
+    Monotonicity is a validation metric, not a search term. It is therefore read from
+    the latest validation verdict; legacy verdicts created before migration 006 show
+    it as missing rather than fabricating it from unrelated search aggregates.
+    """
     return pd.DataFrame(
         conn.execute(
             """
+            WITH winning_result AS (
+                SELECT DISTINCT ON (r.alpha_hash)
+                       r.alpha_hash, r.fitness, r.icir, r.turnover, r.run_id
+                FROM search_result r
+                ORDER BY r.alpha_hash, r.fitness DESC NULLS LAST, r.run_id DESC
+            ), run_counts AS (
+                SELECT alpha_hash, count(DISTINCT run_id) AS runs
+                FROM search_result GROUP BY alpha_hash
+            ), latest_validation AS (
+                SELECT DISTINCT ON (alpha_hash) alpha_hash, monotonicity
+                FROM verdict
+                WHERE segment = 'validation'
+                ORDER BY alpha_hash, created_at DESC, verdict_id DESC
+            )
             SELECT a.expression, a.complexity AS nodes, a.lookback,
-                   max(r.fitness) AS fitness, max(r.icir) AS icir,
-                   max(r.monotonicity) AS monotonicity, min(r.turnover) AS turnover,
-                   count(DISTINCT r.run_id) AS runs
-            FROM search_result r JOIN alpha a USING (alpha_hash)
+                   w.fitness, w.icir,
+                   v.monotonicity AS validation_monotonicity,
+                   w.turnover, c.runs
+            FROM winning_result w
+            JOIN alpha a USING (alpha_hash)
+            JOIN run_counts c USING (alpha_hash)
+            LEFT JOIN latest_validation v USING (alpha_hash)
             WHERE a.superseded_by IS NULL
-            GROUP BY a.expression, a.complexity, a.lookback
-            ORDER BY max(r.fitness) DESC NULLS LAST
+            ORDER BY w.fitness DESC NULLS LAST
             LIMIT %s
             """,
             (limit,),
@@ -43,7 +65,7 @@ def top_alphas(conn, limit: int = 20) -> pd.DataFrame:
     )
 
 
-def accepted(conn, limit: int = 50) -> pd.DataFrame:
+def accepted(conn: Connection, limit: int = 50) -> pd.DataFrame:
     """Alphas that cleared every validation gate."""
     return pd.DataFrame(
         conn.execute(
@@ -61,7 +83,7 @@ def accepted(conn, limit: int = 50) -> pd.DataFrame:
     )
 
 
-def rejections(conn) -> pd.DataFrame:
+def rejections(conn: Connection) -> pd.DataFrame:
     """Which gate is doing the work — kept precisely so this question is answerable."""
     return pd.DataFrame(
         conn.execute(
@@ -75,7 +97,7 @@ def rejections(conn) -> pd.DataFrame:
     )
 
 
-def runs(conn, limit: int = 20) -> pd.DataFrame:
+def runs(conn: Connection, limit: int = 20) -> pd.DataFrame:
     return pd.DataFrame(
         conn.execute(
             """
@@ -88,7 +110,7 @@ def runs(conn, limit: int = 20) -> pd.DataFrame:
     )
 
 
-def one_alpha(conn, prefix: str) -> dict:
+def one_alpha(conn: Connection, prefix: str) -> dict[str, Any]:
     """Everything the library knows about a single alpha, matched on a hash prefix."""
     row = conn.execute(
         "SELECT * FROM alpha WHERE alpha_hash LIKE %s LIMIT 1", (f"{prefix}%",)
@@ -159,6 +181,8 @@ def main() -> None:
             "(SELECT count(*) FROM verdict WHERE accepted) AS accepted, "
             "(SELECT count(*) FROM search_run) AS runs"
         ).fetchone()
+        if counts is None:
+            raise RuntimeError("library counts query returned no row")
         print(
             f"\nlibrary: {counts['alphas']} live alphas "
             f"({counts['superseded']} superseded as duplicates), "

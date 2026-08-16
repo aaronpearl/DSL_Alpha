@@ -42,7 +42,7 @@ def configure(
 
     console = logging.StreamHandler(sys.stdout)
     console.setFormatter(logging.Formatter(CONSOLE_FORMAT))
-    console._dsl_alpha = True  # noqa: SLF001 - our marker, checked above
+    setattr(console, "_dsl_alpha", True)  # noqa: B010 -- marker on stdlib handler
     root.addHandler(console)
 
     path = None
@@ -51,8 +51,8 @@ def configure(
         path = LOG_DIR / f"{name}.log"
         handler = logging.FileHandler(path)
         handler.setFormatter(logging.Formatter(FILE_FORMAT))
-        handler._dsl_alpha = True  # noqa: SLF001
+        setattr(handler, "_dsl_alpha", True)  # noqa: B010 -- marker on stdlib handler
         root.addHandler(handler)
 
-    root._dsl_alpha_path = path  # noqa: SLF001
+    setattr(root, "_dsl_alpha_path", path)  # noqa: B010 -- marker on stdlib logger
     return path

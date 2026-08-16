@@ -14,7 +14,19 @@ import pytest
 
 from data.panels_io import PRICE_FIELDS, latest_snapshot, load_context
 from dsl import Context, canonical, parse
-from research import LoopConfig, LoopState, load_checkpoint, save_checkpoint
+from research import (
+    CheckpointError,
+    DoctorCheck,
+    FactorModeError,
+    LoopConfig,
+    LoopState,
+    Readiness,
+    doctor_exit_code,
+    format_report,
+    load_checkpoint,
+    load_checkpoint_cache,
+    save_checkpoint,
+)
 from research.runner import run_loop
 from search import evolve, split_context
 from search.parallel import ParallelEvaluator
@@ -42,6 +54,38 @@ def test_snapshot_round_trips(tmp_path, dsl_context):
     for field in PRICE_FIELDS:
         pd.testing.assert_frame_equal(restored.panels[field], dsl_context.panels[field])
     pd.testing.assert_series_equal(restored.market["vix"], dsl_context.market["vix"])
+
+
+def test_saved_snapshot_is_manifested_immutable_and_verified(tmp_path, dsl_context):
+    from data.panels import PanelSet, save_panels
+    from data.panels_io import SNAPSHOT_MANIFEST, SnapshotIntegrityError, verify_snapshot
+
+    panel_set = PanelSet(
+        panels={name: dsl_context.panels[name] for name in PRICE_FIELDS},
+        market={"vix": dsl_context.market["vix"]},
+        sectors=dsl_context.sectors,
+        as_of=pd.Timestamp("2026-01-01"),
+    )
+    target = save_panels(panel_set, tmp_path)
+    assert (target / SNAPSHOT_MANIFEST).is_file()
+    assert verify_snapshot(target, require_manifest=True)["n_dates"] == len(dsl_context.index)
+
+    with pytest.raises(FileExistsError, match="immutable"):
+        save_panels(panel_set, tmp_path)
+
+    close_path = target / "close.parquet"
+    close_path.write_bytes(close_path.read_bytes() + b"tampered")
+    with pytest.raises(SnapshotIntegrityError, match="mismatch"):
+        load_context(target)
+
+
+def test_legacy_snapshot_is_readable_but_not_admissible_evidence(tmp_path, dsl_context):
+    from data.panels_io import SnapshotIntegrityError, verify_snapshot
+
+    snap = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    assert verify_snapshot(snap) is None
+    with pytest.raises(SnapshotIntegrityError, match="no manifest"):
+        verify_snapshot(snap, require_manifest=True)
 
 
 def test_panels_are_narrowed_to_float32_except_close(tmp_path, dsl_context):
@@ -107,6 +151,52 @@ def test_missing_snapshot_says_how_to_build_one(tmp_path):
         latest_snapshot(tmp_path)
 
 
+def test_doctor_distinguishes_degraded_and_unsafe_states(tmp_path, dsl_context, monkeypatch):
+    from data.factors import FACTOR_COLUMNS
+    from data.panels import PanelSet, save_panels
+    from research.doctor import run_checks
+
+    panel_directory = tmp_path / "panels"
+    save_panels(
+        PanelSet(
+            panels={name: dsl_context.panels[name] for name in PRICE_FIELDS},
+            market={"vix": dsl_context.market["vix"]},
+            sectors=dsl_context.sectors,
+            as_of=pd.Timestamp("2026-01-01"),
+            data_quality_report={"summary": {"release_passed": True}},
+        ),
+        panel_directory,
+    )
+    factors = pd.DataFrame(0.0, index=dsl_context.index, columns=FACTOR_COLUMNS)
+    factor_path = tmp_path / "factors.parquet"
+    factors.to_parquet(factor_path)
+    monkeypatch.setattr("research.doctor._available_memory_bytes", lambda: 8 * 1024**3)
+
+    checks = run_checks(
+        panel_directory=panel_directory,
+        factor_path=factor_path,
+        require_database=False,
+    )
+    assert doctor_exit_code(checks) == Readiness.DEGRADED
+    assert "research readiness: degraded" in format_report(checks)
+
+    unsafe = run_checks(
+        panel_directory=tmp_path / "missing",
+        factor_path=tmp_path / "missing.parquet",
+        require_database=False,
+    )
+    assert doctor_exit_code(unsafe) == Readiness.UNSAFE
+
+
+def test_doctor_exit_code_uses_worst_check():
+    checks = [
+        DoctorCheck("one", Readiness.READY, "ok"),
+        DoctorCheck("two", Readiness.UNSAFE, "broken"),
+        DoctorCheck("three", Readiness.DEGRADED, "optional"),
+    ]
+    assert doctor_exit_code(checks) == 2
+
+
 def test_an_alpha_scores_the_same_from_a_snapshot(tmp_path, dsl_context):
     """A pinned snapshot must not quietly change what an expression evaluates to."""
     from dsl import evaluate_alpha
@@ -133,6 +223,98 @@ def test_resuming_restores_the_population(tmp_path):
     assert [canonical(e) for e in restored_population] == [canonical(e) for e in population]
 
 
+def test_resuming_restores_the_complete_fitness_cache(tmp_path):
+    from search.fitness import Fitness
+
+    cached = Fitness(
+        value=0.31,
+        ic_mean=0.02,
+        icir=0.10,
+        residual_sharpe=0.04,
+        scored_on="residual_sharpe",
+        fingerprint=np.array([0.1, 0.2, 0.3]),
+        stability=0.8,
+    )
+    save_checkpoint(
+        "run",
+        LoopState(cycle=1),
+        {"cs_rank(close)": cached},
+        [parse("cs_rank(close)")],
+        tmp_path,
+    )
+    restored = load_checkpoint_cache("run", tmp_path)["cs_rank(close)"]
+    assert restored.value == pytest.approx(cached.value)
+    assert restored.residual_sharpe == pytest.approx(cached.residual_sharpe)
+    assert restored.scored_on == cached.scored_on
+    assert restored.stability == pytest.approx(cached.stability)
+    np.testing.assert_allclose(restored.fingerprint, cached.fingerprint)
+
+
+def test_interrupted_generation_resume_is_seed_identical(dsl_context):
+    """Restoring only expressions/cache changes later random draws; RNG progress is state."""
+    kwargs = dict(
+        generations=5,
+        population_size=16,
+        seed=41,
+        patience=None,
+        min_diversity=-1.0,
+        memory_floor=0,
+    )
+    uninterrupted = evolve(dsl_context, **kwargs)
+    captured = {}
+
+    class Interrupted(RuntimeError):
+        pass
+
+    def stop_after_two(generation, partial, population):
+        if generation == 1:
+            captured.update(partial=partial, population=population)
+            raise Interrupted
+
+    with pytest.raises(Interrupted):
+        evolve(dsl_context, on_generation=stop_after_two, **kwargs)
+
+    partial = captured["partial"]
+    resumed = evolve(
+        dsl_context,
+        seed_population=captured["population"],
+        initial_cache=partial.cache,
+        initial_rng_state=partial.rng_state,
+        start_generation=partial.next_generation,
+        initial_history=partial.history.reset_index().to_dict("records"),
+        initial_best_so_far=partial.best_so_far,
+        initial_stagnant_for=partial.stagnant_for,
+        initial_hall=[item.expr for item in partial.best],
+        **kwargs,
+    )
+    assert resumed.cache_size == uninterrupted.cache_size
+    assert resumed.trials == uninterrupted.cache_size - partial.cache_size
+    assert [canonical(item.expr) for item in resumed.best] == [
+        canonical(item.expr) for item in uninterrupted.best
+    ]
+    assert [item.value for item in resumed.best] == pytest.approx(
+        [item.value for item in uninterrupted.best]
+    )
+
+
+def test_checkpoint_metadata_prevents_an_incompatible_resume(tmp_path):
+    metadata = {"snapshot": "one", "fitness_version": 2}
+    save_checkpoint("run", LoopState(cycle=1), {}, [], tmp_path, metadata)
+    assert load_checkpoint("run", tmp_path, expected_metadata=metadata)[0].cycle == 1
+    with pytest.raises(CheckpointError, match="does not match"):
+        load_checkpoint(
+            "run",
+            tmp_path,
+            expected_metadata={"snapshot": "two", "fitness_version": 2},
+        )
+
+
+@pytest.mark.parametrize("name", ["../escape", "/absolute", "two words", ""])
+def test_checkpoint_name_cannot_escape_its_directory(tmp_path, name):
+    with pytest.raises(CheckpointError, match="checkpoint name"):
+        save_checkpoint(name, LoopState(), {}, [], tmp_path)
+
+
 def test_a_fresh_run_starts_clean(tmp_path):
     state, population = load_checkpoint("never-run", tmp_path)
     assert state.cycle == 0 and population == []
@@ -141,8 +323,10 @@ def test_a_fresh_run_starts_clean(tmp_path):
 def test_an_unparseable_saved_expression_does_not_block_resume(tmp_path):
     """A checkpoint written before an operator rename must not strand the run."""
     save_checkpoint("run", LoopState(cycle=1), {}, [parse("cs_rank(close)")], tmp_path)
-    path = tmp_path / "run_population.json"
-    path.write_text(json.dumps(["cs_rank(close)", "sma(close, 20)"]))  # 'sma' was renamed
+    path = tmp_path / "run_checkpoint.json"
+    payload = json.loads(path.read_text())
+    payload["population"] = ["cs_rank(close)", "sma(close, 20)"]  # 'sma' was renamed
+    path.write_text(json.dumps(payload))
 
     state, population = load_checkpoint("run", tmp_path)
     assert state.cycle == 1
@@ -229,6 +413,39 @@ def test_loop_config_defaults_are_sane():
     assert config.crowding_penalty > 0
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("cycles", 0),
+        ("generations_per_cycle", 0),
+        ("population_size", 1),
+        ("horizon", 0),
+        ("processes", 0),
+        ("random_cycle_fraction", 1.1),
+    ],
+)
+def test_loop_config_rejects_invalid_values(field, value):
+    with pytest.raises(ValueError):
+        LoopConfig(**{field: value})
+
+
+def test_non_default_horizon_reaches_the_research_split(monkeypatch, tmp_path, dsl_context):
+    import research.runner as runner
+
+    seen = {}
+    monkeypatch.setattr(runner, "latest_snapshot", lambda: tmp_path / "snapshot")
+    monkeypatch.setattr(runner, "load_context", lambda _: dsl_context)
+
+    def capture(ctx, *fractions, purge=5):
+        seen["purge"] = purge
+        raise RuntimeError("stop after split")
+
+    monkeypatch.setattr(runner, "split_context", capture)
+    with pytest.raises(RuntimeError, match="stop after split"):
+        runner.run_loop(LoopConfig(horizon=20, persist_results=False), checkpoint_dir=tmp_path)
+    assert seen["purge"] == 20
+
+
 def test_the_factor_matrix_actually_reaches_the_scorer():
     """Implemented, tested, and never called is the failure mode this repo already had
     once — the whole validation pipeline sat unwired while the library filled up."""
@@ -242,8 +459,7 @@ def test_the_factor_matrix_actually_reaches_the_scorer():
     assert 'fitness_kwargs["factors"]' in source
 
 
-def test_an_offline_run_falls_back_rather_than_failing(monkeypatch):
-    """The factor file is a network fetch; a search should not depend on one."""
+def test_factor_loader_reports_unavailable_data(monkeypatch):
     import research.runner as runner
 
     monkeypatch.setattr(
@@ -254,6 +470,22 @@ def test_an_offline_run_falls_back_rather_than_failing(monkeypatch):
         runner.load_factor_matrix(pd.DatetimeIndex(pd.bdate_range("2020-01-01", periods=50)))
         is None
     )
+
+
+def test_factor_orthogonal_run_fails_closed_when_factors_are_missing(
+    monkeypatch, tmp_path, dsl_context
+):
+    import research.runner as runner
+
+    monkeypatch.setattr(runner, "load_context", lambda _: dsl_context)
+    monkeypatch.setattr(runner, "load_factor_matrix", lambda _: None)
+    monkeypatch.setattr(runner, "connect", None, raising=False)
+    with pytest.raises(FactorModeError, match="--raw-ic"):
+        runner.run_loop(
+            LoopConfig(factor_orthogonal=True, persist_results=False),
+            snapshot=tmp_path / "2026-01-01",
+            checkpoint_dir=tmp_path,
+        )
 
 
 def test_the_factor_matrix_lines_up_with_the_training_dates():
@@ -299,7 +531,13 @@ def test_every_config_field_that_changes_a_run_is_reachable_from_the_cli():
     help_text = subprocess.run(
         [sys.executable, "-m", "research", "--help"], capture_output=True, text=True
     ).stdout
-    for name in ("crowding_prior", "seed_catalogue", "raw-ic", "random-fraction"):
+    for name in (
+        "crowding_prior",
+        "seed_catalogue",
+        "raw-ic",
+        "random-fraction",
+        "no-library",
+    ):
         assert name.replace("_", "-") in help_text or name in help_text, name
 
 
@@ -350,9 +588,9 @@ def test_the_loop_runs_end_to_end(tmp_path, caplog):
         population_size=8,
         processes=1,
         crowding_prior_size=0,
+        factor_orthogonal=False,
+        persist_results=False,
     )
-    # A test DSN always: with `dsn=None` the loop connects to the working library and
-    # writes this run's throwaway alphas into it.
     state = run_loop(
         config=config,
         name="_test",
@@ -366,7 +604,7 @@ def test_the_loop_runs_end_to_end(tmp_path, caplog):
 
     assert state.cycle == 1
     assert state.total_trials > 0, "a cycle that evaluates nothing has not run"
-    checkpoint = tmp_path / "checkpoints" / "_test_state.json"
+    checkpoint = tmp_path / "checkpoints" / "_test_checkpoint.json"
     assert checkpoint.exists(), "the cycle did not checkpoint, so it could not resume"
 
 

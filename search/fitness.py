@@ -46,6 +46,7 @@ Fitness is computed on the training window only. The holdout is never touched he
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -466,7 +467,7 @@ class FitnessCache:
         """Reload a previous run's scores, so a resumed run does not re-pay for them."""
         self._store.update(store)
 
-    def get(self, expr: Expr, compute) -> Fitness:
+    def get(self, expr: Expr, compute: Callable[[Expr], Fitness]) -> Fitness:
         key = canonical(expr)
         cached = self._store.get(key)
         if cached is not None:

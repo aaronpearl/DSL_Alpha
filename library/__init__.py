@@ -5,6 +5,7 @@ from .store import (
     LibraryError,
     SnapshotRef,
     accepted_alphas,
+    claim_holdout,
     connect,
     create_schema,
     panel_fingerprint,
@@ -14,6 +15,9 @@ from .store import (
     record_snapshot,
     record_verdict,
     rejection_summary,
+    require_current_schema,
+    required_schema_version,
+    schema_version,
 )
 
 __all__ = [
@@ -21,6 +25,7 @@ __all__ = [
     "LibraryError",
     "SnapshotRef",
     "accepted_alphas",
+    "claim_holdout",
     "connect",
     "create_schema",
     "panel_fingerprint",
@@ -30,4 +35,7 @@ __all__ = [
     "record_snapshot",
     "record_verdict",
     "rejection_summary",
+    "require_current_schema",
+    "required_schema_version",
+    "schema_version",
 ]

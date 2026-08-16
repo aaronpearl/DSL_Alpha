@@ -29,6 +29,8 @@ on, because a threshold without its provenance is another round number.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -84,7 +86,7 @@ def calibrate(
     statistic: str,
     null: str,
     percentile: float = 95.0,
-    **provenance,
+    **provenance: Any,
 ) -> Calibration:
     """Turn a null distribution into a recorded threshold."""
     if samples.size == 0:

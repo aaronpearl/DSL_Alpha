@@ -1,0 +1,11 @@
+# Numerical versions are exact because changes can alter ranks and validation gates.
+numpy==2.5.1
+pandas==3.0.5
+scikit-learn==1.9.0
+scipy==1.18.0
+
+# Data access and PostgreSQL persistence.
+lxml==6.1.1
+requests==2.34.2
+pyarrow==25.0.0
+psycopg[binary]==3.3.4

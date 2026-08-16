@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Callable
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -32,11 +33,11 @@ Series = pd.DataFrame | pd.Series
 # --------------------------------------------------------------------------
 
 
-def _roll(x: Series, window: int):
+def _roll(x: Series, window: int) -> Any:
     return x.rolling(window, min_periods=window)
 
 
-def _safe_div(a, b):
+def _safe_div(a: Any, b: Any) -> Any:
     """Division with 0 -> NaN rather than +/-inf, aligned on the date axis.
 
     `DataFrame / Series` aligns the series index against the frame's *columns*, so
@@ -52,13 +53,13 @@ def _safe_div(a, b):
     return _drop_inf(out)
 
 
-def _drop_inf(x):
+def _drop_inf(x: Any) -> Any:
     if isinstance(x, pd.DataFrame | pd.Series):
         return x.replace([np.inf, -np.inf], np.nan)
     return np.nan if np.isinf(x) else x
 
 
-def broadcast_pair(a, b):
+def broadcast_pair(a: Any, b: Any) -> tuple[Any, Any]:
     """Align a panel with a market series or scalar so pandas cannot mis-reindex."""
     if isinstance(a, pd.DataFrame) and isinstance(b, pd.Series):
         b = pd.DataFrame({c: b for c in a.columns}, index=a.index)
@@ -67,22 +68,22 @@ def broadcast_pair(a, b):
     return a, b
 
 
-def _binary(fn: Callable):
-    def apply(a, b, **_):
+def _binary(fn: Callable[[Any, Any], Any]) -> Callable[..., Any]:
+    def apply(a: Any, b: Any, **_: Any) -> Any:
         a, b = broadcast_pair(a, b)
         return fn(a, b)
 
     return apply
 
 
-def _valid(x):
+def _valid(x: Any) -> pd.DataFrame | pd.Series | None:
     """Where `x` is known. `None` means "scalar, always known" — Const rejects NaN."""
     if isinstance(x, pd.DataFrame | pd.Series):
         return x.notna()
     return None
 
 
-def _keep_unknown(result, source):
+def _keep_unknown(result: Any, source: Any) -> Any:
     """Re-impose NaN wherever `source` was unknown, and carry booleans as floats.
 
     Comparing against an unknown must yield an unknown, not False — otherwise a
@@ -93,8 +94,8 @@ def _keep_unknown(result, source):
     return out if mask is None else out.where(mask)
 
 
-def _compare(op: Callable):
-    def apply(a, b, **_):
+def _compare(op: Callable[[Any, Any], Any]) -> Callable[..., Any]:
+    def apply(a: Any, b: Any, **_: Any) -> Any:
         a, b = broadcast_pair(a, b)
         va, vb = _valid(a), _valid(b)
         mask = va if vb is None else vb if va is None else (va & vb)
@@ -104,14 +105,14 @@ def _compare(op: Callable):
     return apply
 
 
-def _as_frame_like(value, reference):
+def _as_frame_like(value: Any, reference: Any) -> Any:
     """Promote a scalar to the shape of `reference`."""
     if isinstance(value, pd.DataFrame | pd.Series):
         return value
     return reference * 0.0 + float(value)
 
 
-def _select(cond, a, b):
+def _select(cond: Any, a: Any, b: Any) -> Any:
     cond, a = broadcast_pair(cond, a)
     cond, b = broadcast_pair(cond, b)
     a, b = broadcast_pair(a, b)
@@ -128,11 +129,13 @@ def _as_numpy(x: Series) -> tuple[np.ndarray, bool]:
 
 def _restore(values: np.ndarray, like: Series, was_series: bool) -> Series:
     if was_series:
-        return pd.Series(values[:, 0], index=like.index, name=like.name)
-    return pd.DataFrame(values, index=like.index, columns=like.columns)
+        series = cast(pd.Series, like)
+        return pd.Series(values[:, 0], index=series.index, name=series.name)
+    frame = cast(pd.DataFrame, like)
+    return pd.DataFrame(values, index=frame.index, columns=frame.columns)
 
 
-def _windowed_reduce(x: Series, window: int, reduce) -> Series:
+def _windowed_reduce(x: Series, window: int, reduce: Callable[[np.ndarray], np.ndarray]) -> Series:
     """Apply a numpy reduction over every full trailing window.
 
     Uses a strided view so the reduction happens in C. The previous per-column
@@ -208,15 +211,17 @@ def _row_rank_pct(group: np.ndarray) -> np.ndarray:
     return pd.DataFrame(group).rank(axis=1, pct=True).to_numpy()
 
 
-def _nan_mean(group):
+def _nan_mean(group: np.ndarray) -> np.ndarray:
     return np.nanmean(group, axis=1, keepdims=True)
 
 
-def _nan_std(group):
+def _nan_std(group: np.ndarray) -> np.ndarray:
     return np.nanstd(group, axis=1, keepdims=True, ddof=1)
 
 
-def _by_sector(x: pd.DataFrame, ctx: Context, reduce_group) -> pd.DataFrame:
+def _by_sector(
+    x: pd.DataFrame, ctx: Context, reduce_group: Callable[[np.ndarray], np.ndarray]
+) -> pd.DataFrame:
     """Apply a row-wise reduction independently within each (date, sector) group.
 
     Runs on raw arrays rather than masked DataFrames. Masking a frame per sector
@@ -238,26 +243,26 @@ def _by_sector(x: pd.DataFrame, ctx: Context, reduce_group) -> pd.DataFrame:
     return pd.DataFrame(out, index=x.index, columns=x.columns)
 
 
-def cs_rank(x, ctx: Context, **_):
+def cs_rank(x: pd.DataFrame, ctx: Context, **_: Any) -> pd.DataFrame:
     return _by_sector(x, ctx, _row_rank_pct)
 
 
-def cs_demean(x, ctx: Context, **_):
+def cs_demean(x: pd.DataFrame, ctx: Context, **_: Any) -> pd.DataFrame:
     return _by_sector(x, ctx, lambda g: g - _nan_mean(g))
 
 
-def cs_zscore(x, ctx: Context, **_):
+def cs_zscore(x: pd.DataFrame, ctx: Context, **_: Any) -> pd.DataFrame:
     return _by_sector(x, ctx, lambda g: _nan_safe_div(g - _nan_mean(g), _nan_std(g)))
 
 
-def cs_scale(x, ctx: Context, **_):
+def cs_scale(x: pd.DataFrame, ctx: Context, **_: Any) -> pd.DataFrame:
     return _by_sector(
         x, ctx, lambda g: _nan_safe_div(g, np.nansum(np.abs(g), axis=1, keepdims=True))
     )
 
 
-def cs_winsorize(x, ctx: Context, max_std: int, **_):
-    def clip(g):
+def cs_winsorize(x: pd.DataFrame, ctx: Context, max_std: int, **_: Any) -> pd.DataFrame:
+    def clip(g: np.ndarray) -> np.ndarray:
         mean, std = _nan_mean(g), _nan_std(g)
         return np.clip(g, mean - max_std * std, mean + max_std * std)
 
@@ -278,7 +283,7 @@ def normalize_sector_neutral(x: pd.DataFrame, ctx: Context) -> pd.DataFrame:
     sector is not represented in proportion to how dispersed it happens to be.
     """
 
-    def reduce_group(g):
+    def reduce_group(g: np.ndarray) -> np.ndarray:
         centred = g - _nan_mean(g)
         return _nan_safe_div(centred, np.nansum(np.abs(centred), axis=1, keepdims=True))
 
@@ -372,7 +377,7 @@ def ts_entropy(x: Series, window: int) -> Series:
     return _windowed_reduce(x, window, _window_entropy)
 
 
-def hump(x: pd.DataFrame, ctx: Context, min_move: int, **_) -> pd.DataFrame:
+def hump(x: pd.DataFrame, ctx: Context, min_move: int, **_: Any) -> pd.DataFrame:
     """Carry yesterday's value forward unless the signal moved unusually far today.
 
     The threshold is `min_move` multiples of *today's typical move* — the cross-sectional
@@ -410,7 +415,7 @@ def hump(x: pd.DataFrame, ctx: Context, min_move: int, **_) -> pd.DataFrame:
     return pd.DataFrame(out, index=x.index, columns=x.columns)
 
 
-def trade_when(cond, alpha, exit_cond, **_):
+def trade_when(cond: Any, alpha: Any, exit_cond: Any, **_: Any) -> pd.DataFrame:
     """Hold `alpha` while `cond`, blank it when `exit_cond`, otherwise keep yesterday's.
 
     A regime gate with memory. `where` re-decides every day and so churns the book on
@@ -424,7 +429,7 @@ def trade_when(cond, alpha, exit_cond, **_):
     return held.where(~leaving)
 
 
-def vector_neut(x, v, ctx: Context, **_):
+def vector_neut(x: pd.DataFrame, v: pd.DataFrame, ctx: Context, **_: Any) -> pd.DataFrame:
     """Project x off v within each (date, sector) group.
 
     `cs_demean` removes a categorical exposure; a continuous one — beta, size, a
@@ -450,7 +455,7 @@ def vector_neut(x, v, ctx: Context, **_):
     return pd.DataFrame(out, index=a.index, columns=a.columns)
 
 
-IMPLEMENTATIONS: dict[str, Callable] = {
+IMPLEMENTATIONS: dict[str, Callable[..., Any]] = {
     # --- time series, unary -------------------------------------------------
     "ts_mean": lambda x, window, **_: _roll(x, window).mean(),
     "ts_std": lambda x, window, **_: _roll(x, window).std(),

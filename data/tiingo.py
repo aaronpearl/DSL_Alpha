@@ -15,9 +15,12 @@ refetch.
 from __future__ import annotations
 
 import os
+import re
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import requests
@@ -31,6 +34,9 @@ MIN_REQUEST_INTERVAL = float(os.environ.get("TIINGO_MIN_INTERVAL", "0.2"))
 RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 MAX_RETRIES = 4
 RETRY_BACKOFF = 2.0
+MAX_RESPONSE_BYTES = 50 * 1024 * 1024
+MAX_RESPONSE_ROWS = 20_000
+SYMBOL_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,31}$")
 
 _last_request = 0.0
 
@@ -99,7 +105,13 @@ class FetchResult:
     detail: str = ""
 
 
-def _to_frame(payload: list[dict]) -> pd.DataFrame:
+def _safe_symbol(symbol: str) -> str:
+    if not SYMBOL_PATTERN.fullmatch(symbol):
+        raise TiingoError(f"invalid symbol {symbol!r}")
+    return symbol
+
+
+def _to_frame(payload: list[dict[str, Any]]) -> pd.DataFrame:
     if not payload:
         return pd.DataFrame(columns=COLUMNS).set_index("date")
     df = pd.DataFrame(payload)
@@ -117,6 +129,10 @@ def fetch(
     end: str | None = None,
 ) -> FetchResult:
     """Fetch one symbol's daily bars. Network errors are reported, not raised."""
+    try:
+        symbol = _safe_symbol(symbol)
+    except TiingoError as exc:
+        return FetchResult(symbol, _to_frame([]), "error", str(exc))
     session = session or requests.Session()
     params = {"token": api_token(), "startDate": start}
     if end:
@@ -138,14 +154,26 @@ def fetch(
 
     if response.status_code != 200:
         return FetchResult(symbol, _to_frame([]), "error", f"http{response.status_code}")
-    payload = response.json()
+    length = response.headers.get("Content-Length")
+    if length is not None and length.isdigit() and int(length) > MAX_RESPONSE_BYTES:
+        return FetchResult(symbol, _to_frame([]), "error", "response too large")
+    if len(response.content) > MAX_RESPONSE_BYTES:
+        return FetchResult(symbol, _to_frame([]), "error", "response too large")
+    try:
+        payload = response.json()
+    except ValueError:
+        return FetchResult(symbol, _to_frame([]), "error", "invalid json")
     if not isinstance(payload, list) or not payload:
         return FetchResult(symbol, _to_frame([]), "empty", "no rows")
+    if len(payload) > MAX_RESPONSE_ROWS or not all(
+        isinstance(row, dict) and "date" in row for row in payload
+    ):
+        return FetchResult(symbol, _to_frame([]), "error", "invalid response schema")
     return FetchResult(symbol, _to_frame(payload), "ok")
 
 
 def store_path(symbol: str, cache_dir: Path = CACHE_DIR) -> Path:
-    return cache_dir / f"{symbol}.parquet"
+    return cache_dir / f"{_safe_symbol(symbol)}.parquet"
 
 
 def read_stored(symbol: str, cache_dir: Path = CACHE_DIR) -> pd.DataFrame | None:
@@ -155,7 +183,16 @@ def read_stored(symbol: str, cache_dir: Path = CACHE_DIR) -> pd.DataFrame | None
 
 def write_stored(symbol: str, frame: pd.DataFrame, cache_dir: Path = CACHE_DIR) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
-    frame.to_parquet(store_path(symbol, cache_dir), compression="zstd")
+    target = store_path(symbol, cache_dir)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{target.name}-", dir=cache_dir)
+    os.close(descriptor)
+    path = Path(temporary)
+    try:
+        frame.to_parquet(path, compression="zstd")
+        path.replace(target)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def has_corporate_action(frame: pd.DataFrame) -> bool:

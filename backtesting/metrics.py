@@ -241,7 +241,11 @@ def ic_half_life(profile: pd.DataFrame) -> float:
 def quantile_labels(signal: pd.DataFrame, n_quantiles: int = 5) -> pd.DataFrame:
     """Assign each name to a bucket by signal rank within its date."""
     ranks = signal.rank(axis=1, pct=True)
-    labels = np.ceil(ranks * n_quantiles)
+    labels = pd.DataFrame(
+        np.ceil(ranks.to_numpy(dtype=float) * n_quantiles),
+        index=ranks.index,
+        columns=ranks.columns,
+    )
     return labels.where(ranks.notna()).clip(lower=1, upper=n_quantiles)
 
 

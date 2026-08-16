@@ -20,27 +20,46 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
+import subprocess
+import tempfile
 import time
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
 
 from data.panels_io import latest_snapshot, load_context
 from data.paths import CHECKPOINT_DIR as _CHECKPOINT_DIR
-from dsl import Expr, canonical, evaluate_alpha, parse
+from dsl import Context, Expr, canonical, evaluate_alpha, parse
 from search import evolve
-from search.evolve import split_context
-from search.fitness import Fitness
+from search.evolve import EvolutionResult, split_context
+from search.fitness import FITNESS_VERSION, Fitness
 from search.seeds import seed_expressions
+
+if TYPE_CHECKING:
+    from library.store import Connection
 
 # Imported rather than defined here: `library/reset.py` clears these, and having it
 # reach into `research` for the path put a cycle in the import graph.
 CHECKPOINT_DIR = _CHECKPOINT_DIR
 
 log = logging.getLogger(__name__)
+
+CHECKPOINT_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
+
+
+class CheckpointError(RuntimeError):
+    """A checkpoint is unsafe, corrupt, or incompatible with the requested run."""
+
+
+class FactorModeError(RuntimeError):
+    """Factor-orthogonal scoring was requested without usable factor data."""
 
 
 @dataclass
@@ -58,11 +77,11 @@ class LoopConfig:
     horizon: int = 5
     seed: int = 0
     max_depth: int = 4
-    keep_best: int = 60
+    keep_best: int = 30
     crowding_penalty: float = 0.25
     processes: int | None = None
     #: How many library alphas to seed the next cycle's population with.
-    seed_from_library: int = 30
+    seed_from_library: int = 20
     #: Generations without improvement before a cycle is declared converged.
     patience: int = 4
     #: Population diversity below this also ends a cycle.
@@ -85,10 +104,8 @@ class LoopConfig:
     train_fraction: float = 0.6
     validation_fraction: float = 0.2
     #: Score each candidate on the return stream the known risk premia cannot explain,
-    #: rather than on its raw IC. Without this the search spends thousands of trials
-    #: rediscovering momentum — which it did, producing a top twenty that was one idea
-    #: printed twenty times. Falls back silently to raw IC if the factor file is
-    #: unavailable, since an offline run is better than no run.
+    #: rather than on its raw IC. Missing factors are fatal in this mode; raw IC must be
+    #: explicitly requested so the degraded scoring semantics are visible in provenance.
     factor_orthogonal: bool = True
     #: How many library alphas the crowding reference set carries. Zero disables it and
     #: restores the behaviour where every cycle could rediscover what the library holds.
@@ -96,6 +113,35 @@ class LoopConfig:
     #: Start a seeded cycle from the hand-written catalogue when the library has nothing
     #: to offer, rather than falling back to a blind random population.
     use_seed_catalogue: bool = True
+    #: Persistence is architectural, so failure is fatal unless an explicitly
+    #: non-persistent diagnostic run was requested.
+    persist_results: bool = True
+
+    def __post_init__(self) -> None:
+        if self.cycles < 1:
+            raise ValueError("cycles must be >= 1")
+        if self.generations_per_cycle < 1:
+            raise ValueError("generations_per_cycle must be >= 1")
+        if self.population_size < 2:
+            raise ValueError("population_size must be >= 2")
+        if self.horizon < 1:
+            raise ValueError("horizon must be >= 1")
+        if self.max_depth < 1 or self.keep_best < 1:
+            raise ValueError("max_depth and keep_best must be >= 1")
+        if self.processes is not None and self.processes < 1:
+            raise ValueError("processes must be >= 1")
+        for name, value in (
+            ("random_cycle_fraction", self.random_cycle_fraction),
+            ("restart_library_fraction", self.restart_library_fraction),
+            ("train_fraction", self.train_fraction),
+            ("validation_fraction", self.validation_fraction),
+        ):
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"{name} must be between 0 and 1")
+        if self.train_fraction <= 0 or self.validation_fraction <= 0:
+            raise ValueError("train_fraction and validation_fraction must be positive")
+        if self.train_fraction + self.validation_fraction >= 1:
+            raise ValueError("train_fraction + validation_fraction must be < 1")
 
 
 @dataclass
@@ -107,19 +153,63 @@ class LoopState:
     elapsed_seconds: float = 0.0
     accepted: int = 0
     restarts: int = 0
-    history: list = field(default_factory=list)
+    history: list[dict[str, Any]] = field(default_factory=list)
+    generation_in_cycle: int = 0
+    evolution_rng_state: Mapping[str, Any] | None = None
+    evolution_history: list[dict[str, Any]] = field(default_factory=list)
+    evolution_best_so_far: float = float("-inf")
+    evolution_stagnant_for: int = 0
+    evolution_hall: list[str] = field(default_factory=list)
+    cycle_start_cache_size: int = 0
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=1, default=str)
 
 
-def _checkpoint_paths(name: str, directory: Path) -> tuple[Path, Path, Path]:
+def _checkpoint_paths(name: str, directory: Path) -> tuple[Path, Path, Path, Path]:
+    if not CHECKPOINT_NAME.fullmatch(name):
+        raise CheckpointError("checkpoint name must contain only letters, numbers, '.', '_' or '-'")
     directory.mkdir(parents=True, exist_ok=True)
     return (
         directory / f"{name}_state.json",
         directory / f"{name}_cache.json",
         directory / f"{name}_population.json",
+        directory / f"{name}_metadata.json",
     )
+
+
+def _checkpoint_bundle(name: str, directory: Path) -> Path:
+    _checkpoint_paths(name, directory)  # validates the name and creates the directory
+    return directory / f"{name}_checkpoint.json"
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        Path(temporary).replace(path)
+    except Exception:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def _fitness_payload(fitness: Fitness) -> dict[str, Any]:
+    payload = asdict(fitness)
+    if fitness.fingerprint is not None:
+        payload["fingerprint"] = fitness.fingerprint.tolist()
+    return payload
+
+
+def _fitness_from_payload(payload: dict[str, Any]) -> Fitness:
+    allowed = {item.name for item in fields(Fitness)}
+    values = {key: value for key, value in payload.items() if key in allowed}
+    if values.get("fingerprint") is not None:
+        values["fingerprint"] = np.asarray(values["fingerprint"], dtype=float)
+    return Fitness(**values)
 
 
 def save_checkpoint(
@@ -128,23 +218,57 @@ def save_checkpoint(
     cache: dict[str, Fitness],
     population: list[Expr],
     directory: Path = CHECKPOINT_DIR,
+    metadata: dict[str, Any] | None = None,
 ) -> None:
     """Persist enough to resume without re-scoring anything already scored."""
-    state_path, cache_path, pop_path = _checkpoint_paths(name, directory)
-    state_path.write_text(state.to_json())
-    # Only the scalar fitness is kept: the fingerprint is cheap to recompute and would
-    # dominate the file, and a resumed run rebuilds it on first use anyway.
-    cache_path.write_text(
-        json.dumps({k: {"value": f.value, "icir": f.icir} for k, f in cache.items()})
-    )
-    pop_path.write_text(json.dumps([canonical(e) for e in population]))
+    bundle = {
+        "schema_version": 1,
+        "state": asdict(state),
+        "cache": {key: _fitness_payload(value) for key, value in cache.items()},
+        "population": [canonical(e) for e in population],
+        "metadata": metadata or {"fitness_version": FITNESS_VERSION},
+    }
+    _atomic_write_text(_checkpoint_bundle(name, directory), json.dumps(bundle, sort_keys=True))
 
 
-def load_checkpoint(name: str, directory: Path = CHECKPOINT_DIR) -> tuple[LoopState, list[Expr]]:
+def load_checkpoint(
+    name: str,
+    directory: Path = CHECKPOINT_DIR,
+    expected_metadata: dict[str, Any] | None = None,
+) -> tuple[LoopState, list[Expr]]:
     """Resume a run, or start a fresh one when no checkpoint exists."""
-    state_path, _, pop_path = _checkpoint_paths(name, directory)
+    bundle_path = _checkpoint_bundle(name, directory)
+    if bundle_path.exists():
+        try:
+            bundle = json.loads(bundle_path.read_text())
+            if bundle.get("schema_version") != 1:
+                raise CheckpointError("unsupported checkpoint schema")
+            actual_metadata = bundle["metadata"]
+            state_payload = bundle["state"]
+            population_payload = bundle["population"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise CheckpointError(f"invalid checkpoint bundle at {bundle_path}") from exc
+        if expected_metadata is not None and actual_metadata != expected_metadata:
+            raise CheckpointError("checkpoint does not match this snapshot and configuration")
+        state = LoopState(**state_payload)
+        population = []
+        for expression in population_payload:
+            try:
+                population.append(parse(expression))
+            except Exception:  # noqa: BLE001 - a pre-rename expression is skipped explicitly
+                log.warning("skipping unparseable checkpoint expression: %s", expression)
+        return state, population
+
+    # Read compatibility for checkpoints written before the atomic bundle schema.
+    state_path, _, pop_path, metadata_path = _checkpoint_paths(name, directory)
     if not state_path.exists():
         return LoopState(), []
+    if expected_metadata is not None:
+        if not metadata_path.exists():
+            raise CheckpointError("checkpoint predates compatibility metadata")
+        actual = json.loads(metadata_path.read_text())
+        if actual != expected_metadata:
+            raise CheckpointError("checkpoint does not match this snapshot and configuration")
     state = LoopState(**json.loads(state_path.read_text()))
     population = []
     if pop_path.exists():
@@ -156,11 +280,45 @@ def load_checkpoint(name: str, directory: Path = CHECKPOINT_DIR) -> tuple[LoopSt
     return state, population
 
 
+def load_checkpoint_cache(name: str, directory: Path = CHECKPOINT_DIR) -> dict[str, Fitness]:
+    """Restore every memoized score from a generation-level checkpoint."""
+    bundle_path = _checkpoint_bundle(name, directory)
+    if bundle_path.exists():
+        try:
+            payload = json.loads(bundle_path.read_text())["cache"]
+            return {key: _fitness_from_payload(value) for key, value in payload.items()}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise CheckpointError(f"invalid fitness cache at {bundle_path}") from exc
+    _, cache_path, _, _ = _checkpoint_paths(name, directory)
+    if not cache_path.exists():
+        return {}
+    try:
+        payload = json.loads(cache_path.read_text())
+        return {key: _fitness_from_payload(value) for key, value in payload.items()}
+    except (OSError, ValueError, TypeError) as exc:
+        raise CheckpointError(f"invalid fitness cache at {cache_path}") from exc
+
+
+def checkpoint_metadata(config: LoopConfig, snapshot: Path) -> dict[str, Any]:
+    """The numerical compatibility boundary for resuming a search."""
+    from data.panels_io import snapshot_manifest
+
+    manifest = snapshot_manifest(snapshot)
+    return {
+        "snapshot": str(snapshot.resolve()),
+        "snapshot_files": (manifest or {}).get("files"),
+        "config": asdict(config),
+        "fitness_version": FITNESS_VERSION,
+    }
+
+
 #: No more than this share of seeds may share a root operator.
 MAX_SEED_SHARE_PER_OPERATOR = 0.25
 
 
-def library_seed(conn, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATOR) -> list[Expr]:
+def library_seed(
+    conn: Connection | None, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATOR
+) -> list[Expr]:
     """Best expressions the library holds, spread across operator families.
 
     Taking the top `limit` by fitness returns one family: the strongest candidates are
@@ -203,7 +361,9 @@ def library_seed(conn, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATO
     return seeds
 
 
-def library_fingerprints(conn, ctx, limit: int = 50) -> list:
+def library_fingerprints(
+    conn: Connection | None, ctx: Context, limit: int = 50
+) -> list[np.ndarray]:
     """Fingerprints of the strongest alphas the library already holds.
 
     The crowding reference set used to start empty every generation, so the search knew
@@ -227,7 +387,7 @@ def library_fingerprints(conn, ctx, limit: int = 50) -> list:
     except Exception:  # noqa: BLE001 - a search without a library still runs
         return []
 
-    prints = []
+    prints: list[np.ndarray] = []
     for expression in rows.get("expression", []):
         try:
             prints.append(fingerprint(evaluate_alpha(parse(expression), ctx)))
@@ -236,7 +396,7 @@ def library_fingerprints(conn, ctx, limit: int = 50) -> list:
     return prints
 
 
-def context_bytes(ctx) -> int:
+def context_bytes(ctx: Context) -> int:
     """Roughly how much memory one loaded context occupies.
 
     Measured rather than assumed, because it grew fivefold when the feature set did.
@@ -261,6 +421,32 @@ def load_factor_matrix(index: pd.DatetimeIndex) -> np.ndarray | None:
     return values if np.isfinite(values).any() else None
 
 
+def _factor_data_hash(factors: np.ndarray | None) -> str | None:
+    if factors is None:
+        return None
+    import hashlib
+
+    return hashlib.sha256(np.ascontiguousarray(factors).tobytes()).hexdigest()
+
+
+def _code_version() -> str:
+    configured = os.environ.get("DSL_ALPHA_CODE_VERSION")
+    if configured:
+        return configured
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parent.parent,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        return result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
 def run_loop(
     config: LoopConfig | None = None,
     name: str = "default",
@@ -273,19 +459,32 @@ def run_loop(
     config = config or LoopConfig()
     snapshot = snapshot or latest_snapshot()
     full = load_context(snapshot)
-    train, _, _ = split_context(full, config.train_fraction, config.validation_fraction)
+    from data.panels_io import snapshot_manifest
+
+    manifest = snapshot_manifest(snapshot)
+    if config.persist_results and not (manifest or {}).get("data_quality", {}).get(
+        "release_passed", False
+    ):
+        raise RuntimeError(
+            "persistent research requires a release-passing cross-source data-quality report"
+        )
+    train, _, _ = split_context(
+        full,
+        config.train_fraction,
+        config.validation_fraction,
+        purge=config.horizon,
+    )
 
     conn = None
-    try:
-        from library import connect, create_schema
+    if config.persist_results:
+        from library import connect, require_current_schema
 
         conn = connect(dsn) if dsn else connect()
-        create_schema(conn)
-    except Exception as exc:  # noqa: BLE001 - the search is useful without a library
-        if verbose:
-            log.warning("library unavailable (%s); running without persistence", exc)
+        require_current_schema(conn)
 
-    state, population = load_checkpoint(name, checkpoint_dir)
+    metadata = checkpoint_metadata(config, snapshot)
+    state, population = load_checkpoint(name, checkpoint_dir, expected_metadata=metadata)
+    restored_cache = load_checkpoint_cache(name, checkpoint_dir)
     if verbose:
         log.info(
             f"snapshot {snapshot.name}  train {len(train.index)} dates"
@@ -296,42 +495,49 @@ def run_loop(
     # (workers x context). The context grew fivefold when the feature set did.
     per_worker = context_bytes(full)
 
-    fitness_kwargs: dict = {}
+    fitness_kwargs: dict[str, Any] = {}
+    factors = None
     if config.factor_orthogonal:
         factors = load_factor_matrix(train.index)
         if factors is None:
-            if verbose:
-                log.info("factor returns unavailable; scoring raw IC")
-        else:
-            fitness_kwargs["factors"] = factors
-            if verbose:
-                log.info(f"scoring residual of {factors.shape[1]} risk factors")
-
-    evaluator_cm = None
-    try:
-        from search.parallel import ParallelEvaluator, default_processes, memory_plan
-
-        evaluator_cm = ParallelEvaluator(
-            snapshot,
-            horizon=config.horizon,
-            train_fraction=config.train_fraction,
-            processes=config.processes,
-            context_bytes=per_worker,
-            fitness_kwargs=fitness_kwargs,
-        )
+            raise FactorModeError(
+                "factor-orthogonal scoring requires cached FF5+MOM data; "
+                "refresh the factor cache or pass --raw-ic explicitly"
+            )
+        fitness_kwargs["factors"] = factors
         if verbose:
-            chosen = config.processes or default_processes(per_worker)
-            log.info(memory_plan(per_worker, chosen))
-    except Exception:  # noqa: BLE001 - fall back to in-process scoring
-        evaluator_cm = None
+            log.info(f"scoring residual of {factors.shape[1]} risk factors")
+
+    from search.parallel import ParallelEvaluator, default_processes, memory_plan
+
+    evaluator_cm = ParallelEvaluator(
+        snapshot,
+        horizon=config.horizon,
+        train_fraction=config.train_fraction,
+        processes=config.processes,
+        context_bytes=per_worker,
+        fitness_kwargs=fitness_kwargs,
+    )
+    if verbose:
+        chosen = config.processes or default_processes(per_worker)
+        log.info(memory_plan(per_worker, chosen))
 
     started = time.time()
-    with evaluator_cm if evaluator_cm is not None else _NullContext() as evaluator:
-        rng = np.random.default_rng(config.seed)
+    with evaluator_cm as evaluator:
         while state.cycle < config.cycles:
             # Most cycles start blind. A seeded minority refines what blind search finds.
-            explore = rng.random() < config.random_cycle_fraction
-            seeds = [] if explore else (population or library_seed(conn, config.seed_from_library))
+            cycle_rng = np.random.default_rng(config.seed + state.cycle * 1_000_003)
+            explore = cycle_rng.random() < config.random_cycle_fraction
+            resuming_cycle = state.generation_in_cycle > 0
+            if not resuming_cycle:
+                state.cycle_start_cache_size = len(restored_cache)
+            seeds = (
+                population
+                if resuming_cycle
+                else (
+                    [] if explore else (population or library_seed(conn, config.seed_from_library))
+                )
+            )
             # A cycle with nothing to seed from starts on the hand-written catalogue
             # rather than blind. The library seeding path fed only on what the search
             # found last time, which is the feedback loop `--random-fraction` exists to
@@ -346,6 +552,27 @@ def run_loop(
             prior = library_fingerprints(conn, train, config.crowding_prior_size)
             if verbose and prior:
                 log.info(f"  crowding against {len(prior)} library alphas")
+
+            def checkpoint_generation(
+                _generation: int, partial: EvolutionResult, working: list[Expr]
+            ) -> None:
+                state.generation_in_cycle = partial.next_generation
+                state.evolution_rng_state = partial.rng_state
+                state.evolution_history = cast(
+                    list[dict[str, Any]], partial.history.reset_index().to_dict("records")
+                )
+                state.evolution_best_so_far = partial.best_so_far
+                state.evolution_stagnant_for = partial.stagnant_for
+                state.evolution_hall = [canonical(item.expr) for item in partial.best]
+                save_checkpoint(
+                    name,
+                    state,
+                    partial.cache,
+                    working,
+                    checkpoint_dir,
+                    metadata,
+                )
+
             result = evolve(
                 train,
                 generations=config.generations_per_cycle,
@@ -355,22 +582,39 @@ def run_loop(
                 max_depth=config.max_depth,
                 keep_best=config.keep_best,
                 crowding_penalty=config.crowding_penalty,
-                evaluator=evaluator if evaluator_cm is not None else None,
+                evaluator=evaluator,
                 seed_population=seeds,
                 verbose=verbose,
                 patience=config.patience,
                 min_diversity=config.min_diversity,
                 fitness_kwargs=fitness_kwargs,
                 crowding_prior=prior,
+                initial_cache=restored_cache,
+                initial_rng_state=state.evolution_rng_state,
+                start_generation=state.generation_in_cycle,
+                initial_history=state.evolution_history,
+                initial_best_so_far=state.evolution_best_so_far,
+                initial_stagnant_for=state.evolution_stagnant_for,
+                initial_hall=[parse(expression) for expression in state.evolution_hall],
+                on_generation=checkpoint_generation,
             )
+            restored_cache = result.cache
+            result.trials = result.cache_size - state.cycle_start_cache_size
 
             state.cycle += 1
-            state.total_trials += result.trials
+            state.total_trials = result.cache_size
             state.elapsed_seconds = time.time() - started
+            state.generation_in_cycle = 0
+            state.evolution_rng_state = None
+            state.evolution_history = []
+            state.evolution_best_so_far = float("-inf")
+            state.evolution_stagnant_for = 0
+            state.evolution_hall = []
+            state.cycle_start_cache_size = result.cache_size
 
             cycle_best = result.best[0] if result.best else None
             improved = cycle_best is not None and cycle_best.value > state.best_value
-            if improved:
+            if cycle_best is not None and improved:
                 state.best_value = cycle_best.value
                 state.best_expression = canonical(cycle_best.expr)
             state.history.append(
@@ -398,13 +642,29 @@ def run_loop(
                     )
             else:
                 population = [ind.expr for ind in result.best[: config.population_size]]
-            save_checkpoint(name, state, {}, population, checkpoint_dir)
+            save_checkpoint(
+                name,
+                state,
+                result.cache,
+                population,
+                checkpoint_dir,
+                metadata,
+            )
             if conn is not None:
-                _persist(conn, result, train.index, config, snapshot, full)
+                _persist(
+                    conn,
+                    result,
+                    train.index,
+                    config,
+                    snapshot,
+                    full,
+                    cycle_seed=config.seed + state.cycle - 1,
+                    factors=factors,
+                )
 
             if verbose:
                 families = Counter(canonical(i.expr).split("(")[0] for i in result.best[:40])
-                spread = ", ".join(f"{name} {n}" for name, n in families.most_common(4))
+                spread = ", ".join(f"{family} {count}" for family, count in families.most_common(4))
                 log.info(
                     f"cycle {state.cycle}/{config.cycles} done  "
                     f"tried {result.trials} ({state.total_trials} total)  "
@@ -426,29 +686,49 @@ def run_loop(
 
 
 def _persist(
-    conn, result, train_index: pd.DatetimeIndex, config: LoopConfig, snapshot, ctx
+    conn: Connection,
+    result: EvolutionResult,
+    train_index: pd.DatetimeIndex,
+    config: LoopConfig,
+    snapshot: Path,
+    ctx: Context,
+    *,
+    cycle_seed: int,
+    factors: np.ndarray | None,
 ) -> None:
     from library import record_search_run, record_snapshot
 
     try:
-        ref = record_snapshot(conn, ctx.panels, pd.Timestamp(snapshot.name))
+        from data.panels_io import snapshot_manifest
+
+        manifest = snapshot_manifest(snapshot)
+        manifest_hash = None
+        if manifest is not None:
+            import hashlib
+
+            encoded = json.dumps(manifest, sort_keys=True).encode()
+            manifest_hash = hashlib.sha256(encoded).hexdigest()
+        ref = record_snapshot(
+            conn,
+            ctx.panels,
+            pd.Timestamp(snapshot.name),
+            manifest_hash=manifest_hash,
+            snapshot_schema_version=(manifest or {}).get("schema_version"),
+        )
         record_search_run(
             conn,
             ref,
             result,
             train_index,
-            seed=config.seed,
-            generations=config.generations_per_cycle,
+            seed=cycle_seed,
+            generations=result.generations_run,
             population=config.population_size,
-            config={"crowding_penalty": config.crowding_penalty, "horizon": config.horizon},
+            config=asdict(config),
+            factor_data_hash=_factor_data_hash(factors),
+            code_version=_code_version(),
+            fitness_version=FITNESS_VERSION,
+            status="interrupted" if result.stopped_because == "memory" else "complete",
         )
-    except Exception as exc:  # noqa: BLE001 - persistence must not end the run
-        log.warning("could not persist cycle: %s", exc)
-
-
-class _NullContext:
-    def __enter__(self):
-        return None
-
-    def __exit__(self, *exc):
-        return False
+    except Exception as exc:
+        conn.rollback()
+        raise RuntimeError(f"could not persist cycle: {exc}") from exc

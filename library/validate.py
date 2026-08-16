@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import warnings
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -36,13 +37,21 @@ import pandas as pd
 from backtesting.metrics import ic_summary, rank_ic, rank_ic_within_sector, sharpe
 from backtesting.returns import alpha_returns, forward_returns
 from data.factors import fetch_factors
-from dsl import Context, evaluate_alpha, parse
+from dsl import Context, Expr, evaluate_alpha, parse
 from search.evolve import split_context
-from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, build_library
+from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, Verdict, build_library
 from validation.redundancy import PCAReport, effective_trials, pca_report
 
 from .progress import Progress
-from .store import connect, create_schema, record_evaluation, record_snapshot, record_verdict
+from .store import (
+    Connection,
+    claim_holdout,
+    connect,
+    create_schema,
+    record_evaluation,
+    record_snapshot,
+    record_verdict,
+)
 
 #: How many alphas the population PCA is estimated from. The correlation matrix is
 #: pairwise over full panels, so this is quadratic; a sample of the strongest candidates
@@ -50,7 +59,7 @@ from .store import connect, create_schema, record_evaluation, record_snapshot, r
 PCA_SAMPLE = 80
 
 
-def candidates(conn, limit: int) -> pd.DataFrame:
+def candidates(conn: Connection, limit: int) -> pd.DataFrame:
     """Live alphas, strongest first by the only evidence available before validation.
 
     `in_sample_ic` comes along because the orientation of the alpha has to be decided on
@@ -68,26 +77,35 @@ def candidates(conn, limit: int) -> pd.DataFrame:
     return pd.DataFrame(
         conn.execute(
             """
-            SELECT DISTINCT ON (a.alpha_hash)
-                   a.alpha_hash, a.expression, r.fitness, r.ic_mean AS in_sample_ic
-            FROM alpha a JOIN search_result r USING (alpha_hash)
-            WHERE a.superseded_by IS NULL
-            ORDER BY a.alpha_hash, r.fitness DESC NULLS LAST
+            WITH ranked AS (
+                SELECT a.alpha_hash, a.expression, r.fitness,
+                       r.ic_mean AS in_sample_ic,
+                       row_number() OVER (
+                           PARTITION BY a.alpha_hash
+                           ORDER BY r.fitness DESC NULLS LAST, r.run_id DESC
+                       ) AS rank
+                FROM alpha a JOIN search_result r USING (alpha_hash)
+                WHERE a.superseded_by IS NULL
+            )
+            SELECT alpha_hash, expression, fitness, in_sample_ic
+            FROM ranked
+            WHERE rank = 1
+            ORDER BY fitness DESC NULLS LAST, alpha_hash
             LIMIT %s
             """,
             (limit,),
         ).fetchall()
-    ).sort_values("fitness", ascending=False, ignore_index=True)
+    )
 
 
-def total_trials(conn) -> int:
+def total_trials(conn: Connection) -> int:
     """Every distinct candidate every search examined, across all runs.
 
     Reported as a cross-check rather than charged. See `charged_trials` below for what
     the multiple-testing gate actually uses and why the two differ.
     """
     row = conn.execute("SELECT coalesce(sum(distinct_trials), 0) AS n FROM search_run").fetchone()
-    return int(row["n"])
+    return int(row["n"]) if row is not None else 0
 
 
 def charged_trials(n_tested: int, population: PCAReport) -> float:
@@ -126,7 +144,7 @@ def population_sharpe_dispersion(returns: list[pd.Series]) -> float | None:
     return float(np.std(scores, ddof=1))
 
 
-def _metrics(expr, ctx: Context, horizon: int) -> dict:
+def _metrics(expr: Expr, ctx: Context, horizon: int) -> dict[str, Any]:
     """Per-segment metrics, on the same statistic every gate reads.
 
     Recording whole-universe IC here while the gates score within-sector would make the
@@ -145,7 +163,7 @@ def _metrics(expr, ctx: Context, horizon: int) -> dict:
 
 
 def validate_library(
-    conn,
+    conn: Connection,
     full: Context,
     as_of: pd.Timestamp,
     segment: str = "validation",
@@ -160,7 +178,7 @@ def validate_library(
     # Idempotent, and it carries the ALTER statements that add columns to a database
     # created before those columns existed — which every working library is.
     create_schema(conn)
-    train, validation, holdout = split_context(full)
+    train, validation, holdout = split_context(full, purge=horizon)
     oos = {"validation": validation, "holdout": holdout}[segment]
 
     frame = candidates(conn, limit)
@@ -168,6 +186,8 @@ def validate_library(
         return pd.DataFrame()
 
     snapshot = record_snapshot(conn, full.panels, as_of)
+    if segment == "holdout":
+        claim_holdout(conn, snapshot.snapshot_id, "library validation")
     # Injectable so the suite can run without reaching Ken French's server.
     factors = fetch_factors() if factors is None else factors
     n_trials = total_trials(conn)
@@ -183,10 +203,11 @@ def validate_library(
         if bar:
             bar.update(position)
         try:
-            signal = evaluate_alpha(parse(row.expression), oos)
+            expression = str(row.expression)
+            signal = evaluate_alpha(parse(expression), oos)
         except Exception:  # noqa: BLE001 - an unevaluable candidate contributes nothing
             continue
-        sample[row.expression] = signal
+        sample[expression] = signal
         sample_returns.append(alpha_returns(signal, daily_fwd))
     if bar:
         bar.close()
@@ -196,22 +217,22 @@ def validate_library(
 
     # Parse first, so an unparseable row is library damage reported here rather than an
     # exception halfway through the acceptance loop.
-    parsed: list = []
-    signs: list = []
-    keep: list = []
+    parsed: list[Expr] = []
+    signs: list[float | None] = []
+    keep: list[Any] = []
     for row in frame.itertuples():
         try:
-            parsed.append(parse(row.expression))
+            parsed.append(parse(str(row.expression)))
         except Exception:  # noqa: BLE001 - unparseable rows are damage, not results
             continue
         signs.append(getattr(row, "in_sample_ic", None))
         keep.append(row)
 
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     bar = Progress(len(parsed), label="validating") if show_progress else None
     accepted_count = 0
 
-    def persist(verdict, signal) -> None:
+    def persist(verdict: Verdict, signal: pd.DataFrame | None) -> None:
         """Record each decision as it is made, rather than after the whole run."""
         nonlocal accepted_count
         position = len(rows) + 1
@@ -221,11 +242,19 @@ def validate_library(
         if bar:
             bar.update(position, f"accepted {accepted_count}")
 
-        record_verdict(conn, verdict, snapshot, n_trials)
-        # Both segments, so the in-sample/out-of-sample gap is visible per alpha rather
-        # than only in aggregate. This is the decay that motivated the whole command.
-        for name, ctx in (("train", train), (segment, oos)):
-            try:
+        try:
+            record_verdict(
+                conn,
+                verdict,
+                snapshot,
+                n_trials,
+                segment=segment,
+                commit=False,
+            )
+            # Both segments, so the in-sample/out-of-sample gap is visible per alpha
+            # rather than only in aggregate. One transaction prevents a verdict from
+            # surviving without the measurements that explain it.
+            for name, ctx in (("train", train), (segment, oos)):
                 record_evaluation(
                     conn,
                     row.alpha_hash,
@@ -234,9 +263,12 @@ def validate_library(
                     horizon,
                     ctx.index,
                     _metrics(parsed[position - 1], ctx, horizon),
+                    commit=False,
                 )
-            except Exception:  # noqa: BLE001 - a failed measurement must not lose the verdict
-                continue
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         rows.append({"expression": row.expression, **verdict.row()})
 
     # One acceptance loop, shared with `build_library`. Reimplementing it here is how the

@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from data.adjust import adjust_symbol, stale_mask, total_return_index
-from data.panels import PanelError, membership_mask
+from data.panels import PanelError, apply_quarantines, membership_mask, symbol_identity_collisions
 from data.symbols import normalize_separator, resolve, resolve_all
 from data.tiingo import COLUMNS, has_corporate_action, read_stored, refresh, write_stored
 
@@ -52,6 +52,14 @@ def test_unmapped_tickers_pass_through():
     assert resolve("AAPL", {}) == "AAPL"
 
 
+@pytest.mark.parametrize("symbol", ["../secret", "/absolute", "two words", "A/B"])
+def test_vendor_symbols_cannot_escape_the_cache(tmp_path, symbol):
+    from data.tiingo import TiingoError, store_path
+
+    with pytest.raises(TiingoError, match="invalid symbol"):
+        store_path(symbol, tmp_path)
+
+
 def test_acquisitions_are_not_mapped():
     """TYC->JCI would splice Johnson Controls' returns onto Tyco."""
     from data.symbols import load_symbol_map
@@ -65,8 +73,9 @@ def test_committed_map_contains_the_verified_renames():
     from data.symbols import load_symbol_map
 
     mapped = load_symbol_map()
-    for old, new in [("FB", "META"), ("ACE", "CB"), ("FNM", "FNMA"), ("GPS", "GAP")]:
+    for old, new in [("FB", "META"), ("FNM", "FNMA"), ("GPS", "GAP")]:
         assert mapped[old] == new
+    assert "ACE" not in mapped, "ACE acquired CB; mapping both would splice distinct issuers"
 
 
 def test_resolve_all_covers_every_ticker():
@@ -220,6 +229,36 @@ def test_membership_mask_is_point_in_time():
     mask = membership_mask(membership, index, pd.Index(["AAA", "BBB"]))
     assert mask["AAA"].tolist() == [False, True, True, False, False]
     assert mask["BBB"].all()
+
+
+def test_quarantine_is_dated_and_preserves_verified_successor_history():
+    index = pd.bdate_range("2017-08-30", "2019-06-05")
+    tradeable = pd.DataFrame(True, index=index, columns=["DD"])
+    quarantines = pd.DataFrame(
+        [{"ticker": "DD", "start_date": "2004-01-01", "end_date": "2017-09-01"}]
+    )
+    out = apply_quarantines(tradeable, quarantines)
+    assert not out.loc["2017-09-01", "DD"]
+    assert out.loc["2019-06-03", "DD"]
+
+
+def test_two_tickers_cannot_use_the_same_vendor_history_at_once():
+    index = pd.bdate_range("2020-01-01", periods=5)
+    membership = pd.DataFrame(
+        {
+            "ticker": ["OLD", "NEW"],
+            "start_date": [index[0], index[2]],
+            "end_date": [index[3], pd.NaT],
+        }
+    )
+    collisions = symbol_identity_collisions(
+        membership,
+        index,
+        pd.Index(["OLD", "NEW"]),
+        {"OLD": "NEW", "NEW": "NEW"},
+    )
+    assert [item[0] for item in collisions] == [index[2], index[3]]
+    assert all(item[2] == ("OLD", "NEW") for item in collisions)
 
 
 def test_build_panels_masks_non_members_and_zombies(tmp_path, monkeypatch):

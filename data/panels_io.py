@@ -5,8 +5,6 @@ Lives in `data/` because that is what it is: reading stored panels off disk. It 
 data, which put a cycle in the import graph — search depended on research, research on
 search.
 
-Loading a pinned panel snapshot.
-
 Worker processes cannot inherit a `Context` cheaply — the default start method on macOS
 is spawn, so anything sent to a worker is pickled, and pickling a 5,685 x 824 panel per
 task would cost far more than the evaluation it carries. Instead each worker loads the
@@ -19,8 +17,12 @@ mid-run give two workers different data for the same expression.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from dsl import Context
@@ -33,6 +35,68 @@ from .paths import PANEL_DIR  # noqa: F401
 #: load time, which keeps the snapshot the raw record and lets a new derived feature
 #: reach existing snapshots without a re-ingest.
 PRICE_FIELDS = ("open", "high", "low", "close", "volume")
+SNAPSHOT_MANIFEST = "manifest.json"
+SNAPSHOT_SCHEMA_VERSION = 1
+
+
+class SnapshotIntegrityError(RuntimeError):
+    """A pinned snapshot is missing, incomplete, or no longer matches its manifest."""
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def snapshot_manifest(snapshot: Path) -> dict[str, Any] | None:
+    path = snapshot / SNAPSHOT_MANIFEST
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SnapshotIntegrityError(f"invalid snapshot manifest at {path}") from exc
+    if data.get("schema_version") != SNAPSHOT_SCHEMA_VERSION:
+        raise SnapshotIntegrityError(
+            f"unsupported snapshot schema {data.get('schema_version')!r} at {snapshot}"
+        )
+    return data
+
+
+def verify_snapshot(snapshot: Path, *, require_manifest: bool = False) -> dict[str, Any] | None:
+    """Verify every pinned file against its immutable manifest.
+
+    Legacy snapshots remain readable so existing research can be migrated, but callers
+    deciding whether a snapshot is admissible evidence can require a manifest.
+    """
+    manifest = snapshot_manifest(snapshot)
+    if manifest is None:
+        if require_manifest:
+            raise SnapshotIntegrityError(f"legacy snapshot has no manifest: {snapshot}")
+        return None
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not files:
+        raise SnapshotIntegrityError(f"snapshot manifest has no files: {snapshot}")
+    required = {f"{field}.parquet" for field in PRICE_FIELDS} | {
+        "sectors.parquet",
+        "market.parquet",
+    }
+    missing = sorted(required.difference(files))
+    if missing:
+        raise SnapshotIntegrityError(f"snapshot manifest omits required files: {missing}")
+    for name, expected in files.items():
+        path = snapshot / name
+        if not path.is_file():
+            raise SnapshotIntegrityError(f"snapshot file is missing: {path}")
+        actual = _sha256(path)
+        if actual != expected.get("sha256"):
+            raise SnapshotIntegrityError(f"snapshot file hash mismatch: {path}")
+        if path.stat().st_size != expected.get("bytes"):
+            raise SnapshotIntegrityError(f"snapshot file size mismatch: {path}")
+    return manifest
 
 
 def latest_snapshot(directory: Path = PANEL_DIR) -> Path:
@@ -69,6 +133,7 @@ def load_context(
 ) -> Context:
     """Rebuild a Context from a pinned snapshot."""
     snapshot = snapshot or latest_snapshot()
+    verify_snapshot(snapshot)
     raw = {f: pd.read_parquet(snapshot / f"{f}.parquet") for f in PRICE_FIELDS}
 
     # Derive at full precision, narrow afterwards. An earlier version narrowed first, to
@@ -80,7 +145,7 @@ def load_context(
     panels = with_derived(raw, dtype=dtype, exact=EXACT_PANELS)
     if dtype:
         panels = {
-            name: frame if name in EXACT_PANELS else frame.astype(dtype)
+            name: frame if name in EXACT_PANELS else frame.astype(np.dtype(dtype))
             for name, frame in panels.items()
         }
     sectors = pd.read_parquet(snapshot / "sectors.parquet")

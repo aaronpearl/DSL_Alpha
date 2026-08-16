@@ -1,0 +1,2 @@
+ticker,start_date,end_date,reason,source
+DD,2004-01-01,2017-09-01,"Tiingo and Yahoo adjusted returns disagree systematically (389 of 3440 overlapping dates); successor DD history after 2019 agrees","cross-source report 2026-08-15 seed 0"

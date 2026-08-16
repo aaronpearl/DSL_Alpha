@@ -1,0 +1,14 @@
+ALTER TABLE search_run ADD COLUMN IF NOT EXISTS factor_data_hash TEXT;
+ALTER TABLE search_run ADD COLUMN IF NOT EXISTS code_version TEXT;
+ALTER TABLE search_run ADD COLUMN IF NOT EXISTS fitness_version INTEGER;
+ALTER TABLE search_run ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'complete';
+ALTER TABLE search_run ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ;
+
+ALTER TABLE search_result ADD COLUMN IF NOT EXISTS residual_sharpe DOUBLE PRECISION;
+ALTER TABLE search_result ADD COLUMN IF NOT EXISTS scored_on TEXT NOT NULL DEFAULT 'icir';
+ALTER TABLE search_result ADD COLUMN IF NOT EXISTS fitness_version INTEGER;
+ALTER TABLE search_result ADD COLUMN IF NOT EXISTS stability DOUBLE PRECISION;
+ALTER TABLE search_result ADD COLUMN IF NOT EXISTS sign_stable BOOLEAN;
+
+ALTER TABLE data_snapshot ADD COLUMN IF NOT EXISTS manifest_hash TEXT;
+ALTER TABLE data_snapshot ADD COLUMN IF NOT EXISTS snapshot_schema_version INTEGER;

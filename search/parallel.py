@@ -16,17 +16,21 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from multiprocessing.pool import Pool
 from pathlib import Path
+from typing import Any
 
-from dsl import Expr, canonical, parse
+import pandas as pd
+
+from dsl import Context, Expr, canonical, parse
 
 from .fitness import Fitness, evaluate_fitness
 
 #: Per-worker state, populated once by the initializer.
-_CONTEXT = None
-_FORWARD = None
-_KWARGS: dict = {}
-_DAILY_FORWARD = None
+_CONTEXT: Context | None = None
+_FORWARD: pd.DataFrame | None = None
+_KWARGS: dict[str, Any] = {}
+_DAILY_FORWARD: pd.DataFrame | None = None
 
 
 #: Share of *currently free* memory the pool may take. Not a share of total: the machine
@@ -130,7 +134,9 @@ def memory_plan(context_bytes: int, processes: int) -> str:
     )
 
 
-def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dict) -> None:
+def _init_worker(
+    snapshot: str, horizon: int, train_fraction: float, kwargs: dict[str, Any]
+) -> None:
     """Load the panel once per worker, then slice it to the training segment."""
     global _CONTEXT, _FORWARD, _KWARGS
     import warnings
@@ -144,7 +150,7 @@ def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dic
     global _DAILY_FORWARD
 
     full = load_context(Path(snapshot))
-    _CONTEXT = split_context(full, train_fraction)[0]
+    _CONTEXT = split_context(full, train_fraction, purge=horizon)[0]
     _FORWARD = forward_returns(_CONTEXT.panels["close"], horizon)
     _KWARGS = kwargs
     # The one-day forward panel is needed to build each alpha's return stream for the
@@ -156,8 +162,12 @@ def _init_worker(snapshot: str, horizon: int, train_fraction: float, kwargs: dic
 
 def _score_one(text: str) -> tuple[str, Fitness]:
     try:
-        extra = {"daily_fwd": _DAILY_FORWARD} if _DAILY_FORWARD is not None else {}
-        return text, evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **_KWARGS, **extra)
+        if _CONTEXT is None or _FORWARD is None:
+            raise RuntimeError("parallel worker was not initialized")
+        kwargs: dict[str, Any] = dict(_KWARGS)
+        if _DAILY_FORWARD is not None:
+            kwargs["daily_fwd"] = _DAILY_FORWARD
+        return text, evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **kwargs)
     except Exception as exc:  # noqa: BLE001 - one bad candidate must not kill the pool
         return text, Fitness(value=float("-inf"), rejected=type(exc).__name__)
 
@@ -181,14 +191,14 @@ class ParallelEvaluator:
         train_fraction: float = 0.6,
         processes: int | None = None,
         context_bytes: int | None = None,
-        fitness_kwargs: dict | None = None,
+        fitness_kwargs: dict[str, Any] | None = None,
     ) -> None:
         self.snapshot = Path(snapshot)
         self.horizon = horizon
         self.train_fraction = train_fraction
         self.processes = processes or default_processes(context_bytes)
         self.fitness_kwargs = fitness_kwargs or {}
-        self._pool = None
+        self._pool: Pool | None = None
 
     def __enter__(self) -> ParallelEvaluator:
         import multiprocessing as mp
@@ -200,7 +210,7 @@ class ParallelEvaluator:
         )
         return self
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: object) -> None:
         if self._pool is not None:
             self._pool.terminate()
             self._pool.join()

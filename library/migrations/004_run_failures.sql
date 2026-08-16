@@ -1,0 +1,2 @@
+ALTER TABLE search_run
+    ADD COLUMN IF NOT EXISTS error TEXT;

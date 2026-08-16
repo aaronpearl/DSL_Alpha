@@ -20,6 +20,7 @@ import io
 import json
 import time
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import requests
@@ -82,7 +83,7 @@ def reconstruct_membership(
             members.add(r["rem_ticker"])
 
     open_since = {t: start for t in members}
-    intervals: list[dict] = []
+    intervals: list[dict[str, Any]] = []
 
     for _, r in changes[changes["date"] > start].iterrows():
         d = r["date"]
@@ -152,7 +153,7 @@ def _names_match(a: str, b: str, threshold: float = 0.6) -> bool:
     return len(ta & tb) / max(len(ta), len(tb)) >= threshold
 
 
-def _edgar_sic_suggestions(names_by_ticker: dict[str, str]) -> dict[str, dict]:
+def _edgar_sic_suggestions(names_by_ticker: dict[str, str]) -> dict[str, dict[str, Any]]:
     """Suggest GICS sectors via SEC EDGAR SIC codes. Cached on disk.
 
     EDGAR's ticker->CIK file maps to the *current* registrant, so a ticker that
@@ -162,7 +163,7 @@ def _edgar_sic_suggestions(names_by_ticker: dict[str, str]) -> dict[str, dict]:
     """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache = CACHE_DIR / "edgar_sic.json"
-    known: dict[str, dict] = json.loads(cache.read_text()) if cache.exists() else {}
+    known: dict[str, dict[str, Any]] = json.loads(cache.read_text()) if cache.exists() else {}
 
     headers = {"User-Agent": USER_AGENT}
     lookup = requests.get(EDGAR_TICKERS_URL, headers=headers, timeout=30).json()

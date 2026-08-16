@@ -4,6 +4,8 @@ Deterministic and small, so operator semantics can be checked against answers wo
 out by hand rather than against whatever the data happens to do.
 """
 
+import os
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -18,6 +20,20 @@ N_DATES = 120
 # sectors average roughly 45 members.
 SECTORS = ["Industrials", "Financials", "Energy", "Health Care", "Information Technology"]
 NAMES_PER_SECTOR = 16
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Expose a fail-closed switch for the required PostgreSQL verification lane."""
+    parser.addoption(
+        "--no-skip-postgres",
+        action="store_true",
+        help="fail instead of skipping when the PostgreSQL test database is unavailable",
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if config.getoption("--no-skip-postgres"):
+        os.environ["REQUIRE_POSTGRES_TESTS"] = "1"
 
 
 def make_context(seed: int = 0, n_dates: int = N_DATES, min_names: int = 5) -> Context:
@@ -78,3 +94,11 @@ def tickers(ctx) -> list[str]:
 def dsl_context() -> Context:
     """A longer panel, so walk-forward folds and IC series have room."""
     return make_context(seed=7, n_dates=600)
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Classify every test using the destructive PostgreSQL fixture into its CI lane."""
+    marker = pytest.mark.postgres
+    for item in items:
+        if "conn" in getattr(item, "fixturenames", ()):
+            item.add_marker(marker)

@@ -13,9 +13,10 @@ makes a tree's maximum lookback statically computable for warm-up trimming.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from dataclasses import dataclass
 
-from .registry import FEATURES, OPERATORS, REDUNDANT_NESTS, WINDOW_PARAM
+from .registry import FEATURES, OPERATORS, REDUNDANT_NESTS, WINDOW_PARAM, Signature
 from .types import ReturnRule, Type, broadcast
 
 
@@ -133,7 +134,7 @@ _SELF_NEST_REASON = {
 }
 
 
-def _nesting_class(sig) -> str:
+def _nesting_class(sig: Signature) -> str:
     if sig.is_linear:
         return "linear"
     return "idempotent" if sig.is_idempotent else "involution"
@@ -188,7 +189,7 @@ def max_lookback(expr: Expr) -> int:
     return own + max((max_lookback(c) for c in expr.children), default=0)
 
 
-def walk(expr: Expr):
+def walk(expr: Expr) -> Iterator[Expr]:
     """Yield every node, parents before children."""
     yield expr
     if isinstance(expr, Op):

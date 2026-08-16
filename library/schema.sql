@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS verdict (
     factor_r2         DOUBLE PRECISION,
     dominant_factor   TEXT,
     max_correlation   DOUBLE PRECISION,
+    monotonicity      DOUBLE PRECISION,
     notes             TEXT NOT NULL DEFAULT '',
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (alpha_hash, snapshot_id)

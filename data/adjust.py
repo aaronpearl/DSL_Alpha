@@ -93,6 +93,6 @@ def stale_mask(raw: pd.DataFrame, stale_run: int = STALE_RUN_DAYS) -> pd.Series:
     no_volume = volume.fillna(0.0) <= 0
     unchanged = close.eq(close.shift(1)) & close.notna()
     # Length of the current run of unchanged closes, counted causally.
-    run = unchanged.groupby((~unchanged).cumsum()).cumsum()
+    run = unchanged.astype(int).groupby((~unchanged).cumsum()).cumsum()
     frozen = run >= (stale_run - 1)
     return (no_volume | frozen).fillna(True)
