@@ -102,7 +102,9 @@ packages that need no rented compute are done, each behind a version flag.
 | **W8** random search | nothing knew whether GP beats undirected sampling | first-class engine, budget in distinct expressions |
 | **W11** perturbation robustness | AlphaEval's fifth dimension was absent | zero impossible bars at 3× volatility, Gaussian and heavy-tailed |
 | **W12** monotonicity | global quantiles cut across a dimension the signal has none along | within-sector buckets, adjacent consistency, bootstrap interval |
-| **W14** deployment kit | no container, no benchmark | Dockerfile, Compose, `deploy/benchmark.sh` |
+| **W14** deployment kit | no container, no benchmark | Dockerfile, Compose, `deploy/benchmark.sh`, runbook |
+| **W16** telemetry | the terminal was the only view of a running campaign | bounded append-only sink; failures cannot raise into the scoring loop |
+| **W17/W18** dashboard | nothing could watch a campaign remotely | read-only by grant and by route table — GET and HEAD only |
 
 Three defects surfaced by writing the tests rather than by reading the code: a per-slot
 type union produced 158 non-panel roots per 4,000 alphas; `load_calibrations` bound its
@@ -110,8 +112,23 @@ path as a default argument so redirecting it silently did nothing; and
 `rank(method="first")` invented an ordering from column position, so a constant signal was
 still being bucketed.
 
-**Next needs rented compute:** W15 (one-hour benchmark, replacing every cost input) then
-W1 (objective/gate alignment on frozen corpora), then the W9 random-versus-GP bake-off.
+Seven defects surfaced by writing the tests rather than by reading the code: a per-slot
+type union produced 158 non-panel roots per 4,000 alphas; `load_calibrations` bound its
+path as a default argument so redirecting it silently did nothing; `rank(method="first")`
+invented an ordering from column position, so a constant signal was still being bucketed;
+random immigrants were mathematically unreachable at the shipped reproduction rates; a
+bare `api_key` value reached the telemetry file while an embedded DSN was correctly
+redacted; the SSE generator could not terminate from the inside; and the 400 response for
+a rejected sort column echoed the rejected value back.
+
+**Validation is intentionally blocked.** `python -m library validate` now refuses rather
+than applying the `2026-08-09` thresholds to the `2026-08-15` snapshot. That is W4 working
+as designed; it clears when W13 recalibrates, or when an equivalence policy and its test
+are recorded.
+
+**Next needs rented compute:** W15 (one-hour benchmark, replacing all twelve unmeasured
+cost inputs) then W1 (objective/gate alignment on frozen corpora), then the W9
+random-versus-GP bake-off, then W13 recalibration.
 
 ## Current verification status
 
