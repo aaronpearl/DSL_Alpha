@@ -274,6 +274,26 @@ from search.calibration import random_alpha_null  # the null a search actually f
 from data.crosscheck import cross_check, sample_tickers  # our closes against Stooq's
 ```
 
+## Watching a campaign
+
+```bash
+.venv/bin/pip install -r requirements-dashboard.txt
+.venv/bin/uvicorn dashboard.app:app --host 127.0.0.1 --port 8080
+ssh -L 8080:127.0.0.1:8080 user@server      # from your laptop
+```
+
+**The dashboard is read-only and cannot be made otherwise.** There are no `POST`, `PUT`,
+`PATCH` or `DELETE` routes — a test asserts the whole route table exposes only `GET` and
+`HEAD` — and it connects with a database role that has no write privilege. Stopping it,
+restarting it or never starting it has no effect on a running campaign.
+
+That is deliberate rather than unfinished. Control would mean identity, sessions and CSRF
+for a single-user tool, and it would put the one irreversible operation this system has —
+claiming the holdout — one click away.
+
+Bind to loopback and reach it over an SSH tunnel or Tailscale. Never publish the port, and
+never publish PostgreSQL.
+
 ## Development
 
 ```bash

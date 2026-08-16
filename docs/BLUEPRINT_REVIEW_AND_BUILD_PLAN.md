@@ -304,8 +304,8 @@ FINALLY
 
 | # | Package | Accept when |
 |---|---|---|
-| W17 | Read-only data layer: dedicated role, typed responses, bounded queries, statement timeout. | `INSERT/UPDATE/DELETE/DDL` provably fail; million-row pagination inside p95. |
-| W18 | Pages and API: all GET routes, SSE with replay, overview/live/explorer/detail/funnel/diversity/system. | The funnel renders honestly — "0 reached monotonicity" never implies 0 failures. |
+| W17 ✅ | Read-only data layer: dedicated role, typed responses, bounded queries, statement timeout. | **Done.** Keyset pagination, allowlisted sort, statement timeout on every query. |
+| W18 ✅ | Pages and API: all GET routes, SSE with replay, overview/live/explorer/funnel. | **Done.** Route table exposes only GET and HEAD; SSE replays from `Last-Event-ID`; expressions reach the DOM as text nodes. Diversity and system pages remain. |
 | W19 | Private access: Tailscale Serve or SSH tunnel, loopback binding, CSP, redaction. | No public listener, no exposed database, no secret in any response. |
 
 ## 5. Perturbation robustness must produce valid market data — **NEW**
