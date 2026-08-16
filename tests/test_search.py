@@ -167,13 +167,24 @@ def test_fitness_cache_counts_distinct_candidates():
 
 
 def test_split_context_gives_the_search_no_access_to_the_holdout(dsl_context):
-    """Without this, every out-of-sample number downstream is meaningless."""
+    """Without this, every out-of-sample number downstream is meaningless.
+
+    The asymmetry is deliberate. The out-of-sample context *does* now contain
+    in-sample dates, as a masked warm-up prefix, because a live process on the first
+    holdout day would hold exactly that history. What must never happen is the
+    reverse — the search seeing a holdout date — and that is what is asserted here.
+    """
     is_ctx, oos_ctx = split_context(dsl_context, 0.7, purge=0)
-    assert len(is_ctx.index) + len(oos_ctx.index) == len(dsl_context.index)
-    assert is_ctx.index.max() < oos_ctx.index.min()
+
+    assert is_ctx.warmup == 0, "the first segment has nothing to warm up from"
+    assert len(is_ctx.score_index) + len(oos_ctx.score_index) == len(dsl_context.index)
+    assert is_ctx.index.max() < oos_ctx.score_index.min(), "the search saw a holdout date"
     for name, panel in is_ctx.panels.items():
-        assert panel.index.max() < oos_ctx.panels[name].index.min()
-    assert is_ctx.market["vix"].index.max() < oos_ctx.market["vix"].index.min()
+        assert panel.index.max() < oos_ctx.score_index.min(), name
+    assert is_ctx.market["vix"].index.max() < oos_ctx.score_index.min()
+
+    # The prefix is history, and only history.
+    assert oos_ctx.index[oos_ctx.warmup - 1] < oos_ctx.score_index.min()
 
 
 @pytest.mark.parametrize("bad", [0.0, 1.0, -0.5, 1.5])
@@ -185,12 +196,14 @@ def test_split_rejects_degenerate_fractions(dsl_context, bad):
 def test_default_split_is_three_way_and_ordered(dsl_context):
     """A single holdout is spent the moment thresholds are tuned against it."""
     train, validation, holdout = split_context(dsl_context)
-    assert train.index.max() < validation.index.min()
-    assert validation.index.max() < holdout.index.min()
-    total = len(train.index) + len(validation.index) + len(holdout.index)
+    # Ordering is a property of the scored dates; `index` overlaps by design because
+    # each later segment carries the history before it as a warm-up prefix.
+    assert train.score_index.max() < validation.score_index.min()
+    assert validation.score_index.max() < holdout.score_index.min()
+    total = sum(len(s.score_index) for s in (train, validation, holdout))
     # Two seams, each purged by the label horizon, so the segments no longer tile.
     assert total == len(dsl_context.index) - 2 * DEFAULT_PURGE
-    assert len(train.index) > len(holdout.index), "most history should go to the search"
+    assert len(train.score_index) > len(holdout.score_index), "most history to the search"
 
 
 # --- selection and the loop --------------------------------------------------
@@ -617,19 +630,23 @@ def test_the_seam_is_purged_by_the_label_horizon(dsl_context):
     horizon = 5
     train, validation, _ = split_context(dsl_context, purge=horizon)
 
-    gap = validation.index.min() - train.index.max()
+    # `score_index`, not `index`: every segment after the first now carries the history
+    # before it as a warm-up prefix, so `index` deliberately overlaps the previous
+    # segment. The purge is a statement about which dates are *scored*.
+    gap = validation.score_index.min() - train.score_index.max()
     assert gap.days >= horizon, "the label window must not straddle the seam"
 
     unpurged, _, _ = split_context(dsl_context, purge=0)
-    assert len(train.index) == len(unpurged.index) - horizon
+    assert len(train.score_index) == len(unpurged.score_index) - horizon
 
 
 def test_purging_drops_dates_from_every_segment_but_the_last(dsl_context):
     """The final segment runs to the end of the panel, where labels are NaN anyway."""
     purged = split_context(dsl_context, purge=5)
     unpurged = split_context(dsl_context, purge=0)
-    assert [len(s.index) for s in purged[:-1]] == [len(s.index) - 5 for s in unpurged[:-1]]
-    assert len(purged[-1].index) == len(unpurged[-1].index)
+    scored = [len(s.score_index) for s in purged[:-1]]
+    assert scored == [len(s.score_index) - 5 for s in unpurged[:-1]]
+    assert len(purged[-1].score_index) == len(unpurged[-1].score_index)
 
 
 def test_the_default_purge_matches_the_default_horizon():

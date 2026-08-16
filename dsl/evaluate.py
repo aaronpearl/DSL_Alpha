@@ -58,7 +58,11 @@ def evaluate_alpha(expr: Expr, ctx: Context) -> pd.DataFrame:
     if not isinstance(raw, pd.DataFrame):  # pragma: no cover - type system prevents this
         raise EvaluationError(f"expected a panel, got {type(raw).__name__}")
 
-    warmup = max_lookback(expr)
+    # Two reasons to blank leading rows, and the wider one wins. The expression's own
+    # lookback is the region where its operators ran on partial windows. The context's
+    # warm-up prefix is history handed to a segment so its operators start primed rather
+    # than cold; those dates belong to an earlier segment and must never be scored here.
+    warmup = max(max_lookback(expr), ctx.warmup)
     if warmup:
         raw = raw.copy()
         raw.iloc[:warmup] = float("nan")

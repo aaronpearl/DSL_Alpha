@@ -46,17 +46,42 @@ DEFAULT_PURGE = 5
 DEFAULT_SPLIT = (0.6, 0.2)
 
 
-def slice_context(ctx: Context, lo: int, hi: int) -> Context:
+def slice_context(ctx: Context, lo: int, hi: int, warmup: int | None = None) -> Context:
+    """Rows `[lo, hi)` to score, preceded by `warmup` rows of history to prime operators.
+
+    `warmup=None` takes **all** available history before `lo`. That makes segment
+    evaluation identical to continuous evaluation by construction, rather than identical
+    to within whatever tolerance a chosen prefix length happens to buy — which for a
+    recursive filter is a decaying error with no clean cutoff. Pass an integer to bound
+    the prefix when memory matters more than exactness.
+
+    Measured on the pinned 5685 x 823 x 30 snapshot, the prefix costs:
+
+    | segment    | scored | panels before | panels now |
+    |------------|-------:|--------------:|-----------:|
+    | train      |   3406 |        348 MB |     348 MB |
+    | validation |   1132 |        116 MB |     465 MB |
+    | holdout    |   1137 |        117 MB |     582 MB |
+
+    The search is unaffected — the first segment has no history to carry, so `train` is
+    byte-for-byte what it was. The cost lands on validation and holdout, which are used
+    one at a time by an offline command rather than held together in a worker pool.
+    """
+    start = 0 if warmup is None else max(0, lo - warmup)
     return Context(
-        panels={k: v.iloc[lo:hi] for k, v in ctx.panels.items()},
-        market={k: v.iloc[lo:hi] for k, v in ctx.market.items()},
-        sectors=ctx.sectors.iloc[lo:hi],
+        panels={k: v.iloc[start:hi] for k, v in ctx.panels.items()},
+        market={k: v.iloc[start:hi] for k, v in ctx.market.items()},
+        sectors=ctx.sectors.iloc[start:hi],
         min_names_per_sector=ctx.min_names_per_sector,
+        warmup=lo - start,
     )
 
 
 def split_context(
-    ctx: Context, *fractions: float, purge: int = DEFAULT_PURGE
+    ctx: Context,
+    *fractions: float,
+    purge: int = DEFAULT_PURGE,
+    warmup: int | None = None,
 ) -> tuple[Context, ...]:
     """Cut the panel into consecutive date segments, purged at the seams.
 
@@ -93,7 +118,11 @@ def split_context(
     purged = [(lo, hi - purge) for lo, hi in bounds[:-1]] + [bounds[-1]]
     if any(hi <= lo for lo, hi in purged):
         raise ValueError(f"purge of {purge} dates leaves a segment empty")
-    return tuple(slice_context(ctx, lo, hi) for lo, hi in purged)
+    # Every segment after the first carries the history before it as a warm-up prefix.
+    # That is not leakage in the other direction: features computed from earlier dates
+    # are exactly what a live process would hold on the segment's first day. The purge
+    # above still protects the labels, which are what actually run forward.
+    return tuple(slice_context(ctx, lo, hi, warmup=warmup) for lo, hi in purged)
 
 
 @dataclass

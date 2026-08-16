@@ -43,6 +43,16 @@ class Context:
     market: dict[str, pd.Series]
     sectors: pd.DataFrame
     min_names_per_sector: int = MIN_NAMES_PER_SECTOR
+    #: Leading rows that exist only to prime operator state, and are never scored.
+    #:
+    #: A segment evaluated from a cold start does not produce the signal a continuous
+    #: live process would: recursive filters restart, and any expression whose lookback
+    #: exceeds the segment length comes out entirely NaN — which reads as "no coverage"
+    #: rather than "not measured". `split_context` therefore hands each segment the
+    #: history that precedes it and records how many rows of it are prefix.
+    #: `evaluate_alpha` blanks exactly those rows, so they inform the operators and
+    #: never enter a statistic.
+    warmup: int = 0
     _sector_masks: dict[object, pd.DataFrame] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -107,6 +117,17 @@ class Context:
     @property
     def index(self) -> pd.DatetimeIndex:
         return cast(pd.DatetimeIndex, next(iter(self.panels.values())).index)
+
+    @property
+    def score_index(self) -> pd.DatetimeIndex:
+        """The dates this context is actually evaluated on, excluding the warm-up prefix.
+
+        `index` still spans the prefix, because every panel, market series and sector
+        frame must stay aligned for the operators to run across the join. Anything that
+        partitions dates — folds, blocks, coverage counts — should use this instead, or
+        it will hand part of its sample to rows that are structurally NaN.
+        """
+        return cast(pd.DatetimeIndex, self.index[self.warmup :])
 
     @property
     def columns(self) -> pd.Index:

@@ -27,6 +27,7 @@ def test_no_panel_mask_depends_on_the_future():
         alt.iloc[cut:] = alt.iloc[cut:] * rng.uniform(0.2, 5.0, alt.iloc[cut:].shape)
         moved = outlier_mask(alt)
         pd.testing.assert_frame_equal(
-            base.iloc[:cut], moved.iloc[:cut],
+            base.iloc[:cut],
+            moved.iloc[:cut],
             obj=f"mask at or before row {cut} changed when only the future moved",
         )
