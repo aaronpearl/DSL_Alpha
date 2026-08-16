@@ -139,9 +139,6 @@ def _init_worker(
 ) -> None:
     """Load the panel once per worker, then slice it to the training segment."""
     global _CONTEXT, _FORWARD, _KWARGS
-    import warnings
-
-    warnings.filterwarnings("ignore")
     from backtesting.returns import forward_returns
     from data.panels_io import load_context
 

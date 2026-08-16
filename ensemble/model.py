@@ -138,7 +138,11 @@ def default_model(seed: int = 0, backend: str = "sklearn", **kwargs: Any) -> Any
 
 
 def spearman(a: np.ndarray, b: np.ndarray) -> float:
-    """Rank correlation, the metric that matches how the forecast is used."""
+    """Rank correlation over a flat vector.
+
+    **Not the ensemble's fold score** — see `daily_ic`. Kept for the places where a
+    single pooled correlation really is the question.
+    """
     if len(a) < 3:
         return float("nan")
     ar = pd.Series(a).rank().to_numpy()
@@ -146,6 +150,53 @@ def spearman(a: np.ndarray, b: np.ndarray) -> float:
     if ar.std() == 0 or br.std() == 0:
         return float("nan")
     return float(np.corrcoef(ar, br)[0, 1])
+
+
+def daily_ic(
+    predicted: np.ndarray,
+    actual: np.ndarray,
+    dates: pd.DatetimeIndex,
+    sectors: np.ndarray | None = None,
+    min_names: int = 10,
+) -> float:
+    """Mean daily rank IC, formed within sector, weighted by group size.
+
+    The fold score used to be one Spearman correlation over every `(date, asset)` row
+    flattened together. That is a different quantity from the one the system is built
+    around, and a more flattering one: pooling dates lets a model score well by ranking
+    *days* — high-dispersion periods above quiet ones — without ordering any single
+    cross-section correctly. Nothing in a daily-rebalanced sector-neutral book can trade
+    that. It also silently weights dates by how many names they carry.
+
+    This computes the same statistic `rank_ic_within_sector` does for individual alphas,
+    so an ensemble score and an alpha score are finally comparable numbers.
+    """
+    frame = pd.DataFrame({"p": predicted, "a": actual}, index=dates)
+    if sectors is not None:
+        frame["g"] = sectors
+        keys = ["date", "g"]
+        frame.index.name = "date"
+        grouped = frame.reset_index().groupby(keys, observed=True)
+    else:
+        frame.index.name = "date"
+        grouped = frame.reset_index().groupby("date", observed=True)
+
+    rows = []
+    for _, block in grouped:
+        if len(block) < min_names:
+            continue
+        rho = spearman(block["p"].to_numpy(), block["a"].to_numpy())
+        if np.isfinite(rho):
+            rows.append((block["date"].iloc[0], rho, len(block)))
+    if not rows:
+        return float("nan")
+
+    per_group = pd.DataFrame(rows, columns=["date", "rho", "n"])
+    # Weighted within a date by group size, then every date counts once.
+    by_date = per_group.groupby("date").apply(
+        lambda g: float(np.average(g["rho"], weights=g["n"])), include_groups=False
+    )
+    return float(by_date.mean())
 
 
 def cross_validate(

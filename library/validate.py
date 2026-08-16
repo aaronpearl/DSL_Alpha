@@ -28,7 +28,6 @@ would then reject the stronger one that restates it.
 from __future__ import annotations
 
 import argparse
-import warnings
 from typing import Any
 
 import numpy as np
@@ -295,7 +294,6 @@ def validate_library(
 
 
 def main() -> None:
-    warnings.filterwarnings("ignore")
     from data.panels_io import latest_snapshot, load_context
 
     parser = argparse.ArgumentParser(

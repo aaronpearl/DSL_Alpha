@@ -58,6 +58,50 @@ def purged_time_series_splits(
             yield train, validation
 
 
+def forward_splits(
+    dates: pd.DatetimeIndex,
+    n_splits: int = 5,
+    label_horizon: int = 5,
+    embargo: int = 5,
+    min_train_fraction: float = 0.3,
+) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+    """Yield expanding `(train, test)` blocks where training is strictly in the past.
+
+    `purged_time_series_splits` purges *around* each validation block and keeps
+    everything else, so the earliest fold trains on the entire future — measured, fold 0
+    took 100% of its training rows from after its own test block. That is a legitimate
+    robustness check and a poor model-selection procedure, because no deployed model can
+    be fitted on data that has not happened.
+
+    Here training is everything before the block, minus the label window that straddles
+    the boundary. The embargo has nothing to do on this side — it exists to stop
+    information leaking backwards from after a block — but it is honoured when the caller
+    supplies one, since a purge shorter than the serial correlation is the failure it
+    guards against.
+
+    `min_train_fraction` reserves a burn-in so the first fold is not fitted on almost
+    nothing; blocks are cut from the remainder.
+    """
+    n = len(dates)
+    if n_splits < 1 or n < n_splits * 2:
+        return
+
+    start_at = int(n * min_train_fraction)
+    if start_at < 1 or n - start_at < n_splits:
+        return
+
+    bounds = np.linspace(start_at, n, n_splits + 1).astype(int)
+    for k in range(n_splits):
+        lo, hi = bounds[k], bounds[k + 1]
+        if hi - lo < 1:
+            continue
+        test = np.arange(lo, hi)
+        train_end = max(0, lo - label_horizon - embargo)
+        if train_end < 1:
+            continue
+        yield np.arange(0, train_end), test
+
+
 def date_blocks_to_rows(
     row_dates: pd.DatetimeIndex, dates: pd.DatetimeIndex, positions: np.ndarray
 ) -> np.ndarray:

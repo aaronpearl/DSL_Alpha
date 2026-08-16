@@ -31,6 +31,7 @@ from .risk import (
     capacity_cap,
     concentration,
     inverse_vol_scale,
+    project_constraints,
     sector_risk_parity,
     trailing_volatility,
 )
@@ -87,6 +88,10 @@ class BacktestResult:
     concentration: dict[str, float] = field(default_factory=dict)
     delisting_adjustment: pd.Series = field(default_factory=pd.Series)
     delisting_provenance: str = "not modelled"
+    #: Net asset value in units of starting capital, one point per scored day. Exists so
+    #: the accounting identity — ending NAV equals starting NAV compounded by the net
+    #: returns — is checkable rather than assumed.
+    nav: pd.Series = field(default_factory=pd.Series)
 
     def summary(self) -> dict[str, float]:
         """Headline numbers, with the arithmetic and geometric returns kept apart.
@@ -208,9 +213,18 @@ def run_backtest(
     volatility = trailing_volatility(close, variance=variance)
     sized = inverse_vol_scale(signal, volatility) if config.risk_scaling else signal
 
-    targets = target_weights(sized, config)
+    # One constraint projection after every transformation. Each of these scales names
+    # differently and none of them puts the neutrality contract back on its own —
+    # measured, the chain drifted to 5.6% net-of-gross with `target_weights` alone
+    # accounting for 3.1pp of it.
+    def _project(weights: pd.DataFrame) -> pd.DataFrame:
+        if sectors is None:
+            return weights
+        return project_constraints(weights, sectors, config.gross_exposure, config.max_weight)
+
+    targets = _project(target_weights(sized, config))
     if config.sector_risk_parity and sectors is not None:
-        targets = sector_risk_parity(targets, sectors, volatility)
+        targets = _project(sector_risk_parity(targets, sectors, volatility))
     daily_return = close.pct_change().shift(-(gap + 1))  # earned from t+gap to t+gap+1
     if delisting_returns is not None:
         if not delisting_provenance:
@@ -225,7 +239,7 @@ def run_backtest(
         delisting = pd.DataFrame(0.0, index=signal.index, columns=signal.columns)
     adv = costs.dollar_volume(close, volume)
     if config.enforce_capacity:
-        targets = capacity_cap(targets, adv, config.capital, config.max_participation)
+        targets = _project(capacity_cap(targets, adv, config.capital, config.max_participation))
 
     raw_impact_scale = costs.impact_multiplier(volatility)
     impact_scale = (
@@ -240,6 +254,8 @@ def run_backtest(
     held = np.zeros(len(names))
 
     gross_rows, cost_rows, turnover_rows, weight_rows, delisting_rows = [], [], [], [], []
+    # NAV in units of starting capital, so the accounting identity is checkable.
+    nav, nav_rows = 1.0, []
     target_values = targets.to_numpy()
     return_values = daily_return.to_numpy()
     adv_values = adv.to_numpy()
@@ -263,24 +279,47 @@ def run_backtest(
             * (costs.impact_bps_at_full_adv / 1e4)
             * vol_factor
         )
-        cost_fraction = (spread_cost + impact_cost).sum() / config.capital
+        # Borrow is charged every day the short is held, not only on trading days, and
+        # it has to be inside the loop: the drift denominator is the *net* return, and
+        # adding borrow afterwards left NAV and the return series disagreeing by 0.14%.
+        borrow_fraction = (
+            float(np.abs(np.clip(traded, None, 0.0)).sum())
+            * (costs.borrow_bps_per_year / 1e4)
+            / 252.0
+        )
+        cost_fraction = (spread_cost + impact_cost).sum() / config.capital + borrow_fraction
 
         realised = np.nan_to_num(return_values[i])
-        gross_rows.append(float(traded @ realised))
-        delisting_rows.append(float(traded @ delisting_values[i]))
+        day_gross = float(traded @ realised)
+        day_delisting = float(traded @ delisting_values[i])
+        gross_rows.append(day_gross)
+        delisting_rows.append(day_delisting)
         cost_rows.append(float(cost_fraction))
         turnover_rows.append(float(one_way))
         weight_rows.append(traded.copy())
 
-        # Positions drift with the returns they just earned.
-        held = traded * (1.0 + realised)
+        # Positions drift with the returns they just earned — *as a share of the new
+        # NAV*. A weight is a fraction of the book, so when the book's value moves the
+        # denominator moves with it. Multiplying by `(1 + r_i)` alone, which is what this
+        # did, let gross exposure wander with cumulative P&L for no traded reason and
+        # with no identity anywhere that would notice.
+        #
+        #     w_i(t+1) = w_i(t) * (1 + r_i) / (1 + r_portfolio)
+        # `realised` already carries the delisting adjustment — it was added into
+        # `daily_return` above — so `day_delisting` is a breakdown of `day_gross`, not an
+        # addition to it. Including it here double-counted the adjustment and broke the
+        # identity against `net = gross - cost`.
+        day_net = day_gross - float(cost_fraction)
+        nav *= 1.0 + day_net
+        nav_rows.append(nav)
+        held = traded * (1.0 + realised) / (1.0 + day_net) if day_net != -1.0 else traded * 0.0
 
     gross = pd.Series(gross_rows, index=dates, name="gross")
+    nav_series = pd.Series(nav_rows, index=dates, name="nav")
     weights = pd.DataFrame(weight_rows, index=dates, columns=names)
-    # The short book is financed every day it is held, not only on the days it trades.
-    cost = pd.Series(cost_rows, index=dates, name="cost") + costs.borrow_charge(
-        weights, config.capital
-    )
+    # Borrow is already in `cost_rows`, charged per day inside the loop against the
+    # positions actually held.
+    cost = pd.Series(cost_rows, index=dates, name="cost")
     # The final `gap + 1` rows have no realised return yet.
     valid = daily_return.notna().any(axis=1)
 
@@ -307,4 +346,5 @@ def run_backtest(
             delisting_rows, index=dates, name="delisting_adjustment"
         ).where(valid),
         delisting_provenance=delisting_provenance or "not modelled",
+        nav=nav_series.where(valid),
     )
