@@ -237,8 +237,10 @@ def record_search_run(
     code_version: str | None = None,
     fitness_version: int | None = None,
     status: str = "complete",
+    wall_seconds: float | None = None,
+    generation_seconds: list[float | None] | None = None,
 ) -> int:
-    """Persist a search run and every candidate it kept."""
+    """Persist a search run and every candidate it kept, and what it cost to find them."""
     import json
 
     if fitness_version is None:
@@ -297,9 +299,17 @@ def record_search_run(
                     f.sign_stable,
                 ),
             )
+        # Cost, recorded with the run that incurred it. Kept out of the initial INSERT
+        # because a run only knows what it cost once it is over, and the row is committed
+        # early on purpose so an interrupted process still leaves something observable.
         conn.execute(
-            "UPDATE search_run SET status = %s, finished_at = now() WHERE run_id = %s",
-            (status, run_id),
+            """
+            UPDATE search_run
+            SET status = %s, finished_at = now(),
+                wall_seconds = %s, seconds_per_generation = %s
+            WHERE run_id = %s
+            """,
+            (status, _f(wall_seconds), json.dumps(generation_seconds or []), run_id),
         )
         conn.commit()
     except Exception as exc:
@@ -392,9 +402,9 @@ def record_verdict(
              deflated_sharpe, permutation_p, alpha_tstat, factor_r2, dominant_factor,
              max_correlation, notes, window_retention, window_sign_agreement,
              walk_forward_agreement, spread_sharpe, n_trials_charged,
-             orientation, sign_agrees, walk_forward_decay, monotonicity)
+             orientation, sign_agrees, walk_forward_decay, monotonicity, eval_seconds)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id, segment) DO UPDATE SET
             accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
             n_trials = EXCLUDED.n_trials,
@@ -409,7 +419,8 @@ def record_verdict(
             n_trials_charged = EXCLUDED.n_trials_charged,
             orientation = EXCLUDED.orientation, sign_agrees = EXCLUDED.sign_agrees,
             walk_forward_decay = EXCLUDED.walk_forward_decay,
-            monotonicity = EXCLUDED.monotonicity
+            monotonicity = EXCLUDED.monotonicity,
+            eval_seconds = EXCLUDED.eval_seconds
         """,
         (
             alpha_hash,
@@ -436,6 +447,7 @@ def record_verdict(
             getattr(verdict, "sign_agrees", None),
             _f(getattr(verdict, "walk_forward_decay", None)),
             _f(getattr(verdict, "monotonicity", None)),
+            _f(getattr(verdict, "eval_seconds", None)),
         ),
     )
     if commit:

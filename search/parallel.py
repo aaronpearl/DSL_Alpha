@@ -1,10 +1,16 @@
 """Evaluating candidates across processes.
 
-Fitness evaluation is the whole cost of a search — roughly 1.3 seconds per candidate
-against the real panel — and it is embarrassingly parallel: every candidate is scored
-independently against the same fixed data. On an 11-core machine that is close to an
-order of magnitude more candidates per hour, which for a search is the difference
-between exploring a corner of expression space and exploring the space.
+Fitness evaluation is the whole cost of a search — **2.3 seconds per candidate** measured
+on the `2026-08-15` panel, single core, raw IC; the factor-orthogonal default costs more
+still — and it is embarrassingly parallel: every candidate is scored independently against
+the same fixed data. On an 11-core machine that is close to an order of magnitude more
+candidates per hour, which for a search is the difference between exploring a corner of
+expression space and exploring the space.
+
+The 1.3 s this docstring used to claim was measured on the six-feature panel. The feature
+set is now thirty, so every cost estimate derived from the old figure understates by
+roughly 1.8x. `score` therefore reports what each candidate actually cost rather than
+leaving the number to be assumed again.
 
 Expressions cross the process boundary as canonical text rather than as objects. The
 text is the alpha's identity anyway, it pickles trivially, and re-parsing it in the
@@ -15,6 +21,7 @@ at start-up, so the panel is never sent over the wire.
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Sequence
 from multiprocessing.pool import Pool
 from pathlib import Path
@@ -157,16 +164,26 @@ def _init_worker(
         _DAILY_FORWARD = forward_returns(_CONTEXT.panels["close"], 1)
 
 
-def _score_one(text: str) -> tuple[str, Fitness]:
+def _score_one(text: str) -> tuple[str, Fitness, float]:
+    """Score one candidate, and report what it cost.
+
+    The third element is the seconds spent inside the worker. It is the only way to
+    separate "this machine is slow" from "the pool was idle waiting for one straggler",
+    and that distinction is what decides whether more cores would help. A failed
+    candidate is timed too — a rejection that takes four seconds still occupies a worker
+    for four seconds.
+    """
+    started = time.perf_counter()
     try:
         if _CONTEXT is None or _FORWARD is None:
             raise RuntimeError("parallel worker was not initialized")
         kwargs: dict[str, Any] = dict(_KWARGS)
         if _DAILY_FORWARD is not None:
             kwargs["daily_fwd"] = _DAILY_FORWARD
-        return text, evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **kwargs)
+        fitness = evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **kwargs)
     except Exception as exc:  # noqa: BLE001 - one bad candidate must not kill the pool
-        return text, Fitness(value=float("-inf"), rejected=type(exc).__name__)
+        fitness = Fitness(value=float("-inf"), rejected=type(exc).__name__)
+    return text, fitness, time.perf_counter() - started
 
 
 class ParallelEvaluator:
@@ -196,6 +213,10 @@ class ParallelEvaluator:
         self.processes = processes or default_processes(context_bytes)
         self.fitness_kwargs = fitness_kwargs or {}
         self._pool: Pool | None = None
+        #: Seconds each candidate of the most recent batch spent being scored. Read by
+        #: the caller immediately after `score`; kept here rather than returned so the
+        #: `dict[str, Fitness]` contract every existing caller relies on is unchanged.
+        self.last_seconds: list[float] = []
 
     def __enter__(self) -> ParallelEvaluator:
         import multiprocessing as mp
@@ -214,11 +235,36 @@ class ParallelEvaluator:
             self._pool = None
 
     def score(self, expressions: Sequence[Expr]) -> dict[str, Fitness]:
-        """Score a batch, returning fitness keyed by canonical form."""
+        """Score a batch, returning fitness keyed by canonical form.
+
+        Per-candidate cost lands in `last_seconds`, which `efficiency` below turns into
+        the one number the pool cannot otherwise report: how much of the wall time the
+        workers were actually busy for.
+        """
+        self.last_seconds = []
         if not expressions:
             return {}
         texts = [canonical(e) for e in expressions]
         if self._pool is None:  # fall back to in-process, for tests and small runs
-            return dict(_score_one(t) for t in texts)
-        # Chunking keeps the dispatch overhead well below the ~1.3s each task costs.
-        return dict(self._pool.imap_unordered(_score_one, texts, chunksize=4))
+            results = [_score_one(t) for t in texts]
+        else:
+            # Chunking keeps the dispatch overhead well below the seconds each task costs.
+            results = list(self._pool.imap_unordered(_score_one, texts, chunksize=4))
+        self.last_seconds = [seconds for _, _, seconds in results]
+        return {text: fitness for text, fitness, _ in results}
+
+    def efficiency(self, wall_seconds: float) -> float:
+        """Share of the pool's capacity the last batch actually used.
+
+        `sum(worker seconds) / (wall seconds x workers)`. One means every worker was busy
+        for the whole batch; 0.3 means two thirds of the machine was idle, which on a
+        rented 192-core box is the difference between a bargain and a waste. The usual
+        cause is a batch too small to fill the pool — a population of 400 spread over 192
+        workers gives each of them two candidates, so the slowest single candidate paces
+        the entire generation.
+
+        The build plan assumes 0.75. This is where that assumption gets checked.
+        """
+        if wall_seconds <= 0 or not self.last_seconds:
+            return float("nan")
+        return sum(self.last_seconds) / (wall_seconds * max(self.processes, 1))

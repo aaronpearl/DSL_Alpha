@@ -10,10 +10,13 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from pathlib import Path
 
 from .doctor import doctor_exit_code, format_report, run_checks
 from .logging_setup import configure
 from .runner import LoopConfig, run_loop
+from .telemetry import EventSink
+from .timing import DEFAULT_EVENT_LOG
 
 
 def main() -> None:
@@ -29,6 +32,12 @@ def main() -> None:
 
         sys.argv = ["python -m research strategy", *sys.argv[2:]]
         run_strategy()
+        return
+
+    if sys.argv[1:2] == ["timing"]:
+        from .timing import main as run_timing
+
+        run_timing(sys.argv[2:])
         return
 
     if sys.argv[1:2] == ["doctor"]:
@@ -166,6 +175,18 @@ def main() -> None:
         help="continue from the converged population instead of restarting",
     )
     parser.add_argument("--quiet", action="store_true", help="warnings only")
+    parser.add_argument(
+        "--events",
+        type=Path,
+        nargs="?",
+        const=DEFAULT_EVENT_LOG,
+        default=None,
+        help=(
+            "append structured events, including per-generation timings, to this "
+            f"append-only log (default {DEFAULT_EVENT_LOG} when given without a value). "
+            "Read them back with `python -m research timing`."
+        ),
+    )
     args = parser.parse_args()
 
     path = configure(name=args.name, level=logging.WARNING if args.quiet else logging.INFO)
@@ -199,6 +220,7 @@ def main() -> None:
         ),
         name=args.name,
         verbose=not args.quiet,
+        sink=EventSink(args.events) if args.events else None,
     )
 
 

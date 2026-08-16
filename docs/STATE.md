@@ -106,12 +106,6 @@ packages that need no rented compute are done, each behind a version flag.
 | **W16** telemetry | the terminal was the only view of a running campaign | bounded append-only sink; failures cannot raise into the scoring loop |
 | **W17/W18** dashboard | nothing could watch a campaign remotely | read-only by grant and by route table — GET and HEAD only |
 
-Three defects surfaced by writing the tests rather than by reading the code: a per-slot
-type union produced 158 non-panel roots per 4,000 alphas; `load_calibrations` bound its
-path as a default argument so redirecting it silently did nothing; and
-`rank(method="first")` invented an ordering from column position, so a constant signal was
-still being bucketed.
-
 Seven defects surfaced by writing the tests rather than by reading the code: a per-slot
 type union produced 158 non-panel roots per 4,000 alphas; `load_calibrations` bound its
 path as a default argument so redirecting it silently did nothing; `rank(method="first")`
@@ -129,6 +123,65 @@ are recorded.
 **Next needs rented compute:** W15 (one-hour benchmark, replacing all twelve unmeasured
 cost inputs) then W1 (objective/gate alignment on frozen corpora), then the W9
 random-versus-GP bake-off, then W13 recalibration.
+
+## 2026-08-16 run timing — the campaign reports its own price
+
+Nothing measured how long anything took. `LoopState.elapsed_seconds` was one cumulative
+clock for the whole run; the per-generation history recorded fitness, diversity and trial
+counts and no time at all; validation recorded which gate rejected a candidate and never
+how long any gate ran. Every cost projection in the build plan therefore rested on a
+per-candidate figure nobody could check against a run.
+
+`research/telemetry.py` had the matching hole: `EventSink` and every generation-level
+event type existed, and **nothing in `research/` ever emitted one.** The only producers
+were the tests. Both are now closed by the same change — the timings are what the sink
+carries.
+
+| | |
+|---|---|
+| per generation | `seconds`, `score_seconds`, `breed_seconds`, `scored`, `cached`, `efficiency` in `EvolutionResult.history`, checkpointed with it |
+| per pool batch | per-candidate seconds from each worker, and `ParallelEvaluator.efficiency` — the share of the pool that was busy |
+| per cycle | own duration, seconds per generation, seconds per candidate, in `LoopState.history` and in `search_run` |
+| per validation | per-gate seconds and call counts, aggregated by `LibraryResult.timing()`; per-candidate `eval_seconds` on the verdict |
+| reading it back | `python -m research timing --rate <$/hour>`, reporting median and p90 seconds per generation and **$/10k candidates** — the same unit `deploy/benchmark.sh` reports, so a prediction made before renting can be checked against the run that followed |
+
+Two measurements taken while building it, both of which move the build plan's arithmetic:
+
+- **Scoring costs 2.32 s/candidate**, single core, raw IC, on the `2026-08-15` panel — not
+  the 1.3 s every cost estimate assumes. The old figure was measured on the six-feature
+  panel; the feature set is now thirty. Every dollar projection downstream is optimistic
+  by at least 1.8x, more under the factor-orthogonal default.
+- **A loaded context is 0.54 GiB** (0.32 GiB for the train slice), so with
+  `TRANSIENT_FACTOR = 1.8` a worker needs roughly 1 GiB. RAM, not cores, sets the worker
+  count: 96 workers need ~93 GiB and 192 need ~187 GiB, and `default_processes` will
+  silently run a narrower pool on a box that cannot feed them.
+
+**Measured end to end on the real panel** (1 cycle, 3 generations, population 60, raw IC,
+2 workers — the pool this laptop's free memory allowed):
+
+```
+seconds per generation: median 63.3   p90 63.5
+time inside scoring   : 100%          pool efficiency 0.95
+seconds per candidate : 1.49 wall  (~2.8 core-seconds)
+```
+
+Three things that changes. **Breeding is free** — selection, crossover and the diversity
+computation are a rounding error against scoring, so the serial fraction is not what
+limits a wide machine; batch size relative to worker count is. **The pool saturates
+easily at two workers** (0.92–1.00), which says nothing yet about 96 — that measurement
+needs the box. And the unit to plan with is **~7.8 core-hours per 10,000 candidates**,
+which prices any instance directly: divide the hourly rate by the core count and multiply.
+
+Two invariants, each with a test: **timing cannot change a result** — same seed, identical
+best expression, identical fitness — and **timing cannot block a run**, so a sink whose
+every write fails still completes the campaign. Telemetry is an argument to `run_loop`
+rather than a `LoopConfig` field, because the config is hashed into checkpoint
+compatibility and a log path must not decide which runs are resumable.
+
+**A gate that never ran is absent from the timing record, not zero.** The same
+distinction `GateStatus.NOT_REACHED` exists to draw: orderings stop at the first
+rejection, so most gates never run on most candidates, and charging them zero would
+report the pipeline's most expensive gates as its cheapest.
 
 ## Current verification status
 

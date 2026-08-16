@@ -151,6 +151,28 @@ class Repository:
         )
         return rows[0] if rows else None
 
+    def pace(self, limit: int = 20) -> list[dict[str, Any]]:
+        """What recent runs cost, newest first.
+
+        The one campaign question a dashboard can answer that a log cannot: whether the
+        run is getting slower. `wall_seconds / distinct_trials` is the per-candidate cost
+        the instance was chosen on, so a drift in it is either the machine degrading or
+        the search finding harder candidates, and both are worth seeing before the rental
+        ends rather than after.
+        """
+        return self._run(
+            """
+            SELECT run_id, seed, generations, population, distinct_trials,
+                   wall_seconds, status, created_at,
+                   CASE WHEN distinct_trials > 0
+                        THEN wall_seconds / distinct_trials END AS seconds_per_candidate
+            FROM search_run
+            ORDER BY run_id DESC
+            LIMIT %s
+            """,
+            (check_limit(limit),),
+        )
+
     def rejection_summary(self) -> list[dict[str, Any]]:
         """Why candidates stopped, as counts. The funnel's raw material."""
         return self._run(

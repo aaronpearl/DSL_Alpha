@@ -24,6 +24,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from math import nan
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -167,6 +169,11 @@ class EvolutionResult:
     next_generation: int = 0
     best_so_far: float = float("-inf")
     stagnant_for: int = 0
+    #: Seconds spent scoring the starting population, before generation zero. Kept apart
+    #: from the per-generation timings because it is a one-off whose size depends on how
+    #: much of the seed set the cache already held — folding it into the first generation
+    #: would make that generation look permanently slower than the ones after it.
+    setup_seconds: float = 0.0
 
     @property
     def converged(self) -> bool:
@@ -493,8 +500,15 @@ def evolve(
     def score(expr: Expr) -> Fitness:
         return cache.get(expr, lambda e: evaluate_fitness(e, ctx, fwd, **kwargs))
 
+    #: What the last `score_batch` cost. A generation's wall time is uninterpretable
+    #: without it: a batch that was 90% cache hits is fast because of the cache, not
+    #: because the machine is quick, and reading the first as the second is how a
+    #: benchmark comes to predict a campaign it has nothing in common with.
+    batch: dict[str, float] = {"seconds": 0.0, "scored": 0.0, "cached": 0.0, "efficiency": nan}
+
     def score_batch(exprs: list[Expr]) -> list[Individual]:
         """Score a generation, using the cache first and the evaluator for the rest."""
+        started = perf_counter()
         pending, known = [], {}
         for expr in exprs:
             key = canonical(expr)
@@ -503,15 +517,22 @@ def evolve(
                 pending.append(expr)
             else:
                 known[key] = cached
+        batch["scored"] = float(len(pending))
+        batch["cached"] = float(len(exprs) - len(pending))
+        batch["efficiency"] = nan
         if pending:
             if evaluator is not None:
                 fresh = evaluator.score(pending)
                 for key, fitness in fresh.items():
                     cache.put(key, fitness)
                 known.update(fresh)
+                measure = getattr(evaluator, "efficiency", None)
+                if callable(measure):
+                    batch["efficiency"] = float(measure(perf_counter() - started))
             else:
                 for expr in pending:
                     known[canonical(expr)] = score(expr)
+        batch["seconds"] = perf_counter() - started
         return [Individual(e, known[canonical(e)]) for e in exprs]
 
     seeded = list(seed_population or [])
@@ -539,6 +560,7 @@ def evolve(
     if len(starting) < population_size:
         starting += [e for e in build_population(rng, population_size - len(starting), max_depth)]
     population = score_batch(starting)
+    setup_seconds = batch["seconds"]
     hall: dict[str, Individual] = {}
     for individual in score_batch(list(initial_hall or [])):
         if individual.fitness.viable:
@@ -550,6 +572,7 @@ def evolve(
     generation = start_generation - 1
 
     for generation in range(start_generation, generations):
+        generation_started = perf_counter()
         population.sort(key=lambda ind: ind.value, reverse=True)
         for ind in population[:keep_best]:
             if ind.fitness.viable:
@@ -654,6 +677,33 @@ def evolve(
             offspring_exprs.append(child)
         population = elites + score_batch(offspring_exprs)
 
+        # The row for this generation was appended above, before the stopping checks;
+        # fill in what it cost now that the work is done. A generation that broke out
+        # early keeps a row with no timing on it, which is the truthful record: it never
+        # bred, so it has no cost to report. Writing zero there would make the median
+        # seconds-per-generation quietly wrong in the direction of optimism.
+        finished = perf_counter() - generation_started
+        rows[-1].update(
+            {
+                "seconds": finished,
+                "score_seconds": batch["seconds"],
+                "breed_seconds": max(finished - batch["seconds"], 0.0),
+                "scored": int(batch["scored"]),
+                "cached": int(batch["cached"]),
+                "efficiency": batch["efficiency"],
+            }
+        )
+        if verbose:
+            rate = batch["scored"] / batch["seconds"] if batch["seconds"] > 0 else nan
+            efficiency = (
+                f"  eff {batch['efficiency']:.2f}" if np.isfinite(batch["efficiency"]) else ""
+            )
+            print(
+                f"          {finished:6.1f}s  ({batch['seconds']:.1f}s scoring, "
+                f"{int(batch['scored'])} new, {rate:.1f}/s{efficiency})",
+                flush=True,
+            )
+
         if on_generation is not None:
             on_generation(
                 generation,
@@ -666,6 +716,7 @@ def evolve(
                     next_generation=generation + 1,
                     best_so_far=best_so_far,
                     stagnant_for=stagnant_for,
+                    setup_seconds=setup_seconds,
                 ),
                 [individual.expr for individual in population],
             )
@@ -686,6 +737,7 @@ def evolve(
         next_generation=generation + 1,
         best_so_far=best_so_far,
         stagnant_for=stagnant_for,
+        setup_seconds=setup_seconds,
     )
 
 
@@ -701,6 +753,7 @@ def _result(
     next_generation: int = 0,
     best_so_far: float = float("-inf"),
     stagnant_for: int = 0,
+    setup_seconds: float = 0.0,
 ) -> EvolutionResult:
     return EvolutionResult(
         best=sorted(hall.values(), key=lambda ind: ind.value, reverse=True),
@@ -715,4 +768,5 @@ def _result(
         next_generation=next_generation,
         best_so_far=best_so_far,
         stagnant_for=stagnant_for,
+        setup_seconds=setup_seconds,
     )

@@ -79,6 +79,7 @@ def test_the_repository_never_issues_a_write():
     repo.summary()
     repo.alphas()
     repo.rejection_summary()
+    repo.pace()
     joined = " ".join(connection.statements).upper()
     for verb in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE"):
         assert verb not in joined, verb
@@ -142,6 +143,27 @@ def test_alphas_are_returned_and_paginated(client):
     body = api.get("/api/v1/alphas", params={"limit": 3}).json()
     assert len(body["items"]) == 3
     assert body["limit"] == 3
+
+
+def test_the_pace_route_reports_what_runs_cost(client):
+    """The one campaign question a log cannot answer: is it getting more expensive?"""
+    api, _ = client
+    rows = [
+        {
+            "run_id": 3,
+            "seed": 0,
+            "generations": 25,
+            "population": 400,
+            "distinct_trials": 8000,
+            "wall_seconds": 3600.0,
+            "status": "complete",
+            "created_at": "2026-08-16",
+            "seconds_per_candidate": 0.45,
+        }
+    ]
+    app = create_app(Repository(FakeConnection(rows)))
+    body = TestClient(app).get("/api/v1/pace").json()
+    assert body["items"][0]["seconds_per_candidate"] == 0.45
 
 
 def test_a_missing_alpha_is_a_404(client):

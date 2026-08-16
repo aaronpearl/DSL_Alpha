@@ -95,6 +95,11 @@ def create_app(repository: Repository | None = None, sink: EventSink | None = No
     def validation_funnel() -> dict[str, Any]:
         return {"items": repo().rejection_summary()}
 
+    @app.get("/api/v1/pace")
+    def pace(limit: int = Query(20, ge=1, le=MAX_LIMIT)) -> dict[str, Any]:
+        """What recent runs cost. The answer to "is this rental worth extending?"."""
+        return {"items": repo().pace(limit=limit)}
+
     @app.get("/api/v1/events/stream")
     async def events(
         request: Request,

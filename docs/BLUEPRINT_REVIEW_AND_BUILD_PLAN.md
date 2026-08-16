@@ -4,8 +4,10 @@
 packages, 10 proposed search algorithms)
 **Review date:** 2026-08-16
 **Revision:** 2 — corrections applied after external review of revision 1. See §8.
-**Progress:** the local track (W2–W8, W11, W12, W14) is built and committed. W15 and W1
-are next and need rented compute.
+**Progress:** the local track (W2–W8, W11, W12, W14, W16–W18, W23) is built and committed.
+W15 and W1 are next and need rented compute. W23 instrumented the run, which is what makes
+W15 checkable rather than a one-off: the campaign now reports its own cost per candidate in
+the same unit the benchmark predicts.
 **Status:** active build list for the next phase. Supersedes the blueprint where they differ.
 
 Precedence, unchanged in shape:
@@ -176,6 +178,19 @@ candidate-time assumption the central estimate is ~45 server-hours and ~$90 at $
 replace every input with measured server throughput, RSS and effective parallelism before W1 is
 authorised at scale.* That is why W15 precedes W1 — see §4.
 
+**Two of those inputs are now measured, and one of them is wrong (2026-08-16).** On the
+`2026-08-15` panel a candidate costs **2.32 s** single core at raw IC, not 1.3 s — the old figure was
+taken on the six-feature panel and the feature set is now thirty. The factor-orthogonal default costs
+more again. A loaded context is **0.54 GiB**, so at `TRANSIENT_FACTOR = 1.8` a worker needs about
+1 GiB and "32 workers fit in memory" requires ~31 GiB rather than being free.
+
+Taken alone, the corrected `t_c` moves the central estimate from ~$90 to **~$160 at $2/hour**, before
+anything else on that list is measured. The remaining inputs — η, restarts, database time, thermal
+limits — are now instrumented rather than assumed: every campaign records seconds, scoring share and
+pool efficiency per generation, and `python -m research timing --rate <$/hour>` reports the same
+`$/10k candidates` unit the benchmark does, so the prediction and the outcome are directly
+comparable. W15 still runs first; it now has something to be checked against.
+
 ### 3.5 Stage A threats are controlled, not closed — **CHANGED**
 
 Revision 1 said Stage A "discharged" five rows of the §11 threat table. That wording is wrong and
@@ -259,7 +274,9 @@ LOCAL TRACK (no rented compute)
   W11 perturbation diagnostic · W12 monotonicity redesign · W16 telemetry
 
 COMPUTE PREPARATION
-  W14 minimal server kit  →  W15 one-hour benchmark   ← replaces every cost input
+  W14 minimal server kit  →  W23 run timing  →  W15 one-hour benchmark
+                             ↑ so the campaign      ← replaces every cost input
+                               can be priced too
 
 SCIENTIFIC EXPERIMENT (needs W15's measurements, and frozen corpora from W2/W6/W8)
   W1 objective/gate alignment
@@ -298,7 +315,8 @@ FINALLY
 |---|---|---|
 | W14 ✅ | Container and deploy kit; backup and restore drill. | **Done.** Dockerfile, Compose, `deploy/benchmark.sh`, `deploy/runbook.md`. Restore drill still needs a real host. |
 | **W15** | **Rent one hour and benchmark before committing.** Fixed 10,000-candidate corpus; measure `t_c`, throughput, RSS and η at W = 1,2,4,8,…; verify hashes. | Worker count at the measured efficiency knee. **Every §3.4 input replaced by a measurement.** Cost per 10,000 unique candidates recorded. |
-| W16 | Structured telemetry: events, resource sampling, per-generation aggregates, redaction, bounded writes. | Terminal and database reconcile; killing the consumer has no search effect. |
+| W16 ✅ | Structured telemetry: events, resource sampling, per-generation aggregates, redaction, bounded writes. | **Done.** Bounded append-only sink; failures cannot raise into the scoring loop. |
+| W23 ✅ | **Run timing.** Per-generation seconds and phase split, per-candidate worker cost and pool efficiency, per-cycle duration, per-gate validation cost; `python -m research timing` reports `$/10k candidates`. | **Done.** Measured `t_c` = 2.32 s against the 1.3 s assumed here, and 0.54 GiB per context. Timing cannot change a result (same seed, identical output) and cannot block a run (a sink whose every write fails still completes the campaign). |
 
 ### GUI
 

@@ -34,6 +34,20 @@
 <h2>Where candidates stopped</h2>
 <table id="funnel"><thead><tr><th>gate</th><th class="num">count</th></tr></thead><tbody></tbody></table>
 
+<h2>Pace</h2>
+<p class="note">
+  Seconds per candidate is the figure an instance was chosen on. If it drifts upward
+  during a rental, the run is getting more expensive than the benchmark predicted.
+</p>
+<table id="pace">
+  <thead><tr>
+    <th class="num">run</th><th class="num">gens</th><th class="num">pop</th>
+    <th class="num">candidates</th><th class="num">minutes</th><th class="num">s/candidate</th>
+    <th>status</th>
+  </tr></thead>
+  <tbody></tbody>
+</table>
+
 <h2>Live events</h2>
 <div id="events"></div>
 
@@ -76,6 +90,19 @@ async function refresh() {
     const row = gates.insertRow();
     row.insertCell().append(text(g.rejected_by ?? "—"));
     const cell = row.insertCell(); cell.className = "num"; cell.append(text(g.n));
+  }
+
+  const pace = await load("/api/v1/pace?limit=20");
+  const runs = document.querySelector("#pace tbody");
+  runs.replaceChildren();
+  for (const r of pace?.items ?? []) {
+    const row = runs.insertRow();
+    const minutes = r.wall_seconds === null ? null : r.wall_seconds / 60;
+    for (const [v, d] of [[r.run_id, 0], [r.generations, 0], [r.population, 0],
+                          [r.distinct_trials, 0], [minutes, 1], [r.seconds_per_candidate, 2]]) {
+      const cell = row.insertCell(); cell.className = "num"; cell.append(text(num(v, d)));
+    }
+    row.insertCell().append(text(r.status));
   }
 }
 
