@@ -72,6 +72,51 @@ def main() -> None:
         help="worker processes; unset sizes the pool against free memory",
     )
     parser.add_argument("--name", default="default", help="checkpoint name; keeps runs apart")
+    parser.add_argument(
+        "--horizon", type=int, default=defaults.horizon, help="forward-return label span, days"
+    )
+    parser.add_argument(
+        "--max-depth", type=int, default=defaults.max_depth, help="deepest expression tree"
+    )
+    parser.add_argument(
+        "--keep-best", type=int, default=defaults.keep_best, help="hall-of-fame size per cycle"
+    )
+    parser.add_argument(
+        "--crowding-penalty",
+        type=float,
+        default=defaults.crowding_penalty,
+        help="diversity pressure during selection; 0 disables it",
+    )
+    parser.add_argument(
+        "--crossover-rate",
+        type=float,
+        default=defaults.crossover_rate,
+        help="share of offspring from crossover",
+    )
+    parser.add_argument(
+        "--mutation-rate",
+        type=float,
+        default=defaults.mutation_rate,
+        help="share from mutation; the remainder after crossover is random immigrants",
+    )
+    parser.add_argument(
+        "--elite-fraction",
+        type=float,
+        default=defaults.elite_fraction,
+        help="share of the population carried forward unchanged",
+    )
+    parser.add_argument(
+        "--tournament-k",
+        type=int,
+        default=defaults.tournament_k,
+        help="competitors per parent selection",
+    )
+    parser.add_argument(
+        "--grammar",
+        choices=("productive", "retry"),
+        default=defaults.grammar,
+        help="expression generator; 'retry' reproduces pre-W2 campaigns",
+    )
     parser.add_argument("--seed", type=int, default=defaults.seed, help="reproducibility")
     parser.add_argument(
         "--patience",
@@ -142,6 +187,15 @@ def main() -> None:
             use_seed_catalogue=not args.no_seed_catalogue,
             factor_orthogonal=not args.raw_ic,
             persist_results=not args.no_library,
+            horizon=args.horizon,
+            max_depth=args.max_depth,
+            keep_best=args.keep_best,
+            crowding_penalty=args.crowding_penalty,
+            crossover_rate=args.crossover_rate,
+            mutation_rate=args.mutation_rate,
+            elite_fraction=args.elite_fraction,
+            tournament_k=args.tournament_k,
+            grammar=args.grammar,
         ),
         name=args.name,
         verbose=not args.quiet,

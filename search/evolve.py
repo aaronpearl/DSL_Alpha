@@ -428,9 +428,10 @@ def evolve(
     generations: int = 20,
     population_size: int = 2000,
     horizon: int = 5,
-    elite: int = 16,
-    crossover_rate: float = 0.6,
-    mutation_rate: float = 0.45,
+    elite: int | None = None,
+    elite_fraction: float = 0.02,
+    crossover_rate: float = 0.50,
+    mutation_rate: float = 0.30,
     tournament_k: int = 3,
     seed: int = 0,
     max_depth: int = 4,
@@ -514,6 +515,22 @@ def evolve(
         return [Individual(e, known[canonical(e)]) for e in exprs]
 
     seeded = list(seed_population or [])
+    if not 0.0 <= crossover_rate <= 1.0 or not 0.0 <= mutation_rate <= 1.0:
+        raise ValueError(f"rates must lie in [0, 1], got {crossover_rate}, {mutation_rate}")
+    if crossover_rate + mutation_rate > 1.0:
+        # The old defaults were 0.6 and 0.45. Summing to 1.05, the `else` branch that
+        # produces random immigrants was **unreachable** — the search advertised a fresh
+        # blood rate it never applied, except in the one adaptive path where mutation was
+        # scaled to 0.75x and 6.2% leaked through. Rates are a distribution now, and one
+        # that does not sum to at most one is a configuration error rather than a
+        # silently truncated draw.
+        raise ValueError(
+            f"crossover_rate + mutation_rate must not exceed 1, got "
+            f"{crossover_rate} + {mutation_rate} = {crossover_rate + mutation_rate}; "
+            "the remainder is the random-immigrant share"
+        )
+    if not 0.0 < elite_fraction <= 0.5:
+        raise ValueError(f"elite_fraction must lie in (0, 0.5], got {elite_fraction}")
     if grammar not in GRAMMARS:
         raise ValueError(f"unknown grammar {grammar!r}; known: {sorted(GRAMMARS)}")
     build_alpha, build_population = GRAMMARS[grammar]
@@ -553,10 +570,17 @@ def evolve(
         # Mutate harder when the population starts converging on one idea and back off
         # when it is already spread out. Cheaper than a full restart, which throws away
         # a working population that may still have unexplored branches in it.
+        # Adaptation moves mutation *within* the budget the immigrant share leaves, so
+        # the three branches keep summing to at most one. Clamping to 1 - crossover_rate
+        # instead, as this used to, silently ate the immigrant share whenever diversity
+        # was low — exactly when fresh blood is most wanted.
+        immigrant_floor = 1.0 - crossover_rate - mutation_rate
         effective_mutation = mutation_rate
         if np.isfinite(diversity):
             if diversity < LOW_DIVERSITY:
-                effective_mutation = min(1.0 - crossover_rate, mutation_rate * 1.5)
+                effective_mutation = min(
+                    1.0 - crossover_rate - immigrant_floor, mutation_rate * 1.5
+                )
             elif diversity > HIGH_DIVERSITY:
                 effective_mutation = mutation_rate * 0.75
         rows.append(
@@ -600,7 +624,12 @@ def evolve(
         # Elites must leave room for offspring. A default tuned for a large population
         # (40 of 2000) would otherwise consume a small one entirely, and a generation
         # made only of survivors evolves nothing.
-        n_elite = max(1, min(elite, population_size // 4))
+        # A fraction, not an absolute count. `elite=16` meant 8% of a 200-population and
+        # 0.8% of a 2,000 one, so selection pressure changed silently with population
+        # size — and the absolute default was paired with a population the loop never
+        # used. `elite` is still accepted as an explicit override for old callers.
+        wanted = elite if elite is not None else max(1, round(population_size * elite_fraction))
+        n_elite = max(1, min(wanted, population_size // 4))
         # crowding_penalty == 0 disables diversity pressure everywhere, elites included,
         # so the two cannot silently disagree about whether it is switched on.
         threshold = adaptive_similarity(population)

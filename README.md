@@ -181,6 +181,29 @@ does, and in-sample fitness is exactly the quantity the search inflated. Losers 
 `superseded_by`, never deleted — deleting them would shrink the recorded trial count and
 make every survivor look more significant than it is.
 
+### Choosing a search engine
+
+```bash
+.venv/bin/python -m research --grammar productive     # default
+.venv/bin/python -m research --grammar retry          # pre-W2 behaviour, for comparison
+.venv/bin/python -m research --crossover-rate 0.5 --mutation-rate 0.3 --elite-fraction 0.02
+```
+
+The grammar is versioned because it changes what the search can reach. `productive`
+samples only productions that can terminate, so realised operator frequency follows a
+declared prior; under `retry` it followed retry statistics, which put 9% of operator nodes
+on `ts_returns` against a 1.75% uniform share and left the boolean connectives at 0.30%.
+
+`crossover_rate + mutation_rate` must not exceed one — the remainder is the
+random-immigrant share, and at the old defaults of 0.6 and 0.45 it was mathematically
+unreachable.
+
+Typed random search is available as the control every directed method has to beat:
+
+```python
+from search import random_search  # budget counts distinct expressions, not proposals
+```
+
 ### 8. Inspect — read the library
 
 ```bash

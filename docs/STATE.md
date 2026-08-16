@@ -1,6 +1,6 @@
 # Current State
 
-_Last updated: 2026-08-16_
+_Last updated: 2026-08-16 (discovery build, local track)_
 
 DSL_Alpha is a local Python 3.12 quantitative-research platform. It has a typed DSL,
 point-in-time market-data assembly, genetic search, statistical validation, ensemble,
@@ -85,6 +85,33 @@ above 10%. Every backtest report now prints a `universe:` line beside `delisting
 The library must be reset before any run: every stored row was scored through the
 defects above. Thresholds in `data/reference/thresholds.json` are equally void — they
 were calibrated on panels containing the outlier-mask lookahead.
+
+## Discovery engine build — local track complete
+
+`docs/BLUEPRINT_REVIEW_AND_BUILD_PLAN.md` is the active build list for this phase. The
+packages that need no rented compute are done, each behind a version flag.
+
+| | What it fixes | Measured |
+|---|---|---|
+| **W2** productive grammar | realised operator frequency was an artefact of retry statistics | deviation from uniform 0.345 → 0.150; connectives 0.30% → 2.22%; `ts_returns` 9.02% → 2.24% |
+| **W3** gate ledger | a default `True` and a `None` were indistinguishable from measurements | reproduces the 124-candidate funnel: 1 reached monotonicity, not 124 failures |
+| **W4** threshold provenance | `2026-08-09` thresholds silently gating `2026-08-15` panels | fails closed across eleven context fields |
+| **W5** experiment registry | choices made after seeing results leave no trace | definition hashed before the run; edits refused |
+| **W6** corrected GP | crossover 0.6 + mutation 0.45 = 1.05, so **random immigrants were unreachable** | distribution now 0.50/0.30/0.20; elites a fraction, not a count |
+| **W7** evaluation identity | the cache answered "same formula", not "same experiment" | eight components, none with a default |
+| **W8** random search | nothing knew whether GP beats undirected sampling | first-class engine, budget in distinct expressions |
+| **W11** perturbation robustness | AlphaEval's fifth dimension was absent | zero impossible bars at 3× volatility, Gaussian and heavy-tailed |
+| **W12** monotonicity | global quantiles cut across a dimension the signal has none along | within-sector buckets, adjacent consistency, bootstrap interval |
+| **W14** deployment kit | no container, no benchmark | Dockerfile, Compose, `deploy/benchmark.sh` |
+
+Three defects surfaced by writing the tests rather than by reading the code: a per-slot
+type union produced 158 non-panel roots per 4,000 alphas; `load_calibrations` bound its
+path as a default argument so redirecting it silently did nothing; and
+`rank(method="first")` invented an ordering from column position, so a constant signal was
+still being bucketed.
+
+**Next needs rented compute:** W15 (one-hour benchmark, replacing every cost input) then
+W1 (objective/gate alignment on frozen corpora), then the W9 random-versus-GP bake-off.
 
 ## Current verification status
 

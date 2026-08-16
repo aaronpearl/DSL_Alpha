@@ -17,6 +17,7 @@ from .evolve import (
 )
 from .fitness import Fitness, FitnessCache, evaluate_fitness, fingerprint, similarity
 from .generate import initial_population, random_alpha, random_expr, random_leaf
+from .identity import EvaluationKey, evaluation_identity, expression_identity
 from .operators import (
     crossover,
     mutate,
@@ -28,6 +29,7 @@ from .operators import (
     replace_at,
 )
 from .parallel import ParallelEvaluator
+from .random_search import RandomSearchResult, random_search
 from .simplify import fold_negations, skeleton
 
 __all__ = [
@@ -46,6 +48,11 @@ __all__ = [
     "fold_negations",
     "skeleton",
     "GRAMMARS",
+    "EvaluationKey",
+    "RandomSearchResult",
+    "evaluation_identity",
+    "expression_identity",
+    "random_search",
     "DEFAULT_GRAMMAR",
     "initial_population",
     "mutate",

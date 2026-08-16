@@ -4,6 +4,8 @@
 packages, 10 proposed search algorithms)
 **Review date:** 2026-08-16
 **Revision:** 2 — corrections applied after external review of revision 1. See §8.
+**Progress:** the local track (W2–W8, W11, W12, W14) is built and committed. W15 and W1
+are next and need rented compute.
 **Status:** active build list for the next phase. Supersedes the blueprint where they differ.
 
 Precedence, unchanged in shape:
@@ -277,24 +279,24 @@ FINALLY
 | # | Package | Accept when |
 |---|---|---|
 | **W1** | **Objective/gate alignment.** **Freeze the corpora first** — one large pure-random typed corpus, one stratified sample from corrected-GP runs — then score the *same expressions* under raw-IC-first, dual, and residual-matched contracts. Freezing is what separates scoring behaviour from search behaviour; letting each objective generate its own population confounds the two. Report rank correlation, family-clustered bootstrap intervals, top-1%/5%/10% overlap, train→validation decay, validation survival, relationships conditional on family/complexity/turnover/coverage, whether orientation explains any negative correlation, and whether raw and residual select economically different signal classes. | A written result across ≥10 seeds. **No gate is lowered.** |
-| W2 | Productive typed grammar; typed priors for constants, features, windows. | Zero avoidable type-invalid trees; realised vs configured frequency reported. |
-| W3 | Gate ledger, one row per candidate/gate with the status enum. | The default-boolean trap is impossible; no unevaluated value renders as measured. |
-| W4 | Threshold provenance: full version key, fail-closed loader. | A snapshot mismatch blocks validation with an actionable error. |
-| W5 | Experiment registry; run stores the definition hash. | Exploratory analysis cannot silently become confirmatory. |
-| W6 | Corrected GP: reproduction rates summing to one, elite *fraction*, the six uncalled `evolve` parameters wired or removed. | Seeded rates within tolerance; every parameter has a caller and a flag. |
-| W7 | Candidate fingerprints over AST, evaluator semantics, data/factor identity, target, code version. | Identical work deduplicates; incompatible work never does. |
-| W8 | Typed random search + candidate ledger. | Deterministic 100k-candidate runs; reporting per unique trial, CPU-hour, dollar. |
+| W2 ✅ | Productive typed grammar; typed priors for constants, features, windows. | **Done.** Deviation from uniform 0.345 → 0.150; connectives 0.30% → 2.22%; zero non-panel roots. |
+| W3 ✅ | Gate ledger, one row per candidate/gate with the status enum. | **Done.** Seven statuses; an unmeasured status carrying a value raises. Reproduces the 124-candidate funnel. |
+| W4 ✅ | Threshold provenance: full version key, fail-closed loader. | **Done.** Eleven context fields; the live 2026-08-09 vs 2026-08-15 mismatch now fails closed. |
+| W5 ✅ | Experiment registry; run stores the definition hash. | **Done.** Definition hashed before the run; post-hoc edits refused; unregistered runs labelled exploratory. |
+| W6 ✅ | Corrected GP: reproduction rates summing to one, elite *fraction*, the six uncalled `evolve` parameters wired or removed. | **Done.** Random immigrants were unreachable at 0.6+0.45; rates are now a validated distribution and elites a fraction. |
+| W7 ✅ | Candidate fingerprints over AST, evaluator semantics, data/factor identity, target, code version. | **Done.** Eight components, none with a default. |
+| W8 ✅ | Typed random search + candidate ledger. | **Done.** Budget counts distinct expressions; deterministic per seed. |
 | **W9** | **Bake-off: random vs corrected GP**, equal unique-candidate and CPU budgets. | Full uncertainty and cost table across all 10 seeds. **If GP does not beat random, that is the result.** |
 | W10 | MAP-Elites challenger with the three-arm confound control of §3.2. | Wins on validated non-redundant alpha per unit compute, or is disabled with a recorded negative result. |
-| W11 | Perturbation-robustness diagnostic — see §5. | Reported per candidate; promoted to an objective only on evidence it predicts validation stability beyond existing window-sensitivity and fold-stability terms. |
-| W12 | Monotonicity redesign: explicit states, bucket Spearman, adjacent consistency, dependence-aware spread inference. | Historic candidates show `NOT_REACHED`, never `FAIL`. |
+| W11 ✅ | Perturbation-robustness diagnostic — see §5. | **Done.** Zero impossible bars at 3× volatility, Gaussian and heavy-tailed. |
+| W12 ✅ | Monotonicity redesign: explicit states, bucket Spearman, adjacent consistency, dependence-aware spread inference. | **Done.** Within-sector buckets, adjacent consistency, block-bootstrap interval, seven states. |
 | W13 | Recalibrate gates on the winning engine: random-expression **and** shuffled-target nulls, thousands of samples, bootstrap intervals. | Exact provenance and intervals stored. No holdout. |
 
 ### Server
 
 | # | Package | Accept when |
 |---|---|---|
-| W14 | Container and deploy kit; backup and restore drill. | Clean Ubuntu bootstrap plus a proven restore. |
+| W14 ✅ | Container and deploy kit; backup and restore drill. | **Done.** Dockerfile, Compose, `deploy/benchmark.sh`, `deploy/runbook.md`. Restore drill still needs a real host. |
 | **W15** | **Rent one hour and benchmark before committing.** Fixed 10,000-candidate corpus; measure `t_c`, throughput, RSS and η at W = 1,2,4,8,…; verify hashes. | Worker count at the measured efficiency knee. **Every §3.4 input replaced by a measurement.** Cost per 10,000 unique candidates recorded. |
 | W16 | Structured telemetry: events, resource sampling, per-generation aggregates, redaction, bounded writes. | Terminal and database reconcile; killing the consumer has no search effect. |
 

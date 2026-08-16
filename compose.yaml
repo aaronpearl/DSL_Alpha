@@ -1,0 +1,49 @@
+# PostgreSQL is on the Compose network only — never a published port. The dashboard and
+# the research CLI reach it by service name; nothing outside the host can.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: dsl_alpha
+      POSTGRES_USER: dslalpha
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dslalpha -d dsl_alpha"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    # A search that consumes the database's memory has starved the thing recording it.
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+
+  research:
+    build: .
+    profiles: ["research"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DSL_ALPHA_DSN: postgresql://dslalpha@postgres/dsl_alpha
+    secrets: [postgres_password]
+    volumes:
+      - ./data/snapshots:/srv/dsl-alpha/data/snapshots:ro
+      - ./data/reference:/srv/dsl-alpha/data/reference:ro
+      - cache:/srv/dsl-alpha/data/cache
+      - ./logs:/srv/dsl-alpha/logs
+    # SIGTERM must reach the process so the atomic checkpoint completes. 120s matches the
+    # runbook's `docker stop --time 120`.
+    stop_grace_period: 120s
+    init: true
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+
+volumes:
+  pgdata:
+  cache:

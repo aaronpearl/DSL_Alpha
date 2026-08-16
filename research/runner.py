@@ -113,6 +113,19 @@ class LoopConfig:
     #: Start a seeded cycle from the hand-written catalogue when the library has nothing
     #: to offer, rather than falling back to a blind random population.
     use_seed_catalogue: bool = True
+    #: Reproduction. These six had no caller: their `evolve` defaults were live in every
+    #: production run while appearing tunable, and `--help` did not mention them.
+    #: crossover + mutation must not exceed 1; the remainder is the random-immigrant
+    #: share, which at the old 0.6/0.45 defaults was mathematically unreachable.
+    crossover_rate: float = 0.50
+    mutation_rate: float = 0.30
+    #: A fraction of the population, not an absolute count: `elite=16` was 8% of 200 and
+    #: 0.8% of 2,000, so selection pressure moved silently with population size.
+    elite_fraction: float = 0.02
+    tournament_k: int = 3
+    #: "productive" samples only productions that can terminate; "retry" is the previous
+    #: behaviour, kept so old campaigns reproduce.
+    grammar: str = "productive"
     #: Persistence is architectural, so failure is fatal unless an explicitly
     #: non-persistent diagnostic run was requested.
     persist_results: bool = True
@@ -582,6 +595,13 @@ def run_loop(
                 max_depth=config.max_depth,
                 keep_best=config.keep_best,
                 crowding_penalty=config.crowding_penalty,
+                # Six parameters that previously had no caller: their `evolve` defaults
+                # were live in every production run while appearing tunable.
+                crossover_rate=config.crossover_rate,
+                mutation_rate=config.mutation_rate,
+                elite_fraction=config.elite_fraction,
+                tournament_k=config.tournament_k,
+                grammar=config.grammar,
                 evaluator=evaluator,
                 seed_population=seeds,
                 verbose=verbose,
