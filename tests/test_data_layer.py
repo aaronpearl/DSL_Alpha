@@ -479,17 +479,43 @@ def test_the_thinnest_names_leave_the_tradeable_universe():
     assert mask["T5"].iloc[40:].all()
 
 
-def test_a_reversing_spike_is_dropped_as_a_bad_print():
-    from data.panels import outlier_mask
+def test_a_reversing_spike_is_recorded_as_evidence_rather_than_silently_dropped():
+    """The reversal identifies a typo, but only from the *following* session.
+
+    Masking the bar on that basis is lookahead — see `tests/test_causality_panels.py`.
+    The evidence is collected instead, stamped with the date it became knowable, for
+    promotion into the quarantine table as an explicit sourced decision.
+    """
+    from data.panels import outlier_mask, reversal_candidates
 
     close, _ = _price_frame()
     close.iloc[40, 0] *= 5.0  # a typo: jumps and comes straight back
-    mask = outlier_mask(close)
+    ticker = close.columns[0]
+
+    assert outlier_mask(close).iloc[40, 0], "the causal mask cannot know this yet"
+
+    ledger = reversal_candidates(close)
+    row = ledger[(ledger.ticker == ticker) & (ledger.date == close.index[40])]
+    assert len(row) == 1, "the suspect bar must be recorded"
+    assert row.known_at.iloc[0] == close.index[41], "knowable only from the next session"
+
+
+def test_a_close_outside_its_own_bar_is_dropped_on_the_day():
+    """What a same-day check *can* establish, and therefore what the mask may act on."""
+    from data.panels import outlier_mask
+
+    close, _ = _price_frame()
+    high = close * 1.01
+    low = close * 0.99
+    close.iloc[40, 0] = high.iloc[40, 0] * 2.0  # impossible without seeing tomorrow
+
+    mask = outlier_mask(close, high, low)
     assert not mask.iloc[40, 0]
+    assert mask.iloc[41:, 0].all(), "only the corrupt bar is dropped"
 
 
 def test_a_genuine_repricing_is_kept():
-    """Requiring the reversal is what keeps real crash and takeover days in the panel."""
+    """A real crash or takeover must survive: it is a price, not a print error."""
     from data.panels import outlier_mask
 
     close, _ = _price_frame()

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -66,6 +67,10 @@ class PanelSet:
     recycled: pd.DataFrame = field(default_factory=pd.DataFrame)
     #: Dated intervals excluded by an explicit, sourced data-quality decision.
     quarantined: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: Suspected bad prints with the date each became knowable. Evidence for review and
+    #: promotion into `quarantined_intervals.csv` — deliberately *not* applied, because
+    #: the reversal that identifies them is not available on the bar they describe.
+    suspected_bad_prints: pd.DataFrame = field(default_factory=pd.DataFrame)
     #: Persisted cross-source evidence. Missing evidence permits inspection but not a
     #: persistent research run.
     data_quality_report: dict[str, Any] | None = None
@@ -314,22 +319,79 @@ def liquidity_mask(
     return dollar_volume.ge(floor, axis=0) | dollar_volume.isna()
 
 
-def outlier_mask(close: pd.DataFrame, max_move: float = MAX_DAILY_MOVE) -> pd.DataFrame:
-    """False on a bar whose move is too large to be a price and too isolated to be news.
+def outlier_mask(
+    close: pd.DataFrame,
+    high: pd.DataFrame | None = None,
+    low: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """False on a bar that was already impossible on the day it printed.
 
-    A single bad print propagates through every operator that touches that date, and
-    `cs_winsorize` lives inside the DSL, which is far too late — by then the bad value
-    has already set the cross-sectional mean and standard deviation that everything else
-    is measured against. Rank IC lives in the tails, so a handful of bad prints can
-    dominate it.
+    **This function may only use information available at or before each bar.** The
+    previous version dropped a large move when the *next* day's return reversed it,
+    which let tomorrow decide whether today's observation was valid — direct lookahead
+    in the feature panel, upstream of everything else. A future-only perturbation could
+    flip a past mask value, and `tests/test_causality_panels.py` pins that it no longer
+    can.
 
-    Only moves that reverse are dropped. A genuine repricing stays put; a typo does not,
-    and requiring the reversal is what keeps real crash days in the panel.
+    What is left is only what a same-day check can establish: a non-positive price, and
+    a close outside its own bar. Those are impossible rather than merely surprising, so
+    no forecast is needed to reject them.
+
+    Separating a typo from a genuine repricing **cannot be done causally** — the
+    evidence that distinguishes them is the reversal, and that arrives tomorrow. So it
+    is not attempted here. `reversal_candidates` collects that evidence with the date it
+    became known, and a human promotes it into `quarantined_intervals.csv`, which is the
+    repository's existing sourced-decision path. The cost is that an unreviewed bad print
+    now survives into the panel, where `cs_winsorize` and the robust operators are the
+    only defence; the benefit is that the panel no longer encodes the future. Review the
+    candidate ledger after every ingest.
+    """
+    valid = close.gt(0)
+    if high is not None and low is not None:
+        h = high.reindex_like(close)
+        low_ = low.reindex_like(close)
+        # A close outside its own high/low is a corrupt bar on the day, no forecast
+        # required. NaN in either bound leaves the bar alone rather than dropping it.
+        inside = (close.le(h) | h.isna()) & (close.ge(low_) | low_.isna())
+        consistent = (h.ge(low_)) | h.isna() | low_.isna()
+        valid &= inside & consistent
+    return valid | close.isna()
+
+
+def reversal_candidates(close: pd.DataFrame, max_move: float = MAX_DAILY_MOVE) -> pd.DataFrame:
+    """Bars that spiked and reversed — suspected bad prints, with the date each was known.
+
+    This is the evidence `outlier_mask` is no longer allowed to act on directly. A
+    reversal is only observable the day after the suspect bar, so `known_at` is that
+    following session: acting on it any earlier is the lookahead this split exists to
+    remove.
+
+    Returned as a ledger rather than applied. Promote reviewed rows into
+    `quarantined_intervals.csv`, where `apply_quarantines` will honour them as an
+    explicit, sourced decision with a recorded date.
     """
     returns = close.pct_change()
     spike = returns.abs() > max_move
     reverses = (returns * returns.shift(-1)) < -(max_move**2)
-    return ~(spike & reverses)
+    suspect = spike & reverses
+
+    index = pd.DatetimeIndex(close.index)
+    rows = []
+    for ticker in close.columns:
+        flagged = suspect[ticker]
+        for position in np.flatnonzero(flagged.to_numpy()):
+            # The reversal is visible one session later; that is when this is knowable.
+            known = index[position + 1] if position + 1 < len(index) else pd.NaT
+            rows.append(
+                {
+                    "ticker": str(ticker),
+                    "date": index[position],
+                    "known_at": known,
+                    "move": float(returns[ticker].iloc[position]),
+                    "reason": "spike_reversed_next_session",
+                }
+            )
+    return pd.DataFrame(rows, columns=["ticker", "date", "known_at", "move", "reason"])
 
 
 def build_panels(
@@ -403,7 +465,9 @@ def build_panels(
     ).astype(bool)
     tradeable &= ~stale_frame
     tradeable &= liquidity_mask(panels["close"], panels["volume"])
-    tradeable &= outlier_mask(panels["close"])
+    tradeable &= outlier_mask(panels["close"], panels.get("high"), panels.get("low"))
+    # Collected, not applied: acting on a reversal at the bar it describes is lookahead.
+    suspected_bad_prints = reversal_candidates(panels["close"])
     panels = {field: frame.where(tradeable) for field, frame in panels.items()}
 
     sectors = sector_frame(index, columns, sector_by_ticker).where(tradeable)
@@ -420,6 +484,7 @@ def build_panels(
         as_of=pd.Timestamp.today().normalize(),
         recycled=recycled,
         quarantined=quarantined,
+        suspected_bad_prints=suspected_bad_prints,
     )
 
 
