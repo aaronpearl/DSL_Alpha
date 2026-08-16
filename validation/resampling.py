@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from backtesting.metrics import (
+    MIN_SECTOR_NAMES,
     _row_corr,
     _row_ranks,
     ic_summary,
@@ -57,34 +58,109 @@ class PermutationResult:
         )
 
 
+def _rank_groups(
+    signal: pd.DataFrame,
+    fwd: pd.DataFrame,
+    sectors: pd.DataFrame | None,
+) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Per-group `(signal ranks, forward ranks, per-date counts)`.
+
+    One group per sector, or a single whole-universe group when no sectors are given.
+    Everything here is invariant under the permutation — only the signal ranks get
+    shuffled — so it is computed once rather than once per draw.
+    """
+    signal_values = signal.to_numpy(dtype=float)
+    fwd_values = fwd.to_numpy(dtype=float)
+
+    if sectors is None:
+        members = [np.ones(signal_values.shape, dtype=bool)]
+    else:
+        labels = sectors.to_numpy()
+        members = [
+            labels == label
+            for label in pd.unique(labels.ravel())
+            if label is not None and not (isinstance(label, float) and np.isnan(label))
+        ]
+
+    groups = []
+    for member in members:
+        a = np.where(member, signal_values, np.nan)
+        b = np.where(member, fwd_values, np.nan)
+        valid = np.isfinite(a) & np.isfinite(b)
+        groups.append(
+            (
+                _row_ranks(pd.DataFrame(np.where(valid, a, np.nan), index=signal.index)),
+                _row_ranks(pd.DataFrame(np.where(valid, b, np.nan), index=signal.index)),
+                valid.sum(axis=1),
+            )
+        )
+    return groups
+
+
+def _grouped_mean_ic(
+    groups: list[tuple[np.ndarray, np.ndarray, np.ndarray]],
+    signal_ranks: list[np.ndarray],
+    min_names: int,
+) -> float:
+    """Exactly the aggregation `rank_ic_within_sector` performs, then the mean over dates."""
+    n_dates = groups[0][2].shape[0]
+    numerator = np.zeros(n_dates)
+    denominator = np.zeros(n_dates)
+    for (_, fwd_ranks, counts), ranks in zip(groups, signal_ranks, strict=True):
+        rho = _row_corr(ranks, fwd_ranks, min_names)
+        usable = (counts >= min_names) & np.isfinite(rho)
+        numerator += np.where(usable, rho * counts, 0.0)
+        denominator += np.where(usable, counts, 0.0)
+    per_date = np.where(
+        denominator > 0, numerator / np.where(denominator > 0, denominator, 1), np.nan
+    )
+    return float(np.nanmean(per_date))
+
+
 def permutation_test(
     signal: pd.DataFrame,
     fwd: pd.DataFrame,
+    sectors: pd.DataFrame | None = None,
     n_iter: int = 500,
-    min_names: int = 20,
+    min_names: int = MIN_SECTOR_NAMES,
     seed: int = 0,
 ) -> PermutationResult:
     """Empirical p-value for the mean IC against a shuffled-signal null.
 
-    The shuffle happens within each date, so the null keeps everything about the data
-    except the pairing between a name's signal and its own forward return. Two-sided:
-    an alpha that predicts reliably backwards is as interesting as one that predicts
-    forwards, since the genetic algorithm can flip the sign.
+    **The null must be the same experiment as the gate.** This previously ranked and
+    shuffled across the whole universe while the acceptance statistic was within-sector
+    IC, so the observed value and its null distribution described different quantities
+    under different exchangeability assumptions — a p-value for a test nobody was
+    running. Pass `sectors` and both sides use `rank_ic_within_sector`'s definition:
+    ranks formed inside each sector, aggregated weighted by group size.
+
+    The shuffle happens within each `(date, sector)` group, so the null keeps everything
+    about the data — the cross-section of returns, the signal's own distribution, group
+    sizes and missingness — except the pairing between a name's signal and its own
+    forward return. Permuting the ranks is equivalent to permuting the values, since
+    within a group the ranks are a permutation of the same set either way.
+
+    Two-sided: an alpha that predicts reliably backwards is as interesting as one that
+    predicts forwards, since the genetic algorithm can flip the sign.
+
+    `sectors=None` falls back to a whole-universe null. That is a *different* test, kept
+    for signals that carry no sector structure; it is not what the gate should use.
     """
-    both = signal.notna() & fwd.notna()
-    s_ranks = _row_ranks(signal.where(both))
-    f_ranks = _row_ranks(fwd.where(both))
-    observed = float(np.nanmean(_row_corr(s_ranks, f_ranks, min_names)))
+    groups = _rank_groups(signal, fwd, sectors)
+    observed = _grouped_mean_ic(groups, [g[0] for g in groups], min_names)
 
     rng = np.random.default_rng(seed)
     null = np.empty(n_iter, dtype=float)
     for i in range(n_iter):
-        shuffled = s_ranks.copy()
-        for row in range(shuffled.shape[0]):
-            finite = np.flatnonzero(np.isfinite(shuffled[row]))
-            if finite.size > 1:
-                shuffled[row, finite] = rng.permutation(shuffled[row, finite])
-        null[i] = np.nanmean(_row_corr(shuffled, f_ranks, min_names))
+        shuffled = []
+        for signal_ranks, _, _ in groups:
+            draw = signal_ranks.copy()
+            for row in range(draw.shape[0]):
+                finite = np.flatnonzero(np.isfinite(draw[row]))
+                if finite.size > 1:
+                    draw[row, finite] = rng.permutation(draw[row, finite])
+            shuffled.append(draw)
+        null[i] = _grouped_mean_ic(groups, shuffled, min_names)
 
     p = float((np.abs(null) >= abs(observed)).mean())
     return PermutationResult(
@@ -176,13 +252,27 @@ def walk_forward(
     expanding: bool = True,
     min_names: int = 20,
     sectors: pd.DataFrame | None = None,
+    horizon: int = 1,
 ) -> WalkForwardResult:
-    """Score the alpha on successive out-of-sample blocks.
+    """Temporal forward stability: does the edge hold in successive later blocks?
 
-    With an expanding window each fold trains on everything before it and is scored on
-    the block that follows, which is the honest ordering for time-series data: no fold
-    ever sees its own future. A rolling window instead holds the training length fixed,
+    Not model training, despite the "train" naming this kept for years. A DSL expression
+    has no fitted coefficients, so the earlier section measures the alpha's past sign and
+    strength — nothing is estimated on it and carried forward. Read the fold table as a
+    stability report.
+
+    With an expanding window each fold measures on everything before it and is scored on
+    the block that follows. A rolling window instead holds the earlier length fixed,
     which is the better choice when the aim is to detect regime dependence.
+
+    **Two corrections.** The earlier section used to run right up to the test boundary,
+    so with an `h`-day label its last `h` observations were built from prices inside the
+    test block — the same seam leak `split_context` purges between segments, reintroduced
+    between folds. It is now purged by `horizon`.
+
+    And `oos_icir` was annualised with `ic_summary(oos_ic, 1)` regardless of the real
+    horizon, which overstates it by `sqrt(horizon)` — a factor of 2.2 at the default
+    5-day label. The configured horizon is now passed through.
     """
     index = signal.index
     n = len(index)
@@ -198,9 +288,14 @@ def walk_forward(
         test_start = min_train + k * fold_size
         test_end = test_start + fold_size if k < n_folds - 1 else n
         train_start = 0 if expanding else max(0, test_start - min_train)
+        # Purge the label window: an h-day forward return computed on the last measured
+        # date is made of prices from the first days of the test block.
+        train_end = max(train_start, test_start - horizon)
 
-        train = slice(train_start, test_start)
+        train = slice(train_start, train_end)
         test = slice(test_start, test_end)
+        if train_end <= train_start:
+            continue
         # Scored on the same statistic the gates read, or the fold agreement would be
         # measuring a different quantity from the one it gates.
         if sectors is None:
@@ -213,12 +308,15 @@ def walk_forward(
             {
                 "fold": k,
                 "train_start": index[train_start],
+                "train_end": index[train_end - 1],
                 "test_start": index[test_start],
                 "test_end": index[test_end - 1],
                 "is_mean_ic": is_ic.mean(),
                 "oos_mean_ic": oos_ic.mean(),
-                "oos_icir": ic_summary(oos_ic, 1)["icir"],
+                "oos_icir": ic_summary(oos_ic, horizon)["icir"],
                 "n_test_dates": float(oos_ic.notna().sum()),
             }
         )
+    if not rows:
+        return WalkForwardResult()
     return WalkForwardResult(folds=pd.DataFrame(rows).set_index("fold"))

@@ -416,17 +416,62 @@ def hump(x: pd.DataFrame, ctx: Context, min_move: int, **_: Any) -> pd.DataFrame
 
 
 def trade_when(cond: Any, alpha: Any, exit_cond: Any, **_: Any) -> pd.DataFrame:
-    """Hold `alpha` while `cond`, blank it when `exit_cond`, otherwise keep yesterday's.
+    """Hold `alpha` from an entry until an exit closes it.
 
     A regime gate with memory. `where` re-decides every day and so churns the book on
     every flicker of the condition; this holds the position until told to leave.
+
+    The state machine, per name, evaluated in this order:
+
+    1. if `exit_cond`, the position closes and stays closed;
+    2. else if `cond` and `alpha` is present, a new position opens holding that day's
+       `alpha`;
+    3. else the previous state persists.
+
+    **Exit wins a tie.** On a day where entry and exit are both true the position closes,
+    which is the safer reading of an ambiguous signal.
+
+    The previous implementation formed entries, forward-filled, then blanked exit days —
+    but the fill had already crossed the exit, so the pre-exit position reappeared the
+    day after *every* exit and persisted to the end of the sample. `exit_cond` was a
+    one-day mask rather than an exit. `tests/test_trade_when.py` pins all eight cases.
+
+    Vectorised rather than looped: carry the row index of the most recent entry and of
+    the most recent exit, and hold only where the entry is the more recent of the two.
+    A running maximum gives both in one pass, so this stays O(dates x names).
     """
     frame = _as_frame_like(alpha, alpha)
-    entering = _as_frame_like(cond, frame) > 0
-    leaving = _as_frame_like(exit_cond, frame) > 0
-    held = frame.where(entering)
-    held = held.ffill()
-    return held.where(~leaving)
+    values = frame.to_numpy(dtype=float)
+    rows = np.arange(values.shape[0], dtype=np.int64)[:, None]
+
+    def flags(value: Any) -> np.ndarray:
+        """The condition as a boolean array shaped like the alpha panel.
+
+        A market-wide condition arrives as a one-dimensional Series and has to be
+        broadcast across names. The previous implementation got this free from
+        `DataFrame.where`; doing the state machine in numpy means doing it explicitly,
+        and omitting it raises on any market-series condition — which is most of them,
+        since a regime gate is usually a statement about VIX.
+        """
+        flag = (_as_frame_like(value, frame) > 0).to_numpy()
+        if flag.ndim == 1:
+            flag = np.repeat(flag[:, None], values.shape[1], axis=1)
+        return flag
+
+    leaving_flags = flags(exit_cond)
+    # An entry with no alpha to hold establishes nothing; the prior state continues.
+    opens = flags(cond) & ~leaving_flags & np.isfinite(values)
+    closes = leaving_flags
+
+    last_open = np.maximum.accumulate(np.where(opens, rows, -1), axis=0)
+    last_close = np.maximum.accumulate(np.where(closes, rows, -1), axis=0)
+
+    held = np.take_along_axis(values, np.maximum(last_open, 0), axis=0)
+    return pd.DataFrame(
+        np.where(last_open > last_close, held, np.nan),
+        index=frame.index,
+        columns=frame.columns,
+    )
 
 
 def vector_neut(x: pd.DataFrame, v: pd.DataFrame, ctx: Context, **_: Any) -> pd.DataFrame:

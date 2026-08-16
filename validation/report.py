@@ -178,13 +178,17 @@ def score(
     )
 
     if permutations:
-        report.permutation = permutation_test(signal, primary_fwd, n_iter=permutations, seed=seed)
+        report.permutation = permutation_test(
+            signal, primary_fwd, ctx.sectors, n_iter=permutations, seed=seed
+        )
     if bootstrap_iter:
         report.bootstrap = block_bootstrap_ic(
             primary_ic, block=max(primary * 4, 20), n_iter=bootstrap_iter, seed=seed
         )
     if walk_forward_folds:
-        report.walk_forward = walk_forward(signal, primary_fwd, n_folds=walk_forward_folds)
+        report.walk_forward = walk_forward(
+            signal, primary_fwd, n_folds=walk_forward_folds, horizon=primary
+        )
     return report
 
 

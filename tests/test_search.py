@@ -533,18 +533,34 @@ def test_the_hall_upgrades_an_entry_seen_again_with_a_better_score():
     assert len(hall) == 1 and hall["close"].value == 0.8
 
 
-def test_the_search_never_builds_a_self_nested_linear_operator():
-    """The construction rule is the enforcement; generation just retries around it."""
+def test_the_search_only_builds_the_canonical_linear_self_nest():
+    """Nested linear filters are reachable again, in exactly one spelling each.
+
+    They used to be banned outright, which removed genuine filter shapes — a mean of a
+    mean is triangular and no single window reproduces it. What the rule now prevents is
+    the *duplicate*: since linear filters commute, the two orderings are one signal, so
+    only wider-window-outside is admitted.
+    """
     import re
 
+    from dsl import OPERATORS, parse
     from search import random_alpha
 
     rng = np.random.default_rng(0)
-    linear = ("ts_slope", "ts_mean", "ts_sum", "ts_delta", "ts_delay", "ts_decay_linear")
+    linear = [n for n, s in OPERATORS.items() if s.is_linear and not s.rejects_self_nesting]
+    assert linear, "the point of this test is that some linear operators may self-nest"
+
+    seen_nested = 0
     for _ in range(500):
         text = canonical(random_alpha(rng, max_depth=4))
         for name in linear:
-            assert not re.search(rf"{name}\(\s*{name}\(", text), text
+            for match in re.finditer(rf"{name}\((\s*{name}\()", text):
+                seen_nested += 1
+                # Whatever was generated must itself be constructable — i.e. canonical.
+                assert parse(text) is not None, text
+                del match
+    # Reachability, not just legality: the search must actually produce these now.
+    assert seen_nested > 0, "nested linear filters are legal but never generated"
 
 
 # --- expressions the search should not pay to evaluate ------------------------
@@ -607,9 +623,10 @@ def test_the_search_never_builds_a_pointless_self_nest():
     from search import random_alpha
 
     names = [n for n, s in OPERATORS.items() if s.rejects_self_nesting]
-    # Six linear filters, the four exponential smoothers, six idempotent operators and
-    # two involutions. The point of the assertion is that the set is deliberate.
-    assert len(names) == 18
+    # One folding operator (ts_delay), six idempotent, one involution. Down from 18:
+    # the ten "linear" entries were rejecting distinct filter shapes on a simplification
+    # that does not hold, and `inverse` claimed an involution that fails at zero.
+    assert len(names) == 8
     rng = np.random.default_rng(0)
     for _ in range(600):
         text = canonical(random_alpha(rng, max_depth=4))
@@ -1165,12 +1182,14 @@ def test_a_sign_flip_costs_most_of_the_edge_rather_than_all_of_it():
 def test_thin_data_does_not_earn_full_credit():
     """Returning 1.0 below sixty observations gave the largest multiplier to the alphas
     with the least evidence."""
-    from search.fitness import block_stability
+    from search.fitness import UNMEASURED_STABILITY, block_stability
 
     thin = pd.Series([0.01] * 20, index=pd.bdate_range("2020-01-01", periods=20))
     share, stable = block_stability(thin)
     assert stable
-    assert share == 1.0, "neutral, and the caller cannot distinguish it from strong"
+    # The assertion used to demand 1.0 while the test's own name said otherwise, which
+    # is how the contradiction survived: full credit for the least evidence.
+    assert share == UNMEASURED_STABILITY < 1.0
 
 
 def test_the_residual_series_is_returned_not_its_moments():

@@ -194,7 +194,9 @@ def gate_monotonicity(a: Assessment) -> str:
 
 def gate_permutation(a: Assessment) -> str:
     assert a.signal is not None and a.fwd is not None
-    result = permutation_test(a.signal, a.fwd, n_iter=a.permutations, seed=a.seed)
+    # Sectors are not optional here: without them the null describes a whole-universe
+    # statistic while gate_ic decides on the within-sector one.
+    result = permutation_test(a.signal, a.fwd, a.ctx.sectors, n_iter=a.permutations, seed=a.seed)
     a.verdict.permutation_p = result.p_value
     if result.p_value > a.thresholds.max_permutation_p:
         return "permutation test"
@@ -218,7 +220,9 @@ def gate_window_sensitivity(a: Assessment) -> str:
 
 def gate_walk_forward(a: Assessment) -> str:
     assert a.signal is not None and a.fwd is not None
-    result = walk_forward(a.signal, a.fwd, n_folds=4, sectors=a.ctx.sectors)
+    # The horizon is not optional: it sets both the purge between folds and the
+    # annualisation of oos_icir, and defaulting it to 1 silently inflated the latter.
+    result = walk_forward(a.signal, a.fwd, n_folds=4, sectors=a.ctx.sectors, horizon=a.horizon)
     a.verdict.walk_forward_agreement = result.oos_hit_rate
     a.verdict.walk_forward_decay = result.decay_ratio
     if (

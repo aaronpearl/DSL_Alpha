@@ -105,6 +105,10 @@ STABILITY_BLOCKS = 3
 #: reversed direction inside the training window keep half its edge. At 0.9, a worst
 #: block at or below zero — which a sign flip guarantees — keeps a tenth.
 STABILITY_WEIGHT = 0.9
+#: What `block_stability` returns when there is too little history to measure it. The
+#: midpoint of the [0, 1] multiplier: an unmeasured candidate should rank neither ahead
+#: of nor behind a measured one. See `block_stability` for why 1.0 was wrong.
+UNMEASURED_STABILITY = 0.5
 
 #: Bumped when the scoring arithmetic changes in a way that makes stored fitness values
 #: incomparable. Version 1 *subtracted* `turnover_penalty * churn` and
@@ -259,10 +263,16 @@ def block_stability(series: pd.Series, n_blocks: int = STABILITY_BLOCKS) -> tupl
     """
     values = series.dropna()
     if len(values) < n_blocks * 20:
-        # The neutral value, not full credit. Returning 1.0 here gave the largest
-        # multiplier to the alphas with the least evidence — which is where instability
-        # is both most likely and least detectable.
-        return 1.0, True
+        # Genuinely neutral, which 1.0 was not. The comment here used to say "the
+        # neutral value" while returning full credit — so the alphas with too little
+        # evidence to measure stability received the largest possible multiplier, which
+        # is precisely backwards: that is where instability is both most likely and
+        # least detectable.
+        #
+        # `value` is a ranking quantity, so the question is what an unmeasured candidate
+        # should rank against a measured one. The midpoint answers "neither ahead nor
+        # behind" without pretending to evidence in either direction.
+        return UNMEASURED_STABILITY, True
 
     blocks = np.array_split(values.to_numpy(), n_blocks)
     means = np.array([b.mean() for b in blocks])
@@ -357,11 +367,22 @@ def evaluate_fitness(
     scored_series = ic
 
     if factors is not None and daily_fwd is not None:
+        # Fail closed. Asking for factor-orthogonal scoring and silently receiving raw
+        # ICIR when the residual cannot be built is the worst of both: the run reports a
+        # mode it did not use, and the resulting rows mix two statistics whose scales
+        # differ by an order of magnitude, under one column. A candidate whose residual
+        # is undefined has not been scored in the requested mode, so it is rejected with
+        # a reason that names the cause rather than the candidate.
         residual = factor_residual_series(signal, daily_fwd, factors)
-        if residual is not None and float(residual.std(ddof=1)) > 0:
-            residual_sharpe = float(residual.mean() / residual.std(ddof=1))
-            scored_on = "residual_sharpe"
-            scored_series = residual
+        if residual is None:
+            return Fitness(value=-np.inf, complexity=complexity, rejected="no factor residual")
+        if not np.isfinite(residual.std(ddof=1)) or float(residual.std(ddof=1)) <= 0:
+            return Fitness(
+                value=-np.inf, complexity=complexity, rejected="degenerate factor residual"
+            )
+        residual_sharpe = float(residual.mean() / residual.std(ddof=1))
+        scored_on = "residual_sharpe"
+        scored_series = residual
 
     magnitude = abs(icir) if scored_on == "icir" else abs(residual_sharpe)
 

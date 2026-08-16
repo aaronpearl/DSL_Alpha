@@ -112,11 +112,18 @@ def capacity_cap(
 
     `capacity_estimate` reported this ceiling and nothing acted on it, so a backtest
     could report both a capacity number and positions that exceeded it.
+
+    **Missing liquidity data closes the position rather than uncapping it.** A missing
+    ADV used to become `inf` — so the one name the model knew least about received the
+    only unlimited limit, and the backtest was most permissive exactly where it had no
+    evidence. A name with no liquidity history cannot be shown to be tradeable, and the
+    honest weight for that is zero.
     """
     with np.errstate(divide="ignore", invalid="ignore"):
         limit = (adv * max_participation / capital).replace([np.inf, -np.inf], np.nan)
-    limit = limit.reindex_like(weights).fillna(np.inf)
-    return weights.clip(-limit, limit)
+    limit = limit.reindex_like(weights)
+    # Fail closed: no liquidity evidence, no position.
+    return weights.clip(-limit, limit).where(limit.notna(), 0.0)
 
 
 def book_beta(returns: pd.Series, market: pd.Series) -> float:

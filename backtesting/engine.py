@@ -36,6 +36,20 @@ from .risk import (
 )
 
 
+def _cagr(returns: pd.Series) -> float:
+    """Compounded annual growth rate — what the book actually grew at.
+
+    Distinct from the arithmetic mean times 252 by roughly half the variance, which for
+    a daily long/short book is not a rounding difference.
+    """
+    if returns.empty:
+        return float("nan")
+    growth = float((1.0 + returns).prod())
+    if growth <= 0:
+        return float("nan")
+    return float(growth ** (TRADING_DAYS / len(returns)) - 1.0)
+
+
 @dataclass(frozen=True)
 class PortfolioConfig:
     #: Total long plus short exposure, as a multiple of capital.
@@ -75,12 +89,22 @@ class BacktestResult:
     delisting_provenance: str = "not modelled"
 
     def summary(self) -> dict[str, float]:
+        """Headline numbers, with the arithmetic and geometric returns kept apart.
+
+        `*_annual_return` was the arithmetic mean daily return times 252, reported under
+        a name every reader takes for a compounded figure. The two differ by roughly
+        half the variance, so a volatile book looks materially better under the
+        arithmetic name than it would ever have compounded. Both are reported now, and
+        the geometric one is spelled `cagr` so it cannot be mistaken for the other.
+        """
         net, gross = self.returns.dropna(), self.gross_returns.dropna()
         return {
             "net_sharpe": sharpe(net),
             "gross_sharpe": sharpe(gross),
-            "net_annual_return": float(net.mean() * TRADING_DAYS),
-            "gross_annual_return": float(gross.mean() * TRADING_DAYS),
+            "net_cagr": _cagr(net),
+            "gross_cagr": _cagr(gross),
+            "net_arithmetic_annual_return": float(net.mean() * TRADING_DAYS),
+            "gross_arithmetic_annual_return": float(gross.mean() * TRADING_DAYS),
             "annual_cost_drag": float(self.costs.dropna().mean() * TRADING_DAYS),
             "max_drawdown": max_drawdown(net),
             "daily_turnover": float(self.turnover.dropna().mean()),
@@ -105,7 +129,7 @@ class BacktestResult:
         return (
             f"  net Sharpe {s['net_sharpe']:+.2f}   gross {s['gross_sharpe']:+.2f}"
             f"   (cost drag {s['annual_cost_drag']:.2%}/yr)\n"
-            f"  net return {s['net_annual_return']:+.2%}/yr   maxDD {s['max_drawdown']:.1%}"
+            f"  net CAGR {s['net_cagr']:+.2%}/yr   maxDD {s['max_drawdown']:.1%}"
             f"   turnover {s['daily_turnover']:.1%}/day\n"
             f"  capacity ~${s['median_capacity'] / 1e6:,.0f}m   over {s['n_days']:.0f} days\n"
             f"  beta {s['beta']:+.2f}{alarm}"

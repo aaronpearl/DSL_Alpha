@@ -351,19 +351,34 @@ def test_bivariate_lookback_counts_the_window_once():
 
 
 @pytest.mark.parametrize(
-    "name", ["ts_slope", "ts_mean", "ts_sum", "ts_delta", "ts_delay", "ts_decay_linear"]
+    "name", ["ts_slope", "ts_mean", "ts_sum", "ts_delta", "ts_decay_linear", "ts_ewma"]
 )
-def test_a_linear_operator_cannot_nest_directly_in_itself(name):
-    """These commute, so every ordering of the windows is one signal under many names.
+def test_a_linear_self_nest_admits_exactly_one_ordering(name):
+    """Linear filters commute, so the two orderings are one signal under two names.
 
-    Verified directly before the rule existed:
-        ts_slope(ts_slope(x, 2), 10) == ts_slope(ts_slope(x, 10), 2)
-    Each spelling was counted as a separate discovery, and 27% of the ts_slope alphas in
-    the library were nested forms of each other.
+    Measured: ts_mean(ts_mean(x, 2), 10) and ts_mean(ts_mean(x, 10), 2) agree to 1e-13.
+    That is a *spelling* problem. Banning the form — which is what this rule used to do —
+    fixed it by deleting a filter shape, and the shape is real: a mean of a mean is
+    triangular, and over windows 2..15 the closest single boxcar to ts_mean(ts_mean(x,5),5)
+    was ts_mean(x, 9), still off by 3.18. Nine operators lost reachable forms that way.
+
+    So the nested form stays and only the wider-window-outside spelling is admitted.
     """
-    inner = Op(name, (CLOSE,), (5,))
-    with pytest.raises(TypeError_, match="linear"):
-        Op(name, (inner,), (20,))
+    wider_outside = Op(name, (Op(name, (CLOSE,), (5,)),), (20,))
+    assert wider_outside.type is Type.PANEL
+
+    with pytest.raises(TypeError_, match="commutes"):
+        Op(name, (Op(name, (CLOSE,), (20,)),), (5,))
+
+
+def test_ts_delay_still_folds_and_is_rejected_outright():
+    """The one operator whose nested form really does collapse to a single node."""
+    with pytest.raises(TypeError_, match="folds when nested"):
+        Op("ts_delay", (Op("ts_delay", (CLOSE,), (2,)),), (3,))
+
+
+def test_equal_windows_nest_because_there_is_only_one_spelling():
+    assert Op("ts_mean", (Op("ts_mean", (CLOSE,), (5,)),), (5,)).type is Type.PANEL
 
 
 @pytest.mark.parametrize(
@@ -416,11 +431,20 @@ def test_an_idempotent_operator_cannot_nest_directly_in_itself(name):
         Op(name, (Op(name, (CLOSE,)),))
 
 
-@pytest.mark.parametrize("name", ["neg", "inverse"])
-def test_an_involution_cannot_nest_directly_in_itself(name):
-    """f(f(x)) == x, so the pair is a two-node way of writing its own input."""
+def test_an_involution_cannot_nest_directly_in_itself():
+    """f(f(x)) == x on the whole domain, so the pair rewrites its own input."""
     with pytest.raises(TypeError_, match="undoes itself"):
-        Op(name, (Op(name, (CLOSE,)),))
+        Op("neg", (Op("neg", (CLOSE,)),))
+
+
+def test_inverse_is_not_treated_as_an_involution():
+    """Measured: under protected division inverse(inverse(0.0)) is NaN, not 0.0.
+
+    The rule claimed an identity that does not hold at the boundary, so rejecting the
+    pair changed semantics rather than preserving them. Small in practice; the point is
+    that a rejection rule has to rest on an identity that holds everywhere.
+    """
+    assert Op("inverse", (Op("inverse", (CLOSE,)),)).type is Type.PANEL
 
 
 def test_different_idempotent_operators_may_still_compose():
