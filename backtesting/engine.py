@@ -88,6 +88,15 @@ class BacktestResult:
     concentration: dict[str, float] = field(default_factory=dict)
     delisting_adjustment: pd.Series = field(default_factory=pd.Series)
     delisting_provenance: str = "not modelled"
+    #: How the universe was established, supplied by whoever assembled the panels.
+    #:
+    #: Deliberately a plain string with a blunt default rather than an import from
+    #: `data`: `backtesting` depends on nothing, which is what makes it a pure simulation
+    #: core, and reaching upward for a constant would trade that for a convenience. The
+    #: real text lives in `data.panels.UNIVERSE_PROVENANCE` and the orchestration layer
+    #: threads it through. `report()` always prints the line, so an unthreaded caller
+    #: shows "unspecified" rather than silently showing nothing.
+    universe_provenance: str = "unspecified"
     #: Net asset value in units of starting capital, one point per scored day. Exists so
     #: the accounting identity — ending NAV equals starting NAV compounded by the net
     #: returns — is checkable rather than assumed.
@@ -140,7 +149,8 @@ class BacktestResult:
             f"  beta {s['beta']:+.2f}{alarm}"
             f"   effective names {s.get('effective_names', float('nan')):.0f}"
             f"   turnover cap bound {s['turnover_cap_binding']:.0%} of days\n"
-            f"  delistings: {self.delisting_provenance}"
+            f"  delistings: {self.delisting_provenance}\n"
+            f"  universe:   {self.universe_provenance}"
         )
 
 
@@ -201,6 +211,7 @@ def run_backtest(
     variance: pd.DataFrame | None = None,
     delisting_returns: pd.DataFrame | None = None,
     delisting_provenance: str | None = None,
+    universe_provenance: str = "unspecified",
 ) -> BacktestResult:
     """Simulate trading a forecast, with costs.
 
@@ -346,5 +357,6 @@ def run_backtest(
             delisting_rows, index=dates, name="delisting_adjustment"
         ).where(valid),
         delisting_provenance=delisting_provenance or "not modelled",
+        universe_provenance=universe_provenance,
         nav=nav_series.where(valid),
     )

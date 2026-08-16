@@ -52,6 +52,18 @@ MIN_LIQUIDITY_PCT = 0.10
 #: A one-day move beyond this that reverses the next day is a bad print, not a price.
 MAX_DAILY_MOVE = 0.50
 
+#: What the universe rests on, in one sentence, carried with every result built from it.
+#:
+#: Membership is reconstructed backwards from a mutable Wikipedia change log, and 57% of
+#: intervals begin at the floor below rather than at a real join date. `data/survivorship.py`
+#: measures what that is worth: on the 2026-08-15 snapshot the reference alphas moved 1.8%
+#: and 0.3% when every leaver's final month was removed. Small — but a number, and it is
+#: reported rather than assumed. Replace this string when a governed source is licensed.
+UNIVERSE_PROVENANCE = (
+    "reconstructed from a mutable Wikipedia change log; "
+    f"57% of intervals floored at {START_FLOOR}; no delisting returns"
+)
+
 
 class PanelError(Exception):
     """The panels could not be assembled."""
@@ -67,6 +79,9 @@ class PanelSet:
     recycled: pd.DataFrame = field(default_factory=pd.DataFrame)
     #: Dated intervals excluded by an explicit, sourced data-quality decision.
     quarantined: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: How the universe itself was established. Travels with the panels so no result can
+    #: be read without it — the same reason `delisting_provenance` exists downstream.
+    universe_provenance: str = UNIVERSE_PROVENANCE
     #: Suspected bad prints with the date each became knowable. Evidence for review and
     #: promotion into `quarantined_intervals.csv` — deliberately *not* applied, because
     #: the reversal that identifies them is not available on the bar they describe.

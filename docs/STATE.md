@@ -73,6 +73,15 @@ Two defects were found that neither document identified: `run_loop` had no test 
 `evolve` parameters have no caller, including an `elite` fraction running at 10% where
 its pairing with `population_size=2000` implies 2%.
 
+**Survivorship is measured, not assumed.** `validation/survivorship.py` reports it on the
+pinned snapshot: 501 of 879 membership intervals (57%) begin at the 2004 reconstruction
+floor rather than a real join date, 376 names left the index and 271 of those stopped
+trading within five sessions of removal, and leavers contribute 26% of scored cells. The
+bound that matters is the IC shift when every leaver's final month is removed: **1.8% for
+momentum_12_1 and 0.3% for reversal_1m**. That is what justifies deferring the $630/yr
+governed universe rather than buying it now; the trigger to buy is a worst relative shift
+above 10%. Every backtest report now prints a `universe:` line beside `delistings:`.
+
 The library must be reset before any run: every stored row was scored through the
 defects above. Thresholds in `data/reference/thresholds.json` are equally void — they
 were calibrated on panels containing the outlier-mask lookahead.

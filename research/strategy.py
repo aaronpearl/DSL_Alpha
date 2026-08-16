@@ -41,6 +41,7 @@ import pandas as pd
 
 from backtesting import PortfolioConfig, run_backtest
 from backtesting.costs import CostModel
+from data.panels import UNIVERSE_PROVENANCE
 from dsl import Context, parse
 from ensemble import fit_ensemble, forecast
 from library.store import accepted_alphas, connect, require_current_schema
@@ -135,6 +136,10 @@ def assess(
         config=config,
         costs=costs,
         sectors=ctx.sectors,
+        # Threaded from the data layer rather than defaulted, so the Tier 2 verdict
+        # carries what its universe rests on. `backtesting` cannot import this itself
+        # without giving up being dependency-free.
+        universe_provenance=UNIVERSE_PROVENANCE,
     )
     verdict = assess_strategy(
         net_returns=result.returns,

@@ -491,11 +491,55 @@ checked in CI.
 5. **Measure before hypothesising.** Two probes in this review were mis-calibrated on the first
    attempt and would have produced a wrong verdict if reasoned about instead of run.
 
-## 9. Open decisions for you
+## 9. Procurement decisions — settled 2026-08-16
+
+Researched, priced, decided. Recorded here so no future reader reopens them as oversights.
+
+| | Fixes | Verified cost | Decision |
+|---|---|---|---|
+| **Point-in-time security master** | Survivorship, ticker-reuse splices, dated GICS | **Norgate Data US Stocks Platinum, $630/yr** (6 mo $346.50; Diamond $787.50/yr for 1950+). Silver/Gold do **not** include delisted securities or historical constituents. Alternative: EODHD ~$29.99/mo, constituents only, no delisted price history. | **Defer.** Review after Stage C, before Stage D. |
+| **Delisting returns** | Shumway's omitted negative return on distressed delistings | **No retail source.** CRSP is quote-only, institution-priced (a university reportedly pays ~$100k/yr for a bundle containing it), Morningstar-owned since Feb 2026. | **Out of scope at this budget.** Not a gap to be closed later; a limitation to be stated. |
+
+These are not comparable purchases. One is $630 and fixes most of the problem; the other
+has no affordable form. Norgate is explicit that it does not supply delisting returns —
+but it continues coverage after a downlisting onto OTC (Enron trades as `ENRNQ` until
+November 2004), which is the more *tradeable* approximation anyway: a backtest can sell
+into an OTC price, which is not true of a CRSP delisting return.
+
+### The measurement the deferral rests on
+
+`validation/survivorship.py`, run on the `2026-08-15` snapshot:
+
+```
+membership intervals      879
+  starting at the floor   501 (57.0%)   <- reconstruction artefact, not a join date
+  leaving the index       376
+  stopping trading with   271           (within 5 sessions of removal)
+scored cells from leavers 26.27%
+
+bias bound — mean within-sector IC, leavers' final 21 sessions removed:
+  momentum_12_1    +0.01373 -> +0.01348   shift -0.00025 (-1.8%)
+  reversal_1m      -0.00842 -> -0.00845   shift -0.00003 (+0.3%)
+```
+
+**Worst relative shift: 1.8%.** The reconstruction is contributing a small fraction of the
+measured edge, which is what makes deferring defensible rather than merely convenient. The
+57% floored-start figure looks alarming and is not the same thing — those are 2004 join
+dates the reconstruction cannot recover, and they affect *when* a name enters, not whether
+the winners were selected with hindsight.
+
+### The trigger
+
+**Re-run `python -m validation.survivorship` after any data change. If the worst relative
+shift exceeds 10%, buy Norgate Platinum immediately rather than at the Stage D review.**
+
+Until then the limitation is stated in every result rather than assumed: `data.panels`
+owns `UNIVERSE_PROVENANCE`, `BacktestResult.report()` always prints a `universe:` line,
+and an unthreaded caller renders `unspecified` rather than silence.
+
+## 10. Still open
 
 | Decision | Needed by | Note |
 |---|---|---|
-| Buy a point-in-time security master (B.2) | before Stage C ends | Gates a real-capital claim, not the search itself |
-| Buy delisting returns (B.3) | before Stage D | Otherwise every result stays qualified |
 | Server spec and timing | before C.6 | Ten full-budget searches is the first thing that does not fit the Mac |
 | Whether `monotonicity` becomes a gate | Stage C | My §6 position: make it earn the slot, do not assume it |

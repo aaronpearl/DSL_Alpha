@@ -222,6 +222,26 @@ one. This is the canary for every future change to the data layer — if publish
 stop recovering, the problem is the data or the plumbing and no search result means
 anything.
 
+### How much of the edge is survivorship?
+
+```bash
+.venv/bin/python -m validation.survivorship
+```
+
+The universe is reconstructed backwards from a mutable Wikipedia change log, and no
+delisting returns are modelled. Both are real limitations, and this measures what they
+are worth rather than leaving them as a disclaimer. On the pinned snapshot: 57% of
+membership intervals begin at the 2004 reconstruction floor rather than a real join date,
+376 names left the index with 271 of those ceasing to trade within five sessions, and
+leavers contribute 26% of scored cells — yet removing every leaver's final month moves
+the reference alphas by only **1.8% and 0.3%**.
+
+That is why a governed point-in-time universe (Norgate Platinum, $630/yr) is deferred
+rather than bought. **Re-run this after any data change; above a 10% shift, buy it.**
+
+The limitation is also printed with every result — `BacktestResult.report()` always ends
+with a `universe:` line beside `delistings:`, so a number cannot be quoted without it.
+
 Two more checks have no CLI and are called directly, because both are slow and neither
 belongs in a run:
 
