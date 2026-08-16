@@ -73,13 +73,50 @@ def test_the_research_service_gets_time_to_checkpoint(compose):
     assert research["init"] is True
 
 
-def test_snapshots_and_reference_data_are_mounted_read_only(compose):
+def test_the_container_mounts_the_paths_the_code_actually_reads(compose):
+    """The mount target must be what `data/paths.py` resolves to, not a repeated string.
+
+    This test used to assert `data/snapshots` was mounted read-only. It passed for months
+    while the container could not find a snapshot at all, because **no code reads that
+    path** — `PANEL_DIR` is `data/cache/panels`, and the named `cache:` volume masked the
+    real location with an empty directory. A deployment test that hardcodes the path it
+    checks cannot notice the code moving away from it, so the expectation is derived here
+    rather than written down.
+    """
+    from data.factors import FACTOR_CACHE
+    from data.paths import PANEL_DIR
+
+    mounts = compose["services"]["research"]["volumes"]
+    targets = {m.split(":")[1]: m for m in mounts if m.count(":") >= 1 and "/" in m.split(":")[1]}
+
+    for path in (PANEL_DIR, FACTOR_CACHE):
+        relative = path.relative_to(ROOT)
+        expected = f"/srv/dsl-alpha/{relative}"
+        assert expected in targets, (
+            f"{relative} is where the code looks and nothing mounts it there; "
+            f"mounted targets are {sorted(targets)}"
+        )
+        assert targets[expected].endswith(":ro"), f"{relative} must be read-only"
+
+
+def test_reference_data_is_mounted_read_only(compose):
     """An immutable input that a container can rewrite is not immutable."""
     mounts = compose["services"]["research"]["volumes"]
-    for path in ("data/snapshots", "data/reference"):
-        matching = [m for m in mounts if path in m]
-        assert matching, path
-        assert all(m.endswith(":ro") for m in matching), f"{path} must be read-only"
+    matching = [m for m in mounts if "data/reference" in m]
+    assert matching
+    assert all(m.endswith(":ro") for m in matching)
+
+
+def test_writable_state_has_somewhere_to_go(compose):
+    """Checkpoints and the fitness cache must land on a writable volume.
+
+    The read-only binds are nested inside it, so this is the mount that makes an
+    interrupted campaign resumable rather than lost.
+    """
+    mounts = compose["services"]["research"]["volumes"]
+    cache = [m for m in mounts if m.startswith("cache:")]
+    assert cache, "the writable cache volume is missing"
+    assert not cache[0].endswith(":ro")
 
 
 def test_research_is_behind_a_profile(compose):

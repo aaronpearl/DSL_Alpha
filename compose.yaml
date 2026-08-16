@@ -31,9 +31,18 @@ services:
       DSL_ALPHA_DSN: postgresql://dslalpha@postgres/dsl_alpha
     secrets: [postgres_password]
     volumes:
-      - ./data/snapshots:/srv/dsl-alpha/data/snapshots:ro
-      - ./data/reference:/srv/dsl-alpha/data/reference:ro
+      # Writable state the container owns: checkpoints, the fitness cache, telemetry.
       - cache:/srv/dsl-alpha/data/cache
+      # Immutable inputs, bound at the paths `data/paths.py` and `data/factors.py`
+      # actually resolve to, and nested *inside* that volume so the deeper mount wins.
+      #
+      # This used to mount `./data/snapshots`, which no code reads — `PANEL_DIR` is
+      # `data/cache/panels`. The container therefore started cleanly, mounted a directory
+      # nobody looks in, and then could not find a snapshot. The named volume made it
+      # worse by masking the real location with an empty one.
+      - ./data/cache/panels:/srv/dsl-alpha/data/cache/panels:ro
+      - ./data/cache/ff_factors.parquet:/srv/dsl-alpha/data/cache/ff_factors.parquet:ro
+      - ./data/reference:/srv/dsl-alpha/data/reference:ro
       - ./logs:/srv/dsl-alpha/logs
     # SIGTERM must reach the process so the atomic checkpoint completes. 120s matches the
     # runbook's `docker stop --time 120`.

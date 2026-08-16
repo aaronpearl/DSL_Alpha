@@ -183,6 +183,54 @@ distinction `GateStatus.NOT_REACHED` exists to draw: orderings stop at the first
 rejection, so most gates never run on most candidates, and charging them zero would
 report the pipeline's most expensive gates as its cheapest.
 
+## 2026-08-16 the deployment kit did not work
+
+Preparing the first rented box found that **neither half of the W14 deploy kit
+functioned**, and both failures had the same shape as the four `CLAUDE.md` catalogues:
+correct-looking code, no caller, no reachability test.
+
+**The container could not find the panels.** `compose.yaml` mounted `./data/snapshots`
+read-only — a path **no code reads**; `PANEL_DIR` is `data/cache/panels` — while the named
+`cache:` volume masked the real location with an empty directory. The factor cache was
+unreachable for the same reason. `tests/test_deployment.py` asserted the read-only mount
+of `data/snapshots` and passed throughout, confirming a path the application had never
+used. The mounts now bind at the paths `data/paths.py` and `data/factors.py` resolve to,
+nested inside the writable volume, and the test **derives its expectation from
+`PANEL_DIR`** rather than repeating a string — verified to fail against the old config.
+
+**`deploy/benchmark.sh` had never been run.** It died on its first row:
+
+```
+ParallelEvaluator(train, fwd, processes=workers)
+→ TypeError: argument should be a str or an os.PathLike object … not 'Context'
+```
+
+The constructor takes a snapshot *path*; workers load the panel themselves. Behind that
+sat a second defect the first one hid — `random_search(evaluator=…)` wants a callable
+returning a list of `Fitness` in batch order, while `ParallelEvaluator` is not callable
+and `.score()` returns a dict keyed by canonical text. The root cause was structural: the
+Python lived in a shell heredoc, where nothing could import or test it. It is now
+`deploy/benchmark.py`, with `tests/test_benchmark_script.py` executing it.
+
+Two further problems that were design errors rather than bugs. **The sweep could not
+finish in the hour it was named for** — at the measured 2.32 s/candidate, `BUDGET=10000`
+makes the one-worker row 6.4 hours and the six-row sweep 12.6; the budget is now *per
+worker*, so every row costs the same wall time. And **pool start-up was charged to
+throughput**: each worker loads its own panel copy, so without a warm-up 64 workers pay
+that 64 times and wide pools look worse the wider they get, **inverting the comparison the
+script exists to make**. Measured at `W=1`: efficiency **0.55 → 1.00**, cost **5.5 → 2.95
+s/candidate**. Exactly 1.00 at one worker is the correct answer and was unreadable before.
+
+The script now reports pool efficiency alongside `$/10k candidates`, and produces a
+complete table — the first output it has ever produced.
+
+**Planning unit for hardware: price per *physical* core-hour.** A vCPU is frequently a
+thread; `lscpu | grep 'Thread(s) per core'` is now the first command in the runbook. At
+~7.8 core-hours per 10,000 candidates, that figure reorders the market — hourly bare metal
+lands near $0.013/core-hour against $0.017 for large cloud spot and $0.067 for a small
+dedicated-vCPU VM, so the cheap-looking box is usually the most expensive way to buy the
+work.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,

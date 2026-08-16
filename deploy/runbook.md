@@ -11,6 +11,16 @@ docker compose build
 docker compose --profile research run --rm research research doctor
 ```
 
+## First command on any host, before anything else
+
+```bash
+lscpu | grep -E 'Model name|^CPU\(s\)|Thread\(s\) per core'
+```
+
+**A vCPU is not a core.** If `Thread(s) per core` reads 2, the advertised count is threads
+and the physical core count is half of it — every sizing number here halves with it. This
+is measured on arrival, never assumed from the product page.
+
 ## Rent, benchmark, then decide
 
 Every cost figure in `docs/BLUEPRINT_REVIEW_AND_BUILD_PLAN.md` rests on `t_c ≈ 1.3 s`
@@ -18,16 +28,33 @@ measured on a laptop and an assumed parallel efficiency of 0.75. **Neither has b
 observed on rented hardware.** Replace both before authorising a campaign:
 
 ```bash
-BUDGET=10000 RATE=2.00 WORKERS="1 2 4 8 16 32" ./deploy/benchmark.sh
+./deploy/prepare.sh
+BUDGET_PER_WORKER=200 RATE=<your hourly rate> WORKERS="1 2 4 8 16 32" ./deploy/benchmark.sh
 ```
 
-Read the `$/10k cand` column, not the wall time. Choose the worker count at the
-efficiency knee — the point where doubling workers stops halving the time — rather than
-the advertised vCPU count. Record the winning row in `docs/STATE.md`.
+The budget is *per worker*, so every row costs about the same wall time —
+`BUDGET_PER_WORKER x t_c` seconds regardless of width. A fixed total made the one-worker
+row take hours, which is why the earlier sweep could not have finished inside the hour
+this procedure is named for.
 
-The break-even against a dedicated box is `monthly_price / hourly_price`: about 125 hours
-a month at $1/hour and 42 at $3/hour. If campaigns start exceeding that, dedicated is
-cheaper for the same work.
+Read three columns together: **`$/10k cand`** is the comparison unit across instance
+types, **`efficiency`** is the share of the pool that was busy, and **`peak GiB`** sizes
+the next box. Choose the worker count at the efficiency knee — where doubling workers
+stops halving the time — rather than the advertised vCPU count, and record the winning row
+in `docs/STATE.md`.
+
+The break-even against a monthly dedicated box is `monthly_price / hourly_price`: about
+125 hours a month at $1/hour and 42 at $3/hour. If campaigns start exceeding that, a
+monthly box is cheaper for the same work.
+
+### Judge a machine on price per *physical* core-hour
+
+Divide the hourly rate by the physical core count, not the vCPU count. At the measured
+~7.8 core-hours per 10,000 candidates that is the only figure that predicts what a
+campaign costs, and it reorders the market sharply: hourly bare metal has come in around
+$0.013/core-hour against $0.017 for large cloud spot, $0.03–0.05 for dedicated-vCPU cloud
+instances, and $0.067 for a small dedicated-vCPU VM. The cheap-looking small box is
+usually the most expensive way to buy the work.
 
 ## What to rent
 
@@ -65,14 +92,33 @@ fitness cache, so a preemption costs minutes rather than the run.
 
 ## Transfer the immutable inputs
 
+The repository is private, so push the working tree from the laptop rather than cloning on
+the host — no credentials on a machine you are about to destroy, and the exact tree you
+tested is the tree that runs.
+
 ```bash
-rsync -a --info=progress2 data/snapshots/ user@server:/srv/dsl-alpha/data/snapshots/
-rsync -a --info=progress2 data/reference/ user@server:/srv/dsl-alpha/data/reference/
-ssh user@server 'cd /srv/dsl-alpha && docker compose --profile research run --rm research research doctor'
+ssh server 'mkdir -p /srv/dsl-alpha'
+rsync -a --info=progress2 --exclude .venv --exclude data/cache --exclude .git \
+    ./ server:/srv/dsl-alpha/
+rsync -a --info=progress2 data/cache/panels/  server:/srv/dsl-alpha/data/cache/panels/
+rsync -a data/cache/ff_factors.parquet        server:/srv/dsl-alpha/data/cache/
+rsync -a data/reference/                      server:/srv/dsl-alpha/data/reference/
+
+ssh server 'cd /srv/dsl-alpha && ./deploy/prepare.sh'
+ssh server 'cd /srv/dsl-alpha && docker compose --profile research run --rm research research doctor'
 ```
 
-Snapshots and reference data mount read-only. An immutable input a container can rewrite
-is not immutable.
+Never copy `.venv` — it is hundreds of megabytes of host-architecture binaries that will
+not run on the target anyway. The container builds its own.
+
+`prepare.sh` creates `logs/`, generates `secrets/postgres_password`, and **fails loudly if
+an immutable input is missing** rather than letting Docker create a directory where a file
+belongs. `doctor` reporting the snapshot as found is the check that proves the whole path
+works; run it before anything expensive.
+
+Panels, factors and reference data mount read-only, at the paths `data/paths.py` and
+`data/factors.py` resolve to. An immutable input a container can rewrite is not immutable —
+and one mounted where no code looks is not an input at all.
 
 ## Run
 
@@ -125,3 +171,11 @@ In this order, because each step depends on the previous one still existing:
 6. delete provider disks and snapshots explicitly, then confirm billing shows nothing.
 
 Never test a restore over the only copy.
+
+**Powering off does not always stop the bill.** On some providers — Hetzner Cloud among
+them — a stopped server is billed at the full rate for as long as it exists, because the
+cores and memory stay reserved; only deleting it stops the charge. Detached primary IPv4
+addresses bill too. On those providers the teardown is **snapshot → delete server → delete
+the IP**, and the snapshot is what preserves the built image and transferred inputs for
+next time, for a fraction of a running server. Check which model applies before assuming a
+stopped box is a free box; the assumption runs the wrong way on AWS and Hetzner.
