@@ -17,10 +17,16 @@ failure in its own right**, not a blank to skip past.
 Precedence when documents conflict:
 
 ```
-docs/CONFORMANCE.md  >  docs/CODE_REVIEW.md  >  docs/DSL_Alpha_Master_Review.md  >  docs/BLUEPRINT.md
+docs/CONFORMANCE.md  >  docs/AUDIT_REVIEW_AND_RENOVATION_PLAN.md  >  docs/CODE_REVIEW.md
+                     >  docs/DSL_Alpha_Master_Review.md  >  docs/BLUEPRINT.md
 ```
 
-`DSL_Alpha_Master_Review.md` is historical. `REVIEW_RESPONSE.md` is the record of what was
+`AUDIT_REVIEW_AND_RENOVATION_PLAN.md` is the **active build list**. It records which
+findings of `COMPREHENSIVE_ENGINEERING_AND_QUANTITATIVE_CRITIQUE_2026-08-15.md` survived
+independent verification, which did not, and the order to fix them in. Stage A is
+complete; work Stage B onward from there.
+
+`DSL_Alpha_Master_Review.md` and `CODE_REVIEW.md` are historical and closed. `REVIEW_RESPONSE.md` is the record of what was
 done about it and is closed — new work is recorded in `docs/STATE.md`.
 
 ## Every capability needs a caller, a reachability test, and a measurement

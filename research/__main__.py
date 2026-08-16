@@ -24,6 +24,13 @@ def main() -> None:
     That is the same shape as a feature with no caller — the value existed, was correct,
     and never reached production.
     """
+    if sys.argv[1:2] == ["strategy"]:
+        from .strategy import main as run_strategy
+
+        sys.argv = ["python -m research strategy", *sys.argv[2:]]
+        run_strategy()
+        return
+
     if sys.argv[1:2] == ["doctor"]:
         doctor_parser = argparse.ArgumentParser(
             prog="python -m research doctor",

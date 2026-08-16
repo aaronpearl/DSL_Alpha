@@ -26,7 +26,7 @@ rather type `python`.
 
 ## Operating the system
 
-The pipeline runs in order. Steps 1–3 are one-off (repeat them to refresh data); 4–7 are
+The pipeline runs in order. Steps 1–3 are one-off (repeat them to refresh data); 4–8 are
 the research loop you'll run repeatedly.
 
 ### 1. Reference data — who was in the index, and in which sector
@@ -147,7 +147,26 @@ access; historically exposed reserves are marked compromised. Other flags: `--ho
 (default 5 days), `--permutations` (default 1000 — 200 cannot separate p=0.04 from p=0.06),
 `--quiet`.
 
-### 6. Prune — collapse alphas that restate one another
+### 6. Strategy — combine the pool and ask whether it is worth trading
+
+```bash
+.venv/bin/python -m research strategy                  # Tier 2 on the validation segment
+.venv/bin/python -m research strategy --require-hlz    # add the t > 3.0 hurdle
+```
+
+Combines every accepted alpha into one forecast, trades it net of costs, and puts the
+result through **Tier 2**: deflated Sharpe, probability of backtest overfitting via
+combinatorial purged cross-validation, and optionally the Harvey-Liu-Zhu hurdle. This is
+the question Tier 1 deliberately does not ask — *would I trade this?* — asked once, of
+the combined thing that would actually be deployed.
+
+Needs at least three accepted alphas. Below that it would be answering the per-alpha
+question the two-tier split exists to avoid, and it says so rather than guessing.
+
+Under `research` rather than `library` because this composes stages — `library` owns
+persistence, `research` owns orchestration.
+
+### 7. Prune — collapse alphas that restate one another
 
 ```bash
 .venv/bin/python -m library prune --dry-run       # see what would be superseded
@@ -162,7 +181,7 @@ does, and in-sample fitness is exactly the quantity the search inflated. Losers 
 `superseded_by`, never deleted — deleting them would shrink the recorded trial count and
 make every survivor look more significant than it is.
 
-### 7. Inspect — read the library
+### 8. Inspect — read the library
 
 ```bash
 .venv/bin/python -m library show                  # top candidates by search fitness

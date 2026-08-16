@@ -1,6 +1,6 @@
 # Current State
 
-_Last updated: 2026-08-15_
+_Last updated: 2026-08-16_
 
 DSL_Alpha is a local Python 3.12 quantitative-research platform. It has a typed DSL,
 point-in-time market-data assembly, genetic search, statistical validation, ensemble,
@@ -42,6 +42,41 @@ commitments. See `BLUEPRINT.md` and `CONFORMANCE.md` for the governing contracts
   Migration, least-privilege, backup, recovery, and rollback procedures are documented in
   `OPERATIONS.md`.
 
+## 2026-08-16 Stage A — the scientific correctness firewall
+
+`docs/AUDIT_REVIEW_AND_RENOVATION_PLAN.md` is the active build list, verified against
+the comprehensive audit and slotted below `CONFORMANCE.md`. Stage A is **complete**: all
+fourteen steps implemented, each with a test shown failing against the unfixed code, and
+each with the measurement the plan asked for.
+
+Four of the eight P0 findings were larger or differently located than the audit stated,
+and those differences were established by measurement rather than argument:
+
+- **Cold-start segments** were not producing drifted early values, they were producing
+  *nothing*: `ts_mean(close, 200)` was 100% NaN on a 155-day validation segment, so
+  long-lookback alphas failed the coverage gate regardless of merit. Segments now carry
+  all prior history as a masked warm-up prefix, making segment and continuous evaluation
+  identical by construction. Costs nothing on the search segment; validation 116 -> 465
+  MB and holdout 117 -> 582 MB, both offline and one at a time.
+- **`trade_when`** did not merely allow a position to reappear after an exit — it did so
+  after *every* exit, permanently. `exit_cond` was a one-day mask.
+- **Portfolio neutrality** broke first in `target_weights`, not in the risk transforms
+  the audit named: 0% -> 3.05% net-of-gross before any risk step, caused by the
+  cap-and-redistribute loop at the shipped `max_weight=0.02`. Now 1.6e-17 at every stage.
+- **Structural simplification** was unsound as the audit said, but its original rationale
+  was commutation rather than folding, and commutation is real (agreement to 1e-13). The
+  rule now canonicalises the spelling instead of banning the filter, so nine operator
+  families regained reachable forms.
+
+Two defects were found that neither document identified: `run_loop` had no test at all
+(five `log.info(..., flush=True)` calls reached a release and broke every run), and six
+`evolve` parameters have no caller, including an `elite` fraction running at 10% where
+its pairing with `population_size=2000` implies 2%.
+
+The library must be reset before any run: every stored row was scored through the
+defects above. Thresholds in `data/reference/thresholds.json` are equally void — they
+were calibrated on panels containing the outlier-mask lookahead.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,
@@ -68,6 +103,11 @@ commitments. See `BLUEPRINT.md` and `CONFORMANCE.md` for the governing contracts
 
 ## Remaining measured work
 
+0. **Stage B onward in the renovation plan.** Stage A closed the correctness firewall;
+   Stages B-E (governed data, calibrated discovery, strategy evidence, hardening) have
+   not started. Two of them wait on purchase decisions — a point-in-time security master
+   and delisting returns — and the ten independent fixed-budget searches in Stage C are
+   the first thing that does not fit an 18 GB laptop.
 1. Raise the measured 77% combined hermetic coverage ratchet to the target 90% line/85%
    branch policy with invariant tests, not low-value line execution.
 2. Complete independent equation/reference verification for every quantitative primitive

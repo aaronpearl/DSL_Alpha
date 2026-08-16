@@ -2,7 +2,7 @@
 
 **Reviewed document:** `docs/COMPREHENSIVE_ENGINEERING_AND_QUANTITATIVE_CRITIQUE_2026-08-15.md`
 **Review date:** 2026-08-15
-**Status:** this document is the active build list. It records which audit findings survived
+**Status:** active build list. **Stage A complete 2026-08-16** (all 14 steps, see docs/STATE.md); Stages B-E not started. It records which audit findings survived
 independent verification, which did not, what the audit missed, and the order to fix things in.
 
 ## 0. How to read this

@@ -148,7 +148,7 @@ search       -> backtesting, data, dsl
 validation   -> backtesting, dsl
 ensemble     -> backtesting, data, dsl
 library      -> backtesting, data, dsl, search, validation
-research     -> data, dsl, library, search
+research     -> backtesting, data, dsl, ensemble, library, search, validation
 ```
 
 > **Test:** a test asserts this exact edge set, not merely acyclicity. Acyclicity alone
@@ -162,6 +162,27 @@ duplicated primitives forbids. Unifying them on `data/market.py` gives the ensem
 dependency on `data`, which is a downward edge in the same direction every other layer
 already takes and does not invert the pipeline. The document was incomplete rather than
 the code wrong.
+
+**Amendment, 2026-08-16.** `research -> ensemble, backtesting, validation` was added, and
+the reason is more interesting than the edge.
+
+§1 describes a pipeline that ends at a Tier 2 verdict on the combined net-of-cost
+forecast, and §11 requires every capability to have a caller. Composing that verdict
+means touching `ensemble`, `backtesting` and `validation` in one place. **No package was
+permitted to do so.** `library` could not import `ensemble`; `research` could import
+neither `ensemble`, `backtesting` nor `validation`. So the document simultaneously
+mandated the final stage of the pipeline and forbade the only edge that could deliver it
+— which is the actual reason Tier 2 sat unwired through four reviews while every
+component of it was implemented, unit-tested and exported.
+
+The edges go to `research` and not to `library` because the ownership table below already
+assigns `research` "orchestration only" and `library` persistence. Composing stages is
+orchestration. All three are downward edges in the pipeline's own direction and introduce
+no cycle.
+
+This was found by the import-graph test rejecting a first attempt that put the command in
+`library/`. The test was right and the placement was wrong; the contract was also wrong,
+and both had to change.
 
 **Ownership rules:**
 
