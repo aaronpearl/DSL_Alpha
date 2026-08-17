@@ -36,6 +36,7 @@
 # an image containing market data is an image that cannot be shared or rebuilt cheaply,
 # and it silently pins the data to the code.
 data/cache/
+data/state/
 data/snapshots/
 
 # Bytecode, editor state and test artefacts add layers and defeat caching.

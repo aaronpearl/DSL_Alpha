@@ -77,7 +77,7 @@ fi
 
 # --- only now, create ---------------------------------------------------------
 
-mkdir -p logs secrets
+mkdir -p logs secrets data/state
 
 if [ ! -f secrets/postgres_password ]; then
     # Generated rather than chosen: a password nobody typed is one nobody reuses, and it
@@ -90,4 +90,4 @@ elif [ ! -s secrets/postgres_password ]; then
     fail "secrets/postgres_password exists but is empty; delete it and rerun"
 fi
 
-echo "ready: logs/, secrets/postgres_password, and every bound input is present"
+echo "ready: logs/, data/state/, secrets/postgres_password, and every bound input is present"

@@ -77,7 +77,7 @@ COPY benchmarks/ benchmarks/
 
 # Writable runtime state lives on mounted volumes, not in image layers. Created here so
 # ownership is correct before the volumes are attached.
-RUN mkdir -p data/cache logs && chown -R dslalpha:dslalpha /srv/dsl-alpha
+RUN mkdir -p data/cache data/state logs && chown -R dslalpha:dslalpha /srv/dsl-alpha
 USER dslalpha
 
 # No default command. A container that starts a search on `docker run` will eventually

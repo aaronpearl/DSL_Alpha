@@ -78,45 +78,80 @@ def test_the_container_mounts_the_paths_the_code_actually_reads(compose):
 
     This test used to assert `data/snapshots` was mounted read-only. It passed for months
     while the container could not find a snapshot at all, because **no code reads that
-    path** — `PANEL_DIR` is `data/cache/panels`, and the named `cache:` volume masked the
-    real location with an empty directory. A deployment test that hardcodes the path it
-    checks cannot notice the code moving away from it, so the expectation is derived here
-    rather than written down.
+    path** — `PANEL_DIR` is `data/cache/panels`. A deployment test that hardcodes the path
+    it checks cannot notice the code moving away from it, so the expectation is derived
+    here rather than written down.
     """
     from data.factors import FACTOR_CACHE
     from data.paths import PANEL_DIR
 
     mounts = compose["services"]["research"]["volumes"]
-    targets = {m.split(":")[1]: m for m in mounts if m.count(":") >= 1 and "/" in m.split(":")[1]}
-
+    read_only = {
+        m["target"]: m
+        for m in mounts
+        if isinstance(m, dict) and m.get("type") == "bind" and m.get("read_only")
+    }
     for path in (PANEL_DIR, FACTOR_CACHE):
         relative = path.relative_to(ROOT)
-        expected = f"/srv/dsl-alpha/{relative}"
-        assert expected in targets, (
-            f"{relative} is where the code looks and nothing mounts it there; "
-            f"mounted targets are {sorted(targets)}"
+        # Covered either directly or by a read-only ancestor.
+        assert any(f"/srv/dsl-alpha/{relative}".startswith(target) for target in read_only), (
+            f"{relative} is where the code looks and no read-only mount covers it"
         )
-        assert targets[expected].endswith(":ro"), f"{relative} must be read-only"
 
 
 def test_reference_data_is_mounted_read_only(compose):
     """An immutable input that a container can rewrite is not immutable."""
     mounts = compose["services"]["research"]["volumes"]
-    matching = [m for m in mounts if "data/reference" in m]
+    matching = [
+        m for m in mounts if isinstance(m, dict) and "data/reference" in str(m.get("source", ""))
+    ]
     assert matching
-    assert all(m.endswith(":ro") for m in matching)
+    assert all(m.get("read_only") for m in matching)
 
 
-def test_writable_state_has_somewhere_to_go(compose):
-    """Checkpoints and the fitness cache must land on a writable volume.
+def test_writable_state_has_somewhere_to_go_that_inputs_do_not_nest_inside(compose):
+    """Checkpoints must land on a writable volume with nothing mounted within it.
 
-    The read-only binds are nested inside it, so this is the mount that makes an
-    interrupted campaign resumable rather than lost.
+    Proven the hard way: with the read-only inputs bound *inside* the writable volume,
+    Docker created those nested mount points as root, leaving the volume root-owned — so
+    the non-root process could not write a single checkpoint. A campaign would have run
+    for hours and saved nothing, discovered only when it needed to resume.
     """
+    from data.paths import CHECKPOINT_DIR
+
     mounts = compose["services"]["research"]["volumes"]
-    cache = [m for m in mounts if m.startswith("cache:")]
-    assert cache, "the writable cache volume is missing"
-    assert not cache[0].endswith(":ro")
+    writable = [
+        m
+        for m in mounts
+        if isinstance(m, dict) and m.get("type") == "volume" and not m.get("read_only")
+    ]
+    assert writable, "no writable volume for run state"
+
+    targets = [m["target"] for m in writable]
+    checkpoints = f"/srv/dsl-alpha/{CHECKPOINT_DIR.relative_to(ROOT)}"
+    covering = [t for t in targets if checkpoints.startswith(t)]
+    assert covering, f"nothing writable covers {checkpoints}; targets are {targets}"
+
+    # And no other mount may sit inside the writable one.
+    for mount in mounts:
+        if not isinstance(mount, dict) or mount["target"] in covering:
+            continue
+        for parent in covering:
+            assert not mount["target"].startswith(parent + "/"), (
+                f"{mount['target']} nests inside writable {parent}; Docker will create it "
+                "as root and the non-root process loses write access to the volume"
+            )
+
+
+def test_every_bind_refuses_to_create_a_missing_host_path(compose):
+    """Short syntax silently creates a missing directory, turning a forgotten rsync into
+    an empty read-only mount and a confusing failure much later."""
+    for service in ("research", "dashboard"):
+        for mount in compose["services"][service]["volumes"]:
+            if isinstance(mount, dict) and mount.get("type") == "bind":
+                assert mount.get("bind", {}).get("create_host_path") is False, (
+                    f"{service}: {mount['target']} may create its own host path"
+                )
 
 
 def test_research_is_behind_a_profile(compose):

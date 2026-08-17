@@ -1,6 +1,8 @@
 *.csv
 !data/reference/*.csv
 data/cache/
+# Mutable run state: checkpoints and the fitness cache. Never a source of truth.
+data/state/
 .env
 *.pkl
 __pycache__/

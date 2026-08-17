@@ -38,7 +38,7 @@ Back up all three sources of reproducibility together:
 ```bash
 pg_dump --format=custom --file=dsl_alpha.dump dsl_alpha
 tar -czf dsl_alpha-data.tgz data/reference data/cache/panels data/cache/tiingo
-tar -czf dsl_alpha-checkpoints.tgz data/cache/research
+tar -czf dsl_alpha-checkpoints.tgz data/state/research
 ```
 
 Restore into a new database first, migrate it, and run the doctor before redirecting a

@@ -428,6 +428,55 @@ target, to be reached by tests that assert invariants; closing a gap with line-t
 tests buys the percentage and no confidence. CI now also byte-compiles and covers
 `dashboard`, `deploy` and `benchmarks`, which it previously skipped entirely.
 
+## 2026-08-17 the container stack, proved by running it
+
+Docker was installed locally (Colima) rather than deferring these proofs to the paid
+machine. That decision paid for itself three times over: every finding below came from a
+real build or a real container, and none of them could have been caught by a test that
+reads file contents.
+
+**The build context would have shipped the database password.** No `.dockerignore`,
+`COPY . .`, and a real 49-byte `secrets/postgres_password` inside a 1.1 GB context that
+also held a 615 MB virtualenv, 476 MB of vendor market data and `.git`. A secret in an
+image layer stays readable in `docker history` and in the exported layers even after a
+later step deletes it. Now a deny-by-default `.dockerignore` and explicit per-package
+`COPY`, with the result measured rather than asserted: **197 MB image, no secret file, no
+secret value anywhere in the filesystem, zero occurrences in image history, no `.venv`, no
+`.git`, no panels, no vendor cache** — and `data/reference` correctly present. The password
+was regenerated regardless; reasoning about exposure is worse than eliminating it.
+
+**The research service was building the dashboard image.** Splitting the Dockerfile into
+`research` and `dashboard` targets made `dashboard` the last stage, and `build: .` with no
+`target:` builds the last stage — so `library migrate` ran `uvicorn` and died on an
+unexpected argument. A file-content assertion would have confirmed both stages existed and
+noticed nothing.
+
+**The non-root container could not write its checkpoints.** With the read-only inputs bound
+*inside* the writable `data/cache` volume, Docker created those nested mount points as
+root, leaving the volume root-owned: `logs` came out `10001:999` and `cache` came out
+`0:0`. A campaign would have run for hours and saved nothing, discovered only when it
+needed to resume — the worst failure available on a metered box.
+
+The fix is architectural rather than a permission patch. `data/cache` conflated immutable
+inputs with the one thing a run writes, so checkpoints moved to **`data/state/`**
+(`CHECKPOINT_DIR = STATE_DIR / "research"`). The whole input directory is now mounted
+read-only — a stronger guarantee than mounting parts of it — and the state volume has
+nothing nested inside it. Verified as UID 10001: **state and logs writable, `data/cache`
+and `data/reference` read-only.**
+
+**The stack now runs end to end locally**: `docker compose config` renders, both images
+build, PostgreSQL starts from an empty volume, the research container authenticates and
+applies all seven migrations, and `research doctor` reports **ready** on every check —
+snapshot, data quality, factors, schema version 7, memory. That is the gate that was going
+to be the first thing tried on a paid server.
+
+Also hardened: `postgres:17-alpine` pinned by resolved digest, `no-new-privileges` and
+`cap_drop: [ALL]` on both services, a dashboard service with its own read-only role and
+credential, loopback-only port binding, `read_only` root filesystem and bounded `tmpfs` for
+the dashboard, and long-syntax binds with `create_host_path: false` throughout — the short
+form silently creates a missing host directory, turning a forgotten `rsync` into an empty
+read-only mount and a confusing failure much later.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,

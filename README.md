@@ -107,7 +107,7 @@ Progress also goes to `data/cache/logs/<name>.log` with timestamps and levels.
 A cycle ends early once it stops learning. The working population is discarded and a fresh
 one generated, while the hall of fame persists to the library — that's how the search
 leaves a local optimum without losing what it found. Runs checkpoint every generation to
-`data/cache/research/`, so interrupting one and rerunning the same `--name` resumes without
+`data/state/research/`, so interrupting one and rerunning the same `--name` resumes without
 rescoring cached candidates. RNG state, hall of fame, snapshot identity, scoring version,
 and configuration are verified before resume.
 
@@ -319,7 +319,7 @@ See [docs/OPERATIONS.md](docs/OPERATIONS.md) for migration, recovery, and rollba
 | `data/reference/` | Committed curated reference data — membership, sectors |
 | `data/cache/tiingo/` | Raw downloaded price history (gitignored) |
 | `data/cache/panels/<date>/` | Pinned panel snapshots the search scores against |
-| `data/cache/research/` | Run checkpoints, one per `--name` |
+| `data/state/research/` | Run checkpoints, one per `--name` |
 | `data/cache/logs/` | Research run logs, one per `--name`, with timestamps and levels |
 | `data/reference/thresholds.json` | Calibrated acceptance thresholds, with the null and date each came from |
 | PostgreSQL `dsl_alpha` | Alpha library: expressions, metrics, verdicts, run history |

@@ -12,11 +12,27 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).parent
-#: Scratch. Gitignored, never a source of truth.
+
+#: Immutable inputs. Built once, verified by manifest at load, never written during a run.
+#: Gitignored, never a source of truth.
 CACHE_DIR = ROOT / "cache"
 #: Pinned panel snapshots, one directory per as-of date.
 PANEL_DIR = CACHE_DIR / "panels"
 #: Raw vendor history, one parquet per symbol.
 TIINGO_DIR = CACHE_DIR / "tiingo"
+
+#: Mutable run state, deliberately **outside** `CACHE_DIR`.
+#:
+#: Checkpoints used to live at `cache/research`, which mixed the one thing a running
+#: campaign writes in among the things it must never write. Containerising made the
+#: consequence concrete: mounting inputs read-only *inside* a writable volume left Docker
+#: creating the nested mount points as root, so the volume root was root-owned and the
+#: non-root process could not write its checkpoints at all — a campaign that runs for
+#: hours and saves nothing, discovered only when it needed to resume.
+#:
+#: Separating them means the whole input directory can be mounted read-only, which is a
+#: stronger guarantee than mounting parts of it, and the state directory has no nested
+#: mounts to confuse ownership.
+STATE_DIR = ROOT / "state"
 #: Research run state, one JSON per run name.
-CHECKPOINT_DIR = CACHE_DIR / "research"
+CHECKPOINT_DIR = STATE_DIR / "research"
