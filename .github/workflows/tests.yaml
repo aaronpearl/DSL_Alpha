@@ -96,12 +96,4 @@ jobs:
       - run: >-
           detect-secrets scan --baseline .secrets.baseline --no-verify
           --exclude-files '(^|/)(\.git/|skills-lock\.json$|\.secrets\.baseline$)'
-      - run: >-
-          python -c "
-          import json,sys;
-          before=json.load(open('/tmp/baseline.before'))['results'];
-          after=json.load(open('.secrets.baseline'))['results'];
-          new={f: [i for i in items if i not in before.get(f, [])] for f, items in after.items()};
-          new={f: i for f, i in new.items() if i};
-          print('unreviewed findings:', json.dumps(new, indent=2)) if new else print('no new findings');
-          sys.exit(1 if new else 0)"
+      - run: python .github/check_secrets_baseline.py
