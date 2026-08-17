@@ -124,7 +124,7 @@ class Repository:
         self._connection = connection
         self._timeout = statement_timeout_ms
 
-    def _run(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+    def _run(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
         self._connection.execute(f"SET LOCAL statement_timeout = {int(self._timeout)}")
         rows = self._connection.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
@@ -164,7 +164,8 @@ class Repository:
         direction = "DESC" if descending else "ASC"
         comparison = "<" if descending else ">"
 
-        where, params = "", ()
+        where: str = ""
+        params: tuple[Any, ...] = ()
         if after is not None:
             sort_value, alpha_hash = decode_cursor(after)
             # Row-value comparison, so the tie-break is part of the seek rather than

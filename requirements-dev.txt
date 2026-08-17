@@ -10,3 +10,4 @@ pip-tools>=7.5,<8
 bandit>=1.8,<2
 detect-secrets>=1.5,<2
 httpx2>=0.28,<1  # starlette's TestClient; test-only
+types-psutil>=7,<8

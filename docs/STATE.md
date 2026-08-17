@@ -282,6 +282,60 @@ query itself. The cursor, previously a bare float, could not represent a text or
 key and omitted the `alpha_hash` tie-break, so a page boundary inside a run of equal values
 would skip or repeat rows; it is now an opaque cursor carrying both halves.
 
+## 2026-08-16 the benchmark can now size a machine, and two documented claims were false
+
+**Fixed-corpus mode (B1).** The benchmark scores an identical, hash-verified corpus at
+every worker count, and prints that hash on every row. Verified: `W=1` and `W=2` both
+report corpus `03659b0273901ead`. The previous per-worker budget made wider rows score
+*nested* corpora — defensible statistically, since draws are i.i.d., but it cannot support
+the claim "these rows scored the same work", and that claim is exactly what a speedup
+number rests on. `capacity` mode remains for candidates-per-hour, where corpus identity is
+not asserted.
+
+**Live memory sampling (B2).** `resource.getrusage(RUSAGE_CHILDREN).ru_maxrss` reports the
+peak of the *single heaviest child*, so added to the parent's peak it was neither a pool
+total nor a per-worker figure — and it was the number a 64-core machine would have been
+bought on. `deploy/memory.py` samples the process tree on a background thread and reports
+**aggregate peak** (does this configuration fit?) and **worst worker** (how many fit on the
+next box?) separately, because one figure cannot answer both. Sampling is best-effort by
+construction: a worker vanishing between enumeration and inspection is normal, not an
+error. `fits_in` leaves 25% headroom, since a pool sized to the last byte swaps rather than
+degrading.
+
+**Factor-matched by default (B3).** Production scores the factor residual; the benchmark
+scored raw IC, a cheaper computation, so it under-priced the campaign it existed to size.
+Now factor-matched unless `--raw-ic` asks otherwise, and missing factor data fails rather
+than silently degrading.
+
+**`prepare.sh` validates before it mutates (B8).** It resolves symlinks and refuses paths
+escaping the repository, requires a snapshot directory that is not empty, requires the
+*newest* snapshot to carry the manifest its loader verifies against, checks free disk, and
+runs under `umask 077` so the secret is 0600 from creation rather than chmod-ed afterwards.
+Validation precedes creation because a script that generates a credential and *then*
+discovers the inputs are missing has left state on a machine whose whole point is being
+disposable. Nine subprocess tests, including a path containing spaces.
+
+Writing the manifest check found that the legacy `2026-08-09` snapshot has none — so the
+check applies to the newest snapshot only, matching what `latest_snapshot` actually loads.
+Demanding one from every directory would reject a valid tree.
+
+**Release surfaces are now packaged (B6).** `dashboard`, `deploy` and `benchmarks` are in
+setuptools discovery and in mypy, which raised the checked file count from 81 to 100.
+
+Two documented claims turned out to be false, both found by running the check rather than
+reading the document:
+
+- `DEFECT`: **"Strict mypy passes all 70 production source files."** It does not. Before any
+  change here, the original eight packages produced **26 errors in 11 files**. Annotating
+  `GRAMMARS` in `search/evolve.py` cleared two — the tuple's members were untyped, so
+  `build_alpha(...)` type-checked as calling a function of unknown type in three separate
+  modules, and a signature change would have been caught by none of them. **24 remain** in
+  `dsl`, `backtesting`, `search`, `validation`, `ensemble`, `library` and `research`. The
+  three newly-included packages are clean. Making the rest green is real work and is not
+  yet done; the claim should not be repeated until it is.
+- The coverage gate is **85**, not the 90 the blueprint proposed. 90 remains the target;
+  jumping straight to it rewards filler tests over invariants.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,

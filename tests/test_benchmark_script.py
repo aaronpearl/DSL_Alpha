@@ -1,19 +1,13 @@
-"""W15 — the benchmark must actually run, and its rows must mean what they claim.
+"""W15 — the benchmark must run, and its rows must mean what they claim.
 
-`deploy/benchmark.sh` shipped, was documented, was referenced by the build plan as the
-step that replaces every unmeasured cost input — and **had never been executed once.** It
-died on its first row with a `TypeError`, because the Python lived in a shell heredoc
-where nothing could import it. The person who would have discovered that was paying by
-the hour for a rented machine.
+`deploy/benchmark.sh` shipped, was documented, and was named by the build plan as the step
+that replaces every unmeasured cost input — and **had never been executed once.** It died
+on its first row with a `TypeError`, because the Python lived in a shell heredoc where
+nothing could import it. The person who would have discovered that was paying by the hour.
 
-So the load-bearing test here is `test_a_row_can_actually_be_measured`. Not "does the
-arithmetic work" but *can this script produce a row at all*, which is the question no unit
-test was in a position to ask while the code was a string inside a `.sh` file.
-
-The rest guard the two properties that make a row interpretable rather than merely
-present: fitnesses must come back in **batch order** (the evaluator returns a dict keyed
-by canonical text, and `random_search` zips positionally), and pool start-up must not be
-charged to throughput (it made wide pools look worse the wider they got).
+So the load-bearing tests are `test_a_row_can_actually_be_measured` — can this produce a
+row at all — and `test_two_widths_score_an_identical_corpus`, which is the property a
+speedup number rests on and which the earlier per-worker budget could not support.
 """
 
 from __future__ import annotations
@@ -21,8 +15,15 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from deploy.benchmark import PoolScorer, Row, measure
-from dsl import parse
+from deploy.benchmark import (
+    PoolScorer,
+    Row,
+    build_corpus,
+    corpus_hash,
+    measure,
+)
+from deploy.memory import MemoryReport, MemorySampler
+from dsl import canonical, parse
 from search.parallel import ParallelEvaluator
 
 
@@ -39,33 +40,130 @@ def snapshot(tmp_path, dsl_context):
 
 def test_a_row_can_actually_be_measured(snapshot):
     """Reachability, end to end. The old script never got this far."""
-    row = measure(snapshot, workers=1, budget=4, horizon=5)
+    row = measure(snapshot, workers=1, corpus_size=4, factors=False)
 
     assert row.trials == 4
     assert row.seconds > 0
     assert row.per_second > 0
-    assert row.peak_bytes > 0
+    assert row.corpus, "a row must identify the work it scored"
 
 
 def test_a_wider_pool_still_produces_a_row(snapshot):
-    """Two workers exercise the pool path rather than the in-process fallback."""
-    row = measure(snapshot, workers=2, budget=4, horizon=5)
-
+    row = measure(snapshot, workers=2, corpus_size=4, factors=False)
     assert row.workers == 2
-    assert row.trials == 4
     assert np.isfinite(row.efficiency)
+
+
+# --- fixed corpus: the property a speedup number rests on ---------------------
+
+
+def test_two_widths_score_an_identical_corpus(snapshot):
+    """`fixed` mode must compare machines, not workloads.
+
+    The earlier design budgeted `workers x per_worker`, so wider rows scored *nested*
+    corpora. That is statistically defensible — the draws are i.i.d. — but it cannot
+    support the claim "these rows scored the same work", and without that claim a change
+    in wall time is not attributable to width.
+    """
+    one = measure(snapshot, workers=1, corpus_size=6, factors=False)
+    two = measure(snapshot, workers=2, corpus_size=6, factors=False)
+
+    assert one.corpus == two.corpus, "fixed mode must score identical work at every width"
+    assert one.trials == two.trials
+
+
+def test_a_corpus_is_deterministic_for_a_seed():
+    assert corpus_hash(build_corpus(20, seed=7)) == corpus_hash(build_corpus(20, seed=7))
+
+
+def test_a_different_seed_gives_a_different_corpus():
+    assert corpus_hash(build_corpus(20, seed=1)) != corpus_hash(build_corpus(20, seed=2))
+
+
+def test_a_corpus_contains_no_duplicates():
+    """Trials must mean *unique* work.
+
+    A repeated expression is scored once and served from cache the second time, so it
+    would look instantaneous and inflate throughput — the benchmark would report the cache
+    rather than the machine.
+    """
+    corpus = build_corpus(50, seed=3)
+    canonical_forms = [canonical(e) for e in corpus]
+    assert len(set(canonical_forms)) == len(canonical_forms)
+
+
+def test_the_corpus_hash_ignores_order():
+    """The pool returns results out of order and batches split differently by width."""
+    corpus = build_corpus(12, seed=5)
+    assert corpus_hash(corpus) == corpus_hash(list(reversed(corpus)))
+
+
+def test_an_impossible_corpus_stops_rather_than_spinning(monkeypatch):
+    """A grammar that cannot produce N distinct expressions must terminate, not loop.
+
+    A short corpus is honest; a hang on a metered machine is not. Tested against a
+    generator with exactly one reachable expression, because the real grammar is rich
+    enough that no plausible request exhausts it — which is precisely why the guard would
+    otherwise never be exercised.
+    """
+    import deploy.benchmark as benchmark
+
+    only = parse("cs_rank(close)")
+    monkeypatch.setitem(
+        benchmark.GRAMMARS, "productive", (lambda rng, max_depth: only, lambda *a: [only])
+    )
+    assert len(benchmark.build_corpus(100, seed=0)) == 1
+
+
+# --- the production objective -------------------------------------------------
+
+
+def test_the_default_objective_is_the_one_production_uses(snapshot, monkeypatch):
+    """Raw IC is a cheaper computation than the factor residual the campaign runs.
+
+    A benchmark quietly scoring the cheaper one would under-price the campaign it exists
+    to size, and nothing downstream would show the substitution.
+    """
+    import deploy.benchmark as benchmark
+
+    seen: dict[str, object] = {}
+
+    def fake_factors(index):
+        seen["called"] = True
+        return np.zeros((len(index), 3))
+
+    monkeypatch.setattr(benchmark, "factor_matrix", fake_factors)
+    row = measure(snapshot, workers=1, corpus_size=2)
+
+    assert seen.get("called"), "factor data must be bound by default"
+    assert row.objective == "factor-residual"
+
+
+def test_raw_ic_is_labelled_when_asked_for(snapshot):
+    row = measure(snapshot, workers=1, corpus_size=2, factors=False)
+    assert row.objective == "raw-ic"
+
+
+def test_missing_factor_data_fails_rather_than_degrading(monkeypatch):
+    """Silently falling back to raw IC is the failure this check exists to prevent."""
+    import deploy.benchmark as benchmark
+
+    monkeypatch.setattr(
+        "data.factors.fetch_factors", lambda *a, **k: (_ for _ in ()).throw(OSError("no cache"))
+    )
+    with pytest.raises(OSError):
+        benchmark.factor_matrix(np.arange(10))
 
 
 # --- the protocol mismatch that survived behind the first bug -----------------
 
 
 def test_the_scorer_returns_fitnesses_in_batch_order(snapshot):
-    """`random_search` zips positionally; the evaluator returns a dict keyed by text.
+    """Callers zip positionally; the evaluator returns a dict keyed by text.
 
     Passing the evaluator straight through — as the shipped script did — could never have
     worked: the instance is not callable, and iterating its result yields expression
-    strings rather than fitnesses. Order is the property that makes the adapter correct
-    rather than merely type-compatible.
+    strings rather than fitnesses.
     """
     evaluator = ParallelEvaluator(snapshot, horizon=5)
     scorer = PoolScorer(evaluator)
@@ -74,7 +172,6 @@ def test_the_scorer_returns_fitnesses_in_batch_order(snapshot):
     scored = scorer(batch)
 
     assert len(scored) == len(batch)
-    # Re-scoring one expression on its own must give the same value as its slot above.
     alone = scorer([batch[1]])
     assert alone[0].value == scored[1].value
 
@@ -91,18 +188,52 @@ def test_start_up_is_not_counted_against_throughput(snapshot):
     """Each worker loads its own panel copy; charging that to the row inverts the sweep.
 
     Eight workers pay the load eight times and sixty-four pay it sixty-four times, so
-    without a warm-up the measurement makes wide pools look worse the wider they get —
-    the opposite of what the script is for. At one worker, fully occupied, efficiency
-    must land at 1.0; before the warm-up it read 0.55.
+    without a warm-up wide pools look worse the wider they get — the opposite of what the
+    script is for. At one worker, fully occupied, efficiency must land at 1.0; before the
+    warm-up it read 0.55.
     """
-    row = measure(snapshot, workers=1, budget=4, horizon=5)
+    row = measure(snapshot, workers=1, corpus_size=4, factors=False)
     assert row.efficiency == pytest.approx(1.0, abs=0.15)
 
 
 def test_efficiency_is_unmeasured_rather_than_zero_without_work():
     """No batch scored means nothing measured. Zero would read as a stalled machine."""
-    evaluator = ParallelEvaluator("unused", processes=4)
-    assert np.isnan(PoolScorer(evaluator).efficiency)
+    assert np.isnan(PoolScorer(ParallelEvaluator("unused", processes=4)).efficiency)
+
+
+# --- memory, which is what actually sizes the next machine --------------------
+
+
+def test_memory_is_sampled_live_across_the_process_tree(snapshot):
+    """`ru_maxrss` reports the heaviest *single* child, which sizes nothing.
+
+    Added to the parent's peak it is neither the pool total nor a per-worker figure, and
+    it is the number a 64-core machine would have been bought on.
+    """
+    row = measure(snapshot, workers=2, corpus_size=4, factors=False)
+
+    assert row.memory.measured
+    assert row.memory.aggregate_peak > 0
+    assert row.memory.parent_peak > 0
+    assert row.memory.samples > 1, "a background sampler must take more than one reading"
+
+
+def test_a_short_run_is_still_measured():
+    """Shorter than the sampling interval must not report 'not sampled'."""
+    with MemorySampler(interval=60.0) as sampler:
+        pass
+    assert sampler.report.measured
+
+
+def test_the_fit_check_leaves_headroom():
+    """A pool sized to the last byte swaps rather than degrading."""
+    report = MemoryReport(aggregate_peak=80 * 1024**3, samples=1)
+    assert not report.fits_in(100 * 1024**3), "80 of 100 GiB leaves no room for OS and database"
+    assert report.fits_in(200 * 1024**3)
+
+
+def test_an_unmeasured_report_never_claims_a_fit():
+    assert not MemoryReport().fits_in(1024**4)
 
 
 # --- the column an instance is chosen on --------------------------------------
@@ -110,21 +241,30 @@ def test_efficiency_is_unmeasured_rather_than_zero_without_work():
 
 def test_cost_per_ten_thousand_candidates_is_the_comparison_unit():
     """Wall time flatters the bigger box; this is the column that decides."""
-    # 10,000 candidates at 0.1s each is 1,000 s, which at $3.60/hour is exactly $1.
-    row = Row(workers=8, trials=100, seconds=10.0, peak_bytes=1, efficiency=1.0)
+    row = Row(workers=8, trials=100, seconds=10.0, efficiency=1.0)
     assert row.seconds_per_candidate == pytest.approx(0.1)
+    # 10,000 candidates at 0.1 s is 1,000 s, which at $3.60/hour is exactly $1.
     assert row.cost_per_10k(3.6) == pytest.approx(1.0)
 
 
-def test_a_row_renders_every_column_it_promises():
-    row = Row(workers=4, trials=40, seconds=8.0, peak_bytes=2 * 1024**3, efficiency=0.75)
-    fields = row.tsv().split("\t")
-    assert fields[0] == "4"
-    assert fields[1] == "40"
-    assert fields[5] == "0.75"
+def test_an_unmeasured_value_renders_as_absent_not_zero():
+    """The same distinction the gate ledger draws: not measured is not zero."""
+    fields = Row(workers=1, trials=1, seconds=1.0, efficiency=float("nan")).tsv().split("\t")
+    assert fields[4] == "-", "unsampled memory must not render as 0.00"
+    assert fields[6] == "-", "unmeasured efficiency must not render as 0.00"
 
 
-def test_an_unmeasured_efficiency_renders_as_absent_not_zero():
-    """The same distinction the gate ledger draws: not measured is not the same as zero."""
-    row = Row(workers=1, trials=1, seconds=1.0, peak_bytes=1, efficiency=float("nan"))
-    assert row.tsv().split("\t")[5] == "-"
+# --- inputs are validated before anything expensive starts --------------------
+
+
+@pytest.mark.parametrize("workers,size", [(0, 10), (-1, 10), (1, 0), (1, -5)])
+def test_impossible_inputs_are_refused(snapshot, workers, size):
+    with pytest.raises(ValueError):
+        measure(snapshot, workers=workers, corpus_size=size, factors=False)
+
+
+def test_the_cli_refuses_a_negative_rate():
+    from deploy.benchmark import main
+
+    with pytest.raises(SystemExit):
+        main(["--workers", "1", "--rate", "-1"])

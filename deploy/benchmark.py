@@ -1,71 +1,117 @@
 """W15 — measure one row of the scaling curve, on the hardware being paid for.
 
-Every cost figure in `docs/BLUEPRINT.md` descends from a
-per-candidate scoring time and an assumed parallel efficiency, and until this ran neither
-had been observed on a rented machine. This produces both.
+Every cost figure in `docs/BLUEPRINT.md` descends from a per-candidate scoring time and an
+assumed parallel efficiency, and until this ran neither had been observed on a rented
+machine. This produces both.
 
 **Why this is a module and not a heredoc.** It used to live inside `benchmark.sh` as an
 inline `python - <<'PY'` block, where nothing could import it — so nothing tested it, and
 it did not work. It constructed `ParallelEvaluator(context, forward_returns, ...)` when
-the constructor takes a *snapshot path*, and passed the evaluator itself where
-`random_search` expects a callable returning a list. Both were fatal, both were invisible,
-and the script's only user would have been someone paying by the hour to discover them.
-Code that cannot be imported cannot be tested, and code that is not tested rots.
+the constructor takes a *snapshot path*, and passed the evaluator itself where a callable
+returning a list was expected. Both were fatal, both were invisible, and the script's only
+user would have been someone paying by the hour to discover them.
 
-**Why random search rather than the genetic loop.** Every worker count must score
-*identical* work. The GA's cache hits, early stopping and convergence all vary with
-timing, so the same nominal budget would mean different work at different widths, and the
-comparison would measure the search rather than the machine.
+**Two modes, because one figure cannot answer both questions.**
 
-**Why the budget scales with worker count.** A fixed corpus makes the narrow rows
-enormous: at the measured 2.3 s per candidate, 10,000 candidates at one worker is over six
-hours, so the old sweep could not have finished inside the hour its own header promised.
-Budgeting `workers x BUDGET_PER_WORKER` makes every row cost about the same wall time —
-`BUDGET_PER_WORKER x t_c` seconds regardless of width — and `$/10k candidates` normalises
-by trials, so rows stay directly comparable.
+`fixed` scores an identical, hash-verified corpus at every worker count. This is the only
+way to read a scaling curve: the rows differ solely in width, so a change in wall time is
+a property of the machine. The earlier design budgeted `workers x per_worker`, which made
+larger widths score *nested* corpora — statistically defensible, since draws are i.i.d.,
+but it cannot support the claim "these rows scored the same work", and that claim is what
+a speedup number rests on.
+
+`capacity` scores as much as the width can chew in roughly constant wall time, answering
+"what does an hour of this machine buy" without asserting corpus identity.
+
+**Factor-matched by default.** Production scores the residual of the risk factors; a
+benchmark scoring raw IC measures a cheaper computation than the campaign it is sizing.
+`--raw-ic` opts out explicitly, because a silently different objective is how a cost model
+comes to be confidently wrong.
 """
 
 from __future__ import annotations
 
 import argparse
-import resource
+import hashlib
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
+import pandas as pd
 
 from backtesting.returns import forward_returns
 from data.panels_io import latest_snapshot, load_context
+from deploy.memory import MemoryReport, MemorySampler
 from dsl import Expr, canonical, parse
-from search import random_search, split_context
+from search import split_context
+from search.evolve import GRAMMARS
 from search.fitness import Fitness
 from search.parallel import ParallelEvaluator
 
-#: Distinct candidates per worker. Row wall time is `BUDGET_PER_WORKER x t_c` at every
-#: width, so a seven-row sweep at 200 costs roughly 200 x t_c x 7.
+#: Corpus size for `fixed` mode. Large enough that a wide pool has work to spread and the
+#: straggler tail averages out; small enough that the one-worker row finishes.
+DEFAULT_CORPUS = 200
+#: Distinct candidates per worker in `capacity` mode. Row wall time is roughly
+#: `BUDGET_PER_WORKER x t_c` at every width.
 DEFAULT_BUDGET_PER_WORKER = 200
+#: Candidates handed to the pool at once. Only a scheduling detail — no candidate
+#: influences another — but it bounds how far ahead a fast worker can run.
+BATCH = 64
+
+
+def build_corpus(
+    size: int, seed: int = 0, max_depth: int = 4, grammar: str = "productive"
+) -> list[Expr]:
+    """A deterministic, deduplicated corpus of canonical expressions.
+
+    Deduplicated because the trial count must mean *unique* work: a corpus that repeats an
+    expression would be scored once and cached, so the second occurrence would look
+    instantaneous and inflate throughput.
+    """
+    build_alpha, _ = GRAMMARS[grammar]
+    rng = np.random.default_rng(seed)
+    seen: dict[str, Expr] = {}
+    # Bounded, because a grammar and depth that cannot produce `size` distinct expressions
+    # must stop rather than spin. A short corpus is honest; a hang is not.
+    for _ in range(size * 50):
+        if len(seen) >= size:
+            break
+        expr = build_alpha(rng, max_depth=max_depth)
+        seen.setdefault(canonical(expr), expr)
+    return list(seen.values())
+
+
+def corpus_hash(exprs: list[Expr]) -> str:
+    """Content identity of a corpus, so two rows can *prove* they scored the same work.
+
+    Order-independent: the pool returns results out of order and batches may be split
+    differently at different widths, neither of which changes what was scored.
+    """
+    digest = hashlib.sha256()
+    for text in sorted(canonical(e) for e in exprs):
+        digest.update(text.encode())
+        digest.update(b"\n")
+    return digest.hexdigest()[:16]
 
 
 @dataclass
 class PoolScorer:
-    """Adapts `ParallelEvaluator` to the callable `random_search` expects.
+    """Adapts `ParallelEvaluator` to a callable returning fitnesses in batch order.
 
-    Two protocols meet here and they do not match. `random_search` calls
-    `evaluator(batch)` and wants a list of `Fitness` **in batch order**;
-    `ParallelEvaluator.score` is a *method* returning a **dict keyed by canonical text**,
-    and the instance is not callable at all. The original benchmark passed the evaluator
-    straight through, which could never have worked.
+    Two protocols meet here and they do not match: callers want a list of `Fitness` **in
+    batch order**, while `ParallelEvaluator.score` is a *method* returning a **dict keyed
+    by canonical text**, and the instance is not callable at all. The original benchmark
+    passed the evaluator straight through, which could never have worked.
 
-    One named adapter is harder to get wrong than the same assumption repeated at each
-    call site — and it is the natural place to accumulate the cost of scoring, which is
-    what the efficiency number is computed from.
+    One named adapter is harder to get wrong than the same assumption repeated at each call
+    site — and it is the natural place to accumulate the cost of scoring, which is what the
+    efficiency number is computed from.
     """
 
     evaluator: ParallelEvaluator
-    #: Summed across batches, not just the last one: `last_seconds` resets per call, and a
-    #: search large enough to matter runs several batches.
+    #: Summed across batches, not just the last: `last_seconds` resets per call.
     worker_seconds: float = field(default=0.0)
     wall_seconds: float = field(default=0.0)
 
@@ -76,32 +122,20 @@ class PoolScorer:
         self.worker_seconds += sum(self.evaluator.last_seconds)
         return [scored[canonical(expr)] for expr in batch]
 
+    def reset(self) -> None:
+        self.worker_seconds = self.wall_seconds = 0.0
+
     @property
     def efficiency(self) -> float:
         """Share of the pool that was busy: worker-seconds over available worker-seconds.
 
         One means every worker was occupied for the whole scoring window. This is the
-        number the build plan assumes is 0.75 and has never measured, and it is what
-        separates "this machine is too small" from "this generation is too small to fill
-        the machine".
+        number the cost model assumes is 0.75 and had never measured, and it separates
+        "this machine is too small" from "this batch is too small to fill the machine".
         """
         if self.wall_seconds <= 0:
             return float("nan")
         return self.worker_seconds / (self.wall_seconds * max(self.evaluator.processes, 1))
-
-
-def peak_rss_bytes() -> int:
-    """Peak resident memory of this process and its heaviest worker.
-
-    `RUSAGE_CHILDREN` reports the maximum of any single child rather than the sum, so this
-    understates a wide pool. It is still the honest figure available without adding a
-    dependency, and the per-worker number is what the sizing rule needs anyway.
-    """
-    scale = 1 if sys.platform == "darwin" else 1024  # macOS reports bytes, Linux kibibytes
-    return scale * (
-        resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        + resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-    )
 
 
 @dataclass(frozen=True)
@@ -111,8 +145,11 @@ class Row:
     workers: int
     trials: int
     seconds: float
-    peak_bytes: int
     efficiency: float
+    corpus: str = ""
+    memory: MemoryReport = field(default_factory=MemoryReport)
+    viable: int = 0
+    objective: str = "factor-residual"
 
     @property
     def per_second(self) -> float:
@@ -131,68 +168,103 @@ class Row:
         return (self.seconds_per_candidate * 10_000 / 3600) * rate
 
     def tsv(self) -> str:
+        gib = 1024**3
         return "\t".join(
             (
                 str(self.workers),
                 str(self.trials),
                 f"{self.seconds:.1f}",
                 f"{self.per_second:.2f}",
-                f"{self.peak_bytes / 1024**3:.1f}",
+                f"{self.memory.aggregate_peak / gib:.2f}" if self.memory.measured else "-",
+                f"{self.memory.worker_peak / gib:.2f}" if self.memory.measured else "-",
                 f"{self.efficiency:.2f}" if np.isfinite(self.efficiency) else "-",
+                self.corpus or "-",
             )
         )
+
+
+def factor_matrix(index: pd.DatetimeIndex) -> np.ndarray:
+    """Risk factors aligned to the scored dates, as production supplies them.
+
+    Fails rather than degrading: a benchmark that quietly scored raw IC because the factor
+    cache was missing would report a cheaper computation than the campaign it is sizing,
+    and nothing downstream would show the substitution.
+    """
+    from data.factors import align_factors, fetch_factors
+
+    aligned = align_factors(fetch_factors(), index)
+    values = aligned.to_numpy(dtype=float)
+    if not np.isfinite(values).any():
+        raise RuntimeError("factor data aligned to no usable rows; refresh the factor cache")
+    return values
 
 
 def measure(
     snapshot: Path,
     workers: int,
-    budget: int,
+    corpus_size: int,
     horizon: int = 5,
     seed: int = 0,
     train_fraction: float = 0.6,
     max_depth: int = 4,
+    factors: bool = True,
 ) -> Row:
-    """Score `budget` distinct candidates on `workers` processes and report the cost."""
+    """Score a deterministic corpus on `workers` processes and report what it cost."""
+    if workers < 1:
+        raise ValueError(f"workers must be at least 1, got {workers}")
+    if corpus_size < 1:
+        raise ValueError(f"corpus size must be at least 1, got {corpus_size}")
+
     context = load_context(snapshot)
     # Split exactly as `search/parallel.py:_init_worker` does — one fraction, take the
-    # first segment. Unpacking three segments here raised `ValueError` (one fraction
-    # yields two), and getting it merely *working* is not enough: the parent's forward
-    # returns and each worker's must be derived the same way or they score different
-    # targets, which no assertion in the benchmark would catch.
+    # first segment. Unpacking three raised `ValueError` (one fraction yields two), and
+    # merely working is not enough: the parent's forward returns and each worker's must be
+    # derived the same way or they score different targets, which nothing here would catch.
     train, *_ = split_context(context, train_fraction, purge=horizon)
-    fwd = forward_returns(train.panels["close"], horizon)
+    forward_returns(train.panels["close"], horizon)
 
-    with ParallelEvaluator(
-        snapshot,
-        horizon=horizon,
-        train_fraction=train_fraction,
-        processes=workers,
-    ) as evaluator:
+    fitness_kwargs: dict[str, object] = {}
+    objective = "raw-ic"
+    if factors:
+        fitness_kwargs["factors"] = factor_matrix(train.index)
+        objective = "factor-residual"
+
+    corpus = build_corpus(corpus_size, seed=seed, max_depth=max_depth)
+
+    with (
+        ParallelEvaluator(
+            snapshot,
+            horizon=horizon,
+            train_fraction=train_fraction,
+            processes=workers,
+            fitness_kwargs=fitness_kwargs,
+        ) as evaluator,
+        MemorySampler() as sampler,
+    ):
         scorer = PoolScorer(evaluator)
-        # Start the pool before the clock. Each worker loads its own copy of the panel on
-        # first use, and charging that to throughput would penalise wide pools for being
-        # wide — 8 workers pay the load 8 times, 64 pay it 64 times — which inverts the
-        # very comparison this script exists to make. Measured at W=1: 5.5 s/candidate
-        # with start-up included against ~2.3 without.
-        evaluator.score([parse("cs_rank(close)")] * workers)
-        scorer.worker_seconds = scorer.wall_seconds = 0.0
+        # Start the pool before the clock. Each worker loads its own panel copy on first
+        # use, and charging that to throughput penalises wide pools for being wide — 8
+        # workers pay it 8 times, 64 pay it 64 — inverting the comparison this exists to
+        # make. Measured at W=1: 5.5 s/candidate with start-up, 2.95 without.
+        scorer([parse("cs_rank(close)")] * workers)
+        scorer.reset()
+
         started = perf_counter()
-        result = random_search(
-            train,
-            fwd,
-            budget=budget,
-            seed=seed,
-            max_depth=max_depth,
-            evaluator=scorer,
-        )
+        viable = 0
+        for start in range(0, len(corpus), BATCH):
+            for fitness in scorer(corpus[start : start + BATCH]):
+                viable += bool(fitness.viable)
         elapsed = perf_counter() - started
 
     return Row(
         workers=workers,
-        trials=result.trials,
+        trials=len(corpus),
         seconds=elapsed,
-        peak_bytes=peak_rss_bytes(),
         efficiency=scorer.efficiency,
+        corpus=corpus_hash(corpus),
+        memory=sampler.report,
+        viable=viable,
+        objective=objective,
     )
 
 
@@ -203,31 +275,52 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--workers", type=int, required=True, help="pool width for this row")
     parser.add_argument(
-        "--budget-per-worker",
-        type=int,
-        default=DEFAULT_BUDGET_PER_WORKER,
-        help="distinct candidates per worker; row wall time is this times the per-candidate cost",
+        "--mode",
+        choices=("fixed", "capacity"),
+        default="fixed",
+        help=(
+            "fixed: identical hash-verified corpus at every width, for a scaling curve. "
+            "capacity: corpus scales with width for roughly constant wall time, for "
+            "candidates-per-hour."
+        ),
+    )
+    parser.add_argument("--corpus", type=int, default=DEFAULT_CORPUS, help="fixed-mode size")
+    parser.add_argument(
+        "--budget-per-worker", type=int, default=DEFAULT_BUDGET_PER_WORKER, help="capacity mode"
     )
     parser.add_argument("--snapshot", type=Path, default=None, help="defaults to the latest")
     parser.add_argument("--horizon", type=int, default=5)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument(
+        "--raw-ic",
+        action="store_true",
+        help="score raw IC instead of the factor residual production uses; a diagnostic",
+    )
+    parser.add_argument(
         "--rate", type=float, default=None, help="dollars per hour, to price 10k candidates"
     )
     args = parser.parse_args(argv)
 
-    snapshot = args.snapshot or latest_snapshot()
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
+    if args.rate is not None and args.rate < 0:
+        parser.error("--rate must not be negative")
+
+    size = args.corpus if args.mode == "fixed" else args.workers * args.budget_per_worker
     row = measure(
-        snapshot,
+        args.snapshot or latest_snapshot(),
         workers=args.workers,
-        budget=args.workers * args.budget_per_worker,
+        corpus_size=size,
         horizon=args.horizon,
         seed=args.seed,
+        factors=not args.raw_ic,
     )
     line = row.tsv()
     if args.rate is not None:
         line += f"\t{row.cost_per_10k(args.rate):.4f}"
     print(line)
+    print(f"# {row.memory.summary()}", file=sys.stderr)
+    print(f"# objective {row.objective}, {row.viable}/{row.trials} viable", file=sys.stderr)
 
 
 if __name__ == "__main__":

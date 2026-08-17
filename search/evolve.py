@@ -48,7 +48,16 @@ from .simplify import skeleton
 #: boolean connectives at 2.22% of nodes against 0.30%. "retry" is the previous
 #: behaviour, kept so old campaigns stay reproducible and so the change is a comparison
 #: rather than a replacement.
-GRAMMARS = {
+#: Typed so callers get a checked signature rather than `Any`. Without the annotation the
+#: tuple's members are unknown, so `build_alpha(rng, max_depth=...)` type-checks as calling
+#: a function of unknown type — in three separate modules — and a signature change here
+#: would be caught by none of them.
+GrammarPair = tuple[
+    Callable[..., Expr],
+    Callable[..., list[Expr]],
+]
+
+GRAMMARS: dict[str, GrammarPair] = {
     "productive": (productive_grammar.random_alpha, productive_grammar.initial_population),
     "retry": (retry_random_alpha, retry_initial_population),
 }
