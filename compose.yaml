@@ -50,7 +50,11 @@ services:
       # every application connection was rejected.
       DSL_ALPHA_DSN: postgresql://dslalpha@postgres/dsl_alpha
       DSL_ALPHA_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets: [postgres_password]
+      # Read by `library roles`, which provisions the dashboard's read-only role. The
+      # research service holds it only to *create* that role; the dashboard connects with
+      # it and has no access to the write credential above.
+      DSL_ALPHA_READER_PASSWORD_FILE: /run/secrets/dashboard_password
+    secrets: [postgres_password, dashboard_password]
     volumes:
       # Writable run state — checkpoints and the fitness cache — on its own volume with
       # nothing nested inside it. It used to be a volume at `data/cache` with the

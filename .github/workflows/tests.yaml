@@ -79,6 +79,16 @@ jobs:
           cache: pip
       - run: pip install --require-hashes -r requirements-lock.txt
       - run: pip-audit -r requirements-runtime.lock && pip-audit -r requirements-dashboard.lock
+      # Shell and Dockerfile linting. Both are release surfaces that no Python test
+      # reaches, and both have already shipped defects here: a stop command naming a
+      # container that never existed, and a hash check that could not verify anything.
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - run: shellcheck deploy/*.sh
+      - uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+
       - run: >-
           bandit -q -lll -r dsl data backtesting search validation ensemble
           library research dashboard deploy benchmarks

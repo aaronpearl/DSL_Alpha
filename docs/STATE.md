@@ -543,6 +543,38 @@ worker plus the parent was observed at **2.79 GiB against a 0.54 GiB context**, 
 3 GiB ceiling could not hold even a single-worker campaign; it is now 6 GiB, and the
 comment says to size it from a benchmark row rather than a guess.
 
+### The dashboard's read-only role now exists
+
+The dashboard's DSN named `dslalpha_reader` and **nothing created it**, so bringing up that
+service would have failed on a missing role. `library/least_privilege.sql` described a
+policy no code applied. Same shape as every other capability here that was written,
+documented, and never wired to a caller.
+
+`python -m library roles` provisions it, taking the password from the same mounted-secret
+mechanism `library.store` uses so no credential reaches a command line or `docker inspect`.
+Writing it surfaced a real defect immediately: PostgreSQL **rejects parameter placeholders
+in `CREATE ROLE`**, so the password must be a literal in the statement text — composed with
+`psycopg.sql.Literal`, because an f-string there would be an injection vector reachable
+from a file on disk.
+
+Asserted against a live server rather than by reading the SQL: the reader may `SELECT`, and
+is refused `INSERT`, `UPDATE`, `DELETE` and `CREATE TABLE`. That matters because the
+dashboard's route table exposing only GET and HEAD is a claim about code as written today,
+while a grant is enforced by the database whatever anyone adds later. `ALTER DEFAULT
+PRIVILEGES` is part of it: without that, a table added by a later migration is invisible to
+the dashboard, which then shows an empty campaign rather than an error — the most
+misleading failure available to a monitoring tool.
+
+**Deliberately not done: the full four-role split.** Separate migration-owner, writer,
+reader and backup roles is the textbook answer for a multi-tenant service. For a
+single-user research system it is three more credentials to provision, rotate and get
+wrong, against a threat model of one operator. The reader is the role that carries a real
+guarantee, so it is the one that exists.
+
+ShellCheck and Hadolint now run in CI. Both cover release surfaces no Python test reaches,
+and both have already shipped defects here — a stop command naming a container that never
+existed, and a hash check that could not verify anything.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,
