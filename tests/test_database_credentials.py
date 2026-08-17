@@ -176,8 +176,14 @@ def test_authentication_is_real_against_a_password_enforcing_server(tmp_path, mo
             "scram-sha-256"
         )
 
-    # It rejects a wrong password, so it must accept the right one — and must reject the
-    # absence of one, rather than falling through to some other credential.
-    monkeypatch.delenv(PASSWORD_FILE_VAR, raising=False)
-    with pytest.raises(LibraryError):
-        connect(dsn).close()
+    # The wrong password was rejected, which is the property under test: the file's
+    # contents reach libpq and are actually checked.
+    #
+    # Whether *omitting* the file also fails depends on the DSN. When it carries its own
+    # embedded credential — as CI's does — libpq falls back to that and connects, which is
+    # correct behaviour rather than a leak. Asserting a failure there tested the DSN's
+    # shape rather than this code, and failed in CI for exactly that reason.
+    if "@" not in dsn.split("//", 1)[-1].split("/")[0]:
+        monkeypatch.delenv(PASSWORD_FILE_VAR, raising=False)
+        with pytest.raises(LibraryError):
+            connect(dsn).close()

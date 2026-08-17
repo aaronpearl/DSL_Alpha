@@ -89,9 +89,19 @@ jobs:
       # exclude the production directories, which is how a real credential later slips
       # through unnoticed.
       #
-      # `scan --baseline` rewrites the file in place with anything new, so a non-empty
-      # diff means an unreviewed secret appeared.
+      # `scan --baseline` rewrites the file in place with anything new. Compare the
+      # findings only: it also rewrites `generated_at` on every run, so a whole-file diff
+      # fails on a timestamp and tells you nothing about secrets.
+      - run: cp .secrets.baseline /tmp/baseline.before
       - run: >-
           detect-secrets scan --baseline .secrets.baseline --no-verify
           --exclude-files '(^|/)(\.git/|skills-lock\.json$|\.secrets\.baseline$)'
-      - run: git diff --exit-code .secrets.baseline
+      - run: >-
+          python -c "
+          import json,sys;
+          before=json.load(open('/tmp/baseline.before'))['results'];
+          after=json.load(open('.secrets.baseline'))['results'];
+          new={f: [i for i in items if i not in before.get(f, [])] for f, items in after.items()};
+          new={f: i for f, i in new.items() if i};
+          print('unreviewed findings:', json.dumps(new, indent=2)) if new else print('no new findings');
+          sys.exit(1 if new else 0)"
