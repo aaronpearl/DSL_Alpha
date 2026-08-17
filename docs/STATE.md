@@ -522,6 +522,27 @@ measured here rather than a universal constant — it moves with feature count, 
 and objective — so `deploy/benchmark.py` reports aggregate and per-worker peaks directly,
 and a new machine should be sized from a measured row, not from the constant.
 
+### The checkpoint drill, completed
+
+An interrupted campaign was resumed in a container and **did not rescore anything**:
+
+```
+first run    gen 0 ... gen 1   best=+0.1498  tried=43   [killed]
+checkpoint   483 KB, owned by 10001: 43 cached scores, 24 population, generation 1
+resumed      gen 1             best=+0.1498  tried=43
+```
+
+It restarts at generation 1 rather than 0, carries the same 43 cached scores, and reports
+an identical best. That is the property a paid campaign depends on: an interruption costs
+the generation in flight, not the run.
+
+Two things the drill exposed on the way. `compose run` reuses an existing image, so the
+first attempt silently ran pre-change code — the log said `+1.8x transients` while the
+source said 6.5, which is worth knowing before trusting any container measurement. And one
+worker plus the parent was observed at **2.79 GiB against a 0.54 GiB context**, so the
+3 GiB ceiling could not hold even a single-worker campaign; it is now 6 GiB, and the
+comment says to size it from a benchmark row rather than a guess.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,

@@ -102,11 +102,15 @@ services:
     # mid-line and no traceback — the process is not asked, it is shot.
     #
     # `default_processes` reads this limit through the cgroup, so raising it is what
-    # widens the pool. Raise both together on a larger machine.
+    # widens the pool. Raise it on a larger machine — and size it from a measured
+    # benchmark row, not from a guess: one worker plus the parent was observed at
+    # **2.79 GiB** against a 0.54 GiB context, so a 3 GiB ceiling could not hold even a
+    # single-worker campaign. Budget roughly 6.5x the context per worker until a row on
+    # the target machine says otherwise.
     deploy:
       resources:
         limits:
-          memory: 3G
+          memory: 6G
 
   # An official campaign runs here, not through `compose run --rm`.
   #
