@@ -131,7 +131,7 @@ def perturb_panels(
         log_shock = shock * scale * 0.5
         # In logs, so volume cannot go negative however large the shock.
         out["volume"] = (
-            (np.log1p(volume.clip(lower=0.0)) + log_shock).pipe(np.expm1).clip(lower=0.0)
+            (np.log1p(volume.clip(lower=0.0)) + log_shock).pipe(np.expm1).clip(lower=0.0)  # type: ignore[attr-defined]
         )
 
     # Restore bar ordering. Scaling by a common ratio preserves it, but the volume and
@@ -160,7 +160,7 @@ def _rank_fidelity(original: pd.DataFrame, perturbed: pd.DataFrame) -> float:
     centred_b = b.sub(b.mean(axis=1), axis=0)
     numerator = (centred_a * centred_b).sum(axis=1)
     denominator = np.sqrt((centred_a**2).sum(axis=1) * (centred_b**2).sum(axis=1))
-    rho = (numerator / denominator.replace(0.0, np.nan)).where(valid)
+    rho = (numerator / denominator.replace(0.0, np.nan)).where(valid)  # type: ignore[attr-defined]
     return float(rho.mean())
 
 

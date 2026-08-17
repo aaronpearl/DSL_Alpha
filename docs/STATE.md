@@ -325,14 +325,27 @@ setuptools discovery and in mypy, which raised the checked file count from 81 to
 Two documented claims turned out to be false, both found by running the check rather than
 reading the document:
 
-- `DEFECT`: **"Strict mypy passes all 70 production source files."** It does not. Before any
-  change here, the original eight packages produced **26 errors in 11 files**. Annotating
-  `GRAMMARS` in `search/evolve.py` cleared two — the tuple's members were untyped, so
-  `build_alpha(...)` type-checked as calling a function of unknown type in three separate
-  modules, and a signature change would have been caught by none of them. **24 remain** in
-  `dsl`, `backtesting`, `search`, `validation`, `ensemble`, `library` and `research`. The
-  three newly-included packages are clean. Making the rest green is real work and is not
-  yet done; the claim should not be repeated until it is.
+- `DEFECT`, **now fixed**: **"Strict mypy passes all 70 production source files"** was
+  untrue. Before any change here the original eight packages produced **26 errors in 11
+  files**. It now passes across **100 source files**, the release surfaces included, and
+  the claim is true for the first time.
+
+  Four were real rather than stub friction. `GRAMMARS` was an untyped tuple, so
+  `build_alpha(...)` type-checked as calling a function of unknown type in **three separate
+  modules** — a signature change there would have been caught by none of them.
+  `dsl/expr.py` rebound a loop variable that an earlier comprehension had narrowed to `Op`,
+  so two loops in one function disagreed about what a child is. `research.strategy.assess`
+  was annotated `-> tuple[object, dict]`, which made every attribute access on the Tier 2
+  verdict unchecked — `.summary`, `.accepted` and `.notes` were all unverified in the CLI
+  that prints them. And `configuration_returns` built its equal-weight stream with `sum()`,
+  whose implicit `start=0` hands `net()` the integer zero when the pool is empty; the
+  caller guards pool size, but a defence resting on a caller's guard is one refactor from
+  being none.
+
+  Twelve narrow ignores remain, each scoped to one error code on one line, all pandas or
+  numpy stub friction — the stubs type `np.ceil(frame)` as an ndarray and lose the
+  DataFrame. With `warn_unused_ignores` on they fail the build once the stubs improve, so
+  they expire rather than accumulate. A blanket module exclusion would not.
 - The coverage gate is **85**, not the 90 the blueprint proposed. 90 remains the target;
   jumping straight to it rewards filler tests over invariants.
 

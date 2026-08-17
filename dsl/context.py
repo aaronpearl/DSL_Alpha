@@ -127,7 +127,7 @@ class Context:
         partitions dates — folds, blocks, coverage counts — should use this instead, or
         it will hand part of its sample to rows that are structurally NaN.
         """
-        return cast(pd.DatetimeIndex, self.index[self.warmup :])
+        return self.index[self.warmup :]
 
     @property
     def columns(self) -> pd.Index:

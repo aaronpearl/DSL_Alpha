@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -58,7 +59,7 @@ def random_search(
     seed: int = 0,
     keep_best: int = 60,
     grammar: str = DEFAULT_GRAMMAR,
-    fitness_kwargs: dict | None = None,
+    fitness_kwargs: dict[str, Any] | None = None,
     evaluator: Callable[[list[Expr]], list[Fitness]] | None = None,
     report_every: int = 0,
 ) -> RandomSearchResult:
@@ -78,7 +79,7 @@ def random_search(
     seen: set[str] = set()
     scored: list[Individual] = []
     duplicates = rejected = 0
-    rows: list[dict] = []
+    rows: list[dict[str, object]] = []
 
     # Proposals are drawn in batches so a parallel evaluator has something to parallelise
     # over. The batch is only a scheduling detail: no candidate influences another.

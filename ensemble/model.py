@@ -179,7 +179,7 @@ def daily_ic(
         grouped = frame.reset_index().groupby(keys, observed=True)
     else:
         frame.index.name = "date"
-        grouped = frame.reset_index().groupby("date", observed=True)
+        grouped = frame.reset_index().groupby("date", observed=True)  # type: ignore[assignment]
 
     rows = []
     for _, block in grouped:
@@ -193,7 +193,7 @@ def daily_ic(
 
     per_group = pd.DataFrame(rows, columns=["date", "rho", "n"])
     # Weighted within a date by group size, then every date counts once.
-    by_date = per_group.groupby("date").apply(
+    by_date = per_group.groupby("date").apply(  # type: ignore[call-overload]
         lambda g: float(np.average(g["rho"], weights=g["n"])), include_groups=False
     )
     return float(by_date.mean())

@@ -59,6 +59,12 @@ warn_unused_ignores = true
 warn_unreachable = true
 show_error_codes = true
 
+# Twelve narrow `# type: ignore[...]` comments remain in the tree, all of them pandas or
+# numpy stub friction rather than defects: the stubs type `np.ceil(frame)` as an ndarray
+# and lose the DataFrame, and several pandas overloads do not admit numpy scalar index
+# types that work at runtime. Each is scoped to a single error code on a single line, and
+# `warn_unused_ignores` below means they fail the build once the stubs improve — so they
+# expire rather than accumulate. A blanket module exclusion would not.
 [[tool.mypy.overrides]]
 module = ["psycopg.*", "pyarrow.*", "sklearn.*", "scipy.*", "lightgbm.*"]
 ignore_missing_imports = true

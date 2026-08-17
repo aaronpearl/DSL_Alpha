@@ -135,7 +135,7 @@ def leaver_last_bars(close: pd.DataFrame, membership: pd.DataFrame) -> pd.DataFr
         traded = close[ticker].dropna()
         if traded.empty:
             continue
-        removal = pd.Timestamp(row.end_date)
+        removal = pd.Timestamp(row.end_date)  # type: ignore[arg-type]
         last_bar = pd.Timestamp(traded.index[-1])
         # Sessions, not calendar days: a two-day gap over a weekend is not a delay.
         after = int(((index > removal) & (index <= last_bar)).sum())
@@ -178,11 +178,11 @@ def _trimmed_context(ctx: Context, leavers: pd.DataFrame, window: int) -> Contex
     for row in leavers.itertuples():
         if row.ticker not in panels["close"].columns:
             continue
-        removal = pd.Timestamp(row.removal)
+        removal = pd.Timestamp(row.removal)  # type: ignore[arg-type]
         position = int(index.searchsorted(removal))
         lo = max(0, position - window)
         for frame in panels.values():
-            frame.iloc[lo : position + 1, frame.columns.get_loc(row.ticker)] = np.nan
+            frame.iloc[lo : position + 1, frame.columns.get_loc(row.ticker)] = np.nan  # type: ignore[index]
     return Context(
         panels=panels,
         market=dict(ctx.market),

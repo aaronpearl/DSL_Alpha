@@ -45,7 +45,7 @@ def _cagr(returns: pd.Series) -> float:
     """
     if returns.empty:
         return float("nan")
-    growth = float((1.0 + returns).prod())
+    growth = float((1.0 + returns).prod())  # type: ignore[arg-type]
     if growth <= 0:
         return float("nan")
     return float(growth ** (TRADING_DAYS / len(returns)) - 1.0)

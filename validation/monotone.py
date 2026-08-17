@@ -112,7 +112,7 @@ def within_sector_buckets(
         # values as buckets before any bucketing means anything.
         distinct = inside.nunique(axis=1)
         usable = (counts >= n_quantiles * min_names) & (distinct >= n_quantiles)
-        labels = labels.where(~mask, binned.where(usable, np.nan))
+        labels = labels.where(~mask, binned.where(usable, np.nan))  # type: ignore[attr-defined]
     return labels
 
 
@@ -181,7 +181,7 @@ def assess_monotonicity(
         spread_tstat=newey_west_tstat(spread, lags=5),
         spread_lower=lower,
         spread_upper=upper,
-        bucket_means={int(q): float(v) for q, v in means.items()},
+        bucket_means={int(q): float(v) for q, v in means.items()},  # type: ignore[call-overload]
         bucket_counts=counts,
         n_dates=len(usable),
         reason="" if status is GateStatus.PASS else "ordering or spread interval failed",

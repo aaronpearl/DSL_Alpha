@@ -36,6 +36,9 @@ earned its complexity.
 from __future__ import annotations
 
 import argparse
+import functools
+import operator
+from typing import Any
 
 import pandas as pd
 
@@ -44,9 +47,9 @@ from backtesting.costs import CostModel
 from data.panels import UNIVERSE_PROVENANCE
 from dsl import Context, parse
 from ensemble import fit_ensemble, forecast
-from library.store import accepted_alphas, connect, require_current_schema
+from library.store import Connection, accepted_alphas, connect, require_current_schema
 from search import split_context
-from validation.strategy import Tier2Thresholds, assess_strategy
+from validation.strategy import StrategyVerdict, Tier2Thresholds, assess_strategy
 
 #: Smallest pool worth combining. Below this the "ensemble" is a rename of one alpha and
 #: Tier 2 would be answering the per-alpha question it exists to avoid.
@@ -58,7 +61,7 @@ def _segment(full: Context, name: str) -> Context:
     return {"train": train, "validation": validation, "holdout": holdout}[name]
 
 
-def build_signals(conn, ctx: Context, limit: int) -> dict[str, pd.DataFrame]:
+def build_signals(conn: Connection, ctx: Context, limit: int) -> dict[str, pd.DataFrame]:
     """Evaluate every accepted alpha on `ctx`, keyed by hash."""
     from dsl import evaluate_alpha
 
@@ -94,7 +97,14 @@ def configuration_returns(
         ).returns
 
     streams: dict[str, pd.Series] = {"ensemble": net(combined)}
-    equal = sum(s.fillna(0.0) for s in signals.values()) / max(len(signals), 1)
+    # Summed explicitly rather than with `sum()`, whose implicit `start=0` makes an empty
+    # pool produce the integer zero — which `net` would then be handed as a signal. The
+    # caller guards pool size, so this is defensive, but a defence that depends on a
+    # caller's guard is one refactor away from being none.
+    filled = [s.fillna(0.0) for s in signals.values()]
+    if not filled:
+        raise ValueError("cannot build an equal-weight stream from an empty pool")
+    equal = functools.reduce(operator.add, filled) / len(filled)
     streams["equal_weight"] = net(equal)
     for name, signal in list(signals.items())[:8]:
         streams[f"single:{name}"] = net(signal)
@@ -104,14 +114,14 @@ def configuration_returns(
 
 
 def assess(
-    conn,
+    conn: Connection,
     full: Context,
     segment: str = "validation",
     limit: int = 50,
     horizon: int = 5,
     require_hlz: bool = False,
     seed: int = 0,
-) -> tuple[object, dict]:
+) -> tuple[StrategyVerdict, dict[str, Any]]:
     """Run the whole Tier 2 chain and return `(verdict, evidence)`."""
     ctx = _segment(full, segment)
     signals = build_signals(conn, ctx, limit)

@@ -396,11 +396,11 @@ def reversal_candidates(close: pd.DataFrame, max_move: float = MAX_DAILY_MOVE) -
         flagged = suspect[ticker]
         for position in np.flatnonzero(flagged.to_numpy()):
             # The reversal is visible one session later; that is when this is knowable.
-            known = index[position + 1] if position + 1 < len(index) else pd.NaT
+            known = index[position + 1] if position + 1 < len(index) else pd.NaT  # type: ignore[call-overload]
             rows.append(
                 {
                     "ticker": str(ticker),
-                    "date": index[position],
+                    "date": index[position],  # type: ignore[call-overload]
                     "known_at": known,
                     "move": float(returns[ticker].iloc[position]),
                     "reason": "spike_reversed_next_session",

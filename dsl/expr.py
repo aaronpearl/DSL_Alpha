@@ -115,10 +115,13 @@ class Op:
                         "one signal has one spelling"
                     )
 
-        for child in self.children:
-            if isinstance(child, Op) and (self.name, child.name) in REDUNDANT_NESTS:
+        # Named apart from the `child` bound above, which the comprehension narrowed to
+        # `Op`. Reusing the name here rebinds it to the wider `Expr`, so the two loops
+        # disagreed about what a child is and the checker could not follow either.
+        for argument in self.children:
+            if isinstance(argument, Op) and (self.name, argument.name) in REDUNDANT_NESTS:
                 raise TypeError_(
-                    f"{self.name} of {child.name} re-normalises an already normalised "
+                    f"{self.name} of {argument.name} re-normalises an already normalised "
                     "series: the result is the inner form under a slightly different "
                     "window, which costs a node and buys only in-sample fit"
                 )
