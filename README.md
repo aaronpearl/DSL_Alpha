@@ -102,7 +102,7 @@ and the parser reads them from it, so the two cannot drift.
 The run prints its memory plan before starting, e.g. `4 workers x 0.58 GB (+1.8x
 transients) + parent = ~4.8 GB of 11.9 GB free`, and re-checks free memory between
 generations: below 1.5 GB it stops the cycle cleanly rather than swapping the machine.
-Progress also goes to `data/cache/logs/<name>.log` with timestamps and levels.
+Progress also goes to `logs/<name>.log` with timestamps and levels.
 
 A cycle ends early once it stops learning. The working population is discarded and a fresh
 one generated, while the hall of fame persists to the library — that's how the search
@@ -320,7 +320,7 @@ See [docs/OPERATIONS.md](docs/OPERATIONS.md) for migration, recovery, and rollba
 | `data/cache/tiingo/` | Raw downloaded price history (gitignored) |
 | `data/cache/panels/<date>/` | Pinned panel snapshots the search scores against |
 | `data/state/research/` | Run checkpoints, one per `--name` |
-| `data/cache/logs/` | Research run logs, one per `--name`, with timestamps and levels |
+| `logs/` | Research run logs, one per `--name`, with timestamps and levels |
 | `data/reference/thresholds.json` | Calibrated acceptance thresholds, with the null and date each came from |
 | PostgreSQL `dsl_alpha` | Alpha library: expressions, metrics, verdicts, run history |
 

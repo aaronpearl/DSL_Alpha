@@ -18,7 +18,7 @@ from .repository import Repository
 
 #: A role with no write privilege. Read-only by grant, not by convention.
 READONLY_DSN = os.environ.get("DSL_ALPHA_READONLY_DSN")
-EVENT_LOG = Path(os.environ.get("DSL_ALPHA_EVENT_LOG", "data/cache/logs/events.jsonl"))
+EVENT_LOG = Path(os.environ.get("DSL_ALPHA_EVENT_LOG", "logs/events.jsonl"))
 
 
 def _repository() -> Repository | None:

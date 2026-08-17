@@ -28,7 +28,7 @@ services:
         limits:
           memory: 4G
 
-  research:
+  research: &research-service
     build:
       context: .
       # Explicit, and load-bearing. Without it Compose builds the *last* stage in the
@@ -95,6 +95,43 @@ services:
     init: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+    # An explicit ceiling, so an oversized pool is a clean cgroup kill of *this* container
+    # rather than the kernel picking a victim across the whole machine. Measured without
+    # it: the campaign sized three workers against the VM's free memory while PostgreSQL
+    # grew into the same 8 GB, and came back `OOMKilled: true` with the log stopping
+    # mid-line and no traceback — the process is not asked, it is shot.
+    #
+    # `default_processes` reads this limit through the cgroup, so raising it is what
+    # widens the pool. Raise both together on a larger machine.
+    deploy:
+      resources:
+        limits:
+          memory: 3G
+
+  # An official campaign runs here, not through `compose run --rm`.
+  #
+  # `run --rm` creates a container named `<project>-research-run-<random>` and deletes it
+  # on exit — so the documented `docker stop dsl-alpha-research` referred to something that
+  # never existed, there was no stable handle to send SIGTERM to, and the exit state and
+  # logs vanished with the container. A campaign you cannot stop cleanly is one that loses
+  # the generation in flight, and possibly the checkpoint that would have resumed it.
+  #
+  # Composed from a YAML anchor rather than `extends`, which merges list fields — the
+  # campaign inherited the `research` profile and would have started alongside it.
+  #
+  #   start:   docker compose --profile campaign up -d campaign
+  #   status:  docker compose --profile campaign ps
+  #   logs:    docker compose --profile campaign logs -f campaign
+  #   stop:    docker stop --time 120 dsl-alpha-campaign
+  #   resume:  docker compose --profile campaign up -d campaign
+  campaign:
+    <<: *research-service
+    container_name: dsl-alpha-campaign
+    profiles: ["campaign"]
+    # Never `unless-stopped`: a campaign that restarted itself after a crash would rescore
+    # from its last checkpoint unattended and bill for it. Restarting is a decision.
+    restart: "no"
+    command: ["research", "--events"]
 
   dashboard:
     build:

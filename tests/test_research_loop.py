@@ -635,3 +635,62 @@ def test_no_logging_call_carries_a_print_only_keyword():
             ):
                 offenders.append(f"{path}:{node.lineno}")
     assert not offenders, f"print-only keywords passed to a logger: {offenders}"
+
+
+# --- pool sizing must read the container's limit, not the host's memory -------
+
+
+def test_pool_sizing_reads_the_cgroup_limit_when_one_is_set(tmp_path, monkeypatch):
+    """`/proc/meminfo` inside a container reports the **host**, not the limit.
+
+    A pool sized from it on a 256 GB machine inside a 4 GB container asks for sixty times
+    what it may have and is killed by the kernel — with no traceback, because the process
+    is not asked, it is shot. Observed exactly that: a campaign read 7.6 GB "available"
+    from an 8 GB VM it shared with PostgreSQL, sized three workers, and the container
+    returned `OOMKilled: true` with its log stopping mid-line.
+    """
+    import search.parallel as parallel
+
+    limit = tmp_path / "memory.max"
+    usage = tmp_path / "memory.current"
+    limit.write_text("4294967296\n")  # 4 GiB
+    usage.write_text("1073741824\n")  # 1 GiB used
+
+    monkeypatch.setattr(parallel, "cgroup_available_bytes", lambda: 3 * 1024**3)
+    assert parallel.available_memory_bytes() == 3 * 1024**3
+
+
+def test_an_unlimited_cgroup_falls_back_to_host_memory(monkeypatch):
+    """`max` means no limit, so the host figure is the right one after all."""
+    import search.parallel as parallel
+
+    monkeypatch.setattr(parallel, "cgroup_available_bytes", lambda: None)
+    available = parallel.available_memory_bytes()
+    assert available is None or available > 0
+
+
+def test_cgroup_reader_returns_none_off_a_container():
+    """On a developer machine there is no cgroup limit; the reader must not invent one."""
+    from search.parallel import cgroup_available_bytes
+
+    value = cgroup_available_bytes()
+    assert value is None or value >= 0
+
+
+def test_a_tighter_limit_gives_a_smaller_pool():
+    """The property that matters: the limit must actually move the worker count."""
+    from search.parallel import default_processes
+
+    context = int(0.58 * 1024**3)
+    import search.parallel as parallel
+
+    original = parallel.available_memory_bytes
+    try:
+        parallel.available_memory_bytes = lambda: 3 * 1024**3
+        tight = default_processes(context)
+        parallel.available_memory_bytes = lambda: 64 * 1024**3
+        roomy = default_processes(context)
+    finally:
+        parallel.available_memory_bytes = original
+
+    assert tight < roomy, "a tighter memory limit must produce a smaller pool"

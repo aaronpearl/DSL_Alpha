@@ -32,10 +32,10 @@ from typing import Any
 
 import numpy as np
 
-from data.paths import CACHE_DIR
+from data.paths import LOG_DIR
 
 #: Where `research/__main__.py` points the sink by default.
-DEFAULT_EVENT_LOG = CACHE_DIR / "logs" / "events.jsonl"
+DEFAULT_EVENT_LOG = LOG_DIR / "events.jsonl"
 
 
 @dataclass(frozen=True)

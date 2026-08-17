@@ -45,10 +45,20 @@ _DAILY_FORWARD: pd.DataFrame | None = None
 #: spare right now.
 MEMORY_BUDGET = 0.60
 
-#: Each worker needs more than one context. Evaluating a tree allocates an intermediate
-#: panel per node, and pandas does not return that memory to the OS promptly. Measured
-#: against steady-state RSS this multiplier is conservative.
-TRANSIENT_FACTOR = 1.8
+#: Each worker needs several contexts' worth of memory. Evaluating a tree allocates an
+#: intermediate panel per node, factor-residual scoring adds a daily forward panel and the
+#: regression arrays, and pandas does not return that memory to the OS promptly.
+#:
+#: This was 1.8 and described as "conservative". It is not: `deploy/memory.py` sampled a
+#: **3.52 GiB worst worker against a 0.54 GiB context** — a factor near 6.5. The old value
+#: was wrong in the dangerous direction, and it showed: a campaign limited to 3 GiB sized
+#: one worker, projected 1.6 GiB, and was `OOMKilled` anyway.
+#:
+#: 6.5 is what has been measured here, not a universal constant — it moves with feature
+#: count, panel length and objective. `deploy/benchmark.py` now reports aggregate and
+#: per-worker peaks directly, so **size a new machine from a measured row rather than from
+#: this number**. It exists so an unmeasured default fails safe rather than fatally.
+TRANSIENT_FACTOR = 6.5
 
 
 def total_memory_bytes() -> int | None:
@@ -59,15 +69,58 @@ def total_memory_bytes() -> int | None:
         return None
 
 
+def cgroup_available_bytes() -> int | None:
+    """Memory this container may still use, or None when it is not limited.
+
+    `/proc/meminfo` inside a container reports the **host's** memory, not the container's
+    limit. A pool sized from it on a 256 GB machine inside a 4 GB container asks for
+    sixty times what it may have and is killed by the kernel — with no Python traceback,
+    because the process is not asked, it is shot. Measured here as exactly that: the
+    campaign read 7.6 GB "available" from an 8 GB VM it shared with PostgreSQL, sized
+    three workers, and the container came back `OOMKilled: true` with the log simply
+    stopping mid-line.
+
+    Reads cgroup v2 first, then v1. `max` means unlimited, in which case the host figure
+    is the right one to use after all.
+    """
+    for limit_path, usage_path in (
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+        (
+            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+            "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+        ),
+    ):
+        try:
+            with open(limit_path) as handle:
+                raw = handle.read().strip()
+            if raw == "max":
+                return None
+            limit = int(raw)
+            # cgroup v1 reports a sentinel near 2^63 rather than a word when unlimited.
+            if limit >= 1 << 62:
+                return None
+            with open(usage_path) as handle:
+                used = int(handle.read().strip())
+        except (OSError, ValueError):
+            continue
+        return max(limit - used, 0)
+    return None
+
+
 def available_memory_bytes() -> int | None:
     """Memory that is actually free right now, not the size of the machine.
 
     Budgeting against total RAM is what made an earlier attempt at this useless: the
     machine had 19 GB and 9 GB free, and a pool sized against 19 GB swapped the moment
-    it started. Reads `MemAvailable` on Linux and `vm_stat` on macOS; falls back to
+    it started. Reads the cgroup limit first — inside a container that is the only figure
+    that binds — then `MemAvailable` on Linux and `vm_stat` on macOS; falls back to
     total, which is better than nothing but is why the caller should still be able to
     override.
     """
+    limited = cgroup_available_bytes()
+    if limited is not None:
+        return limited
+
     try:
         with open("/proc/meminfo") as handle:
             for line in handle:

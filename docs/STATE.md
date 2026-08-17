@@ -477,6 +477,51 @@ the dashboard, and long-syntax binds with `create_host_path: false` throughout �
 form silently creates a missing host directory, turning a forgotten `rsync` into an empty
 read-only mount and a confusing failure much later.
 
+## 2026-08-17 running a campaign in a container changed the machine sizing
+
+Three faults, each found by starting an actual campaign rather than reasoning about one.
+
+**The documented stop command named a container that never existed.** `compose run --rm`
+creates `<project>-research-run-<random>` and deletes it on exit, so `docker stop
+dsl-alpha-research` had nothing to signal, and exit state and logs vanished with the
+container. There is now a `campaign` service with `container_name: dsl-alpha-campaign`,
+composed from a YAML anchor rather than `extends` — which merges list fields, so the
+campaign had silently inherited the `research` profile and would have started alongside
+it. `restart: "no"` is deliberate: a campaign that restarted itself after a crash would
+rescore from its last checkpoint unattended and bill for it.
+
+**Logs were written inside the read-only inputs.** `LOG_DIR` was `cache/logs`, so the
+containerised campaign died on its first line with `Read-only file system` — while Compose
+mounted a log volume at a path no code wrote to. Logs now live at the repository root,
+outside both the inputs and the state volume, so the dashboard can be given the logs alone
+without also being handed the checkpoints.
+
+**The pool sized itself from the host's memory, not the container's limit.** `/proc/meminfo`
+inside a container reports the machine, not the cgroup, so a pool sized from it on a large
+box inside a small container asks for far more than it may have and is killed without a
+traceback — the process is not asked, it is shot. Observed as exactly that: `OOMKilled:
+true`, log stopping mid-line. `available_memory_bytes` now reads cgroup v2 then v1 and
+falls back to the host figure only when genuinely unlimited.
+
+**And then the corrected sizing was still killed, which exposed the more important error.**
+`TRANSIENT_FACTOR` was 1.8 and described in its own comment as conservative. It is not:
+`deploy/memory.py` had already sampled a **3.52 GiB worst worker against a 0.54 GiB
+context**, a factor near **6.5**. A campaign limited to 3 GiB sized one worker, projected
+1.6 GiB, and was killed anyway.
+
+This changes the hardware advice materially, and in the expensive direction:
+
+| machine | workers memory allows, measured | what the 1.8 factor claimed |
+|---|---:|---:|
+| 256 GiB / 64 cores | **43** | 157 |
+| 96 GiB / 48 cores | **16** | 58 |
+
+So a 64-core box is **memory-bound at roughly 43 workers**, not core-bound at 64, and the
+earlier "~1 GiB per worker" guidance was wrong by more than 3x. 6.5 is what has been
+measured here rather than a universal constant — it moves with feature count, panel length
+and objective — so `deploy/benchmark.py` reports aggregate and per-worker peaks directly,
+and a new machine should be sized from a measured row, not from the constant.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,
