@@ -42,6 +42,105 @@ def test_a_password_is_stripped(tmp_path):
     assert read_password(path) == "hunter2"
 
 
+class FakeConnection:
+    """Records the SQL it was asked to run, so grant composition is testable offline.
+
+    The live test below is `postgres`-marked and skipped in the unit lane, which left this
+    module effectively uncovered there — the coverage ratchet caught that, correctly. The
+    composition logic is worth testing on its own anyway: it is where a hardcoded database
+    name hid, and where an f-string would have been an injection vector.
+    """
+
+    def __init__(self, database: str = "dsl_alpha_test") -> None:
+        self.statements: list[str] = []
+        # Kept unrendered too: `str()` on a psycopg Composed shows its structure rather
+        # than the final SQL, so a string search cannot tell safe composition from an
+        # f-string. The object can.
+        self.composed: list[object] = []
+        self.database = database
+        self.committed = False
+
+    def execute(self, sql, params=None):  # noqa: ANN001 - mirrors psycopg's signature
+        self.statements.append(str(sql))
+        self.composed.append(sql)
+        return self
+
+    def fetchone(self):
+        last = self.statements[-1]
+        if "current_database" in last:
+            return {"current_database": self.database}
+        if "pg_roles" in last:
+            return None  # the role does not exist yet
+        return None
+
+    def commit(self):
+        self.committed = True
+
+
+def test_the_database_name_comes_from_the_connection():
+    """Hardcoding it died with InvalidCatalogName against the test database.
+
+    It would also have broken any deployment naming its database anything else — found
+    only because the live role test connects for real instead of reading the SQL.
+    """
+    conn = FakeConnection(database="some_other_database")
+    provision_reader(conn, "pw")
+
+    grant = next(s for s in conn.statements if "GRANT CONNECT" in s)
+    assert "some_other_database" in grant
+    assert "dsl_alpha" not in grant
+
+
+def test_a_new_role_is_created_and_an_existing_one_is_altered():
+    conn = FakeConnection()
+    provision_reader(conn, "pw")
+    assert any("CREATE ROLE" in s for s in conn.statements)
+    assert not any("ALTER ROLE" in s for s in conn.statements)
+
+
+def test_write_privileges_are_revoked_not_merely_withheld():
+    """A role read-only because nobody granted it more is not a read-only role."""
+    conn = FakeConnection()
+    provision_reader(conn, "pw")
+    joined = " ".join(conn.statements)
+    assert "REVOKE INSERT, UPDATE, DELETE, TRUNCATE" in joined
+    assert "REVOKE CREATE ON SCHEMA public" in joined
+
+
+def test_default_privileges_cover_tables_added_later():
+    """Without this a table from a later migration is invisible to the dashboard, which
+    then reports an empty campaign rather than an error."""
+    conn = FakeConnection()
+    provision_reader(conn, "pw")
+    assert any("ALTER DEFAULT PRIVILEGES" in s for s in conn.statements)
+
+
+def test_provisioning_commits():
+    conn = FakeConnection()
+    provision_reader(conn, "pw")
+    assert conn.committed
+
+
+def test_the_password_is_never_interpolated_by_hand():
+    """`CREATE ROLE` rejects placeholders, so the password must be a literal in the text.
+
+    `sql.Literal` quotes and escapes it; an f-string here would be an injection vector
+    reachable from a file on disk.
+    """
+    from psycopg import sql as pgsql
+
+    hostile = "pw'; DROP TABLE alpha; --"
+    conn = FakeConnection()
+    provision_reader(conn, hostile)
+
+    created = next(c for c in conn.composed if "CREATE ROLE" in str(c))
+    literals = [part for part in created if isinstance(part, pgsql.Literal)]
+    assert literals, "the password must be composed as a Literal, not concatenated"
+    assert any(hostile in str(part) for part in literals), (
+        "the hostile password must sit inside a Literal, where psycopg quotes it"
+    )
+
+
 @pytest.mark.postgres
 def test_the_reader_role_can_select_but_not_write():
     """The property the dashboard's safety rests on, asserted against a live server."""

@@ -61,8 +61,17 @@ def provision_reader(conn: Connection, password: str) -> None:
     else:
         conn.execute(sql.SQL("CREATE ROLE {} LOGIN NOINHERIT PASSWORD {}").format(role, secret))
 
+    # The database name comes from the connection, never a literal. Hardcoding
+    # `dsl_alpha` meant this died with `InvalidCatalogName` against the test database and
+    # would have broken any deployment that names its database anything else — found only
+    # because the role test connects for real instead of reading the SQL.
+    row = conn.execute("SELECT current_database()").fetchone()
+    if row is None:
+        raise LibraryError("could not determine the current database")
+    database = sql.Identifier(str(row["current_database"]))
+    conn.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(database, role))
+
     for statement in (
-        "GRANT CONNECT ON DATABASE dsl_alpha TO {}",
         "GRANT USAGE ON SCHEMA public TO {}",
         "GRANT SELECT ON ALL TABLES IN SCHEMA public TO {}",
         "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO {}",

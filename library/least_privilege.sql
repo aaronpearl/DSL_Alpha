@@ -1,4 +1,6 @@
 -- Run as the database owner after replacing the role name if desired.
+-- The database name below assumes `dsl_alpha`; `python -m library roles` reads it from
+-- the connection instead, which is why that command is the one to use in deployment.
 -- Migrations are deliberately not granted: use a separate owner DSN for `library migrate`.
 CREATE ROLE dsl_alpha_app LOGIN NOINHERIT;
 GRANT CONNECT ON DATABASE dsl_alpha TO dsl_alpha_app;
