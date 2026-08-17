@@ -108,8 +108,32 @@ def test_a_sort_column_outside_the_allowlist_is_refused():
 
 
 @pytest.mark.parametrize("column", sorted(SORTABLE))
-def test_allowlisted_columns_pass(column):
-    assert check_sort(column) == column
+def test_every_allowlisted_column_maps_to_a_qualified_expression(column):
+    """The allowlist was a set of bare names interpolated as `s.{name}`.
+
+    Three of the eight did not exist in the queried relation — `complexity` and
+    `created_at` belong to `alpha`, and the out-of-sample columns live on `verdict`, which
+    the query does not join — so sorting by them raised a SQL error rather than sorting.
+    The allowlist, meant to be the safety property, is what made that invisible: every
+    name in it looked approved.
+    """
+    expression = check_sort(column)
+    alias, _, _ = expression.partition(".")
+    assert alias in {"s", "a"}, f"{column} maps to {expression!r}, which names no alias"
+
+
+def test_every_sortable_column_exists_in_the_query_it_sorts():
+    """Derived from the SQL, so the two cannot drift apart again."""
+    import inspect
+
+    from dashboard.repository import Repository
+
+    source = inspect.getsource(Repository.alphas)
+    selected = source[source.index("SELECT") : source.index("FROM")]
+    for column, expression in SORTABLE.items():
+        assert expression in selected, (
+            f"sort key {column!r} maps to {expression!r}, which the query does not select"
+        )
 
 
 def test_the_api_refuses_a_bad_sort_without_echoing_it(client):
@@ -122,6 +146,48 @@ def test_the_api_refuses_a_bad_sort_without_echoing_it(client):
 def test_the_api_enforces_the_maximum_page_size(client):
     api, _ = client
     assert api.get("/api/v1/alphas", params={"limit": MAX_LIMIT + 1}).status_code == 422
+
+
+# --- the cursor carries both halves of the ordering ---------------------------
+
+
+def test_a_cursor_round_trips_a_value_and_its_tie_break():
+    """The old cursor was a bare float and omitted the tie-break entirely.
+
+    The query orders by `(sort value, alpha_hash)` while the cursor remembered only the
+    first, so a page boundary landing inside a run of equal values would skip or repeat
+    rows — the exact failure keyset pagination exists to prevent.
+    """
+    from dashboard.repository import decode_cursor, encode_cursor
+
+    assert decode_cursor(encode_cursor(0.0421, "abc123")) == (0.0421, "abc123")
+
+
+def test_a_cursor_can_carry_a_text_sort_key():
+    """A float cursor could not represent a hash or a timestamp at all."""
+    from dashboard.repository import decode_cursor, encode_cursor
+
+    value, tie = decode_cursor(encode_cursor("2026-08-16T00:00:00Z", "abc123"))
+    assert value == "2026-08-16T00:00:00Z"
+    assert tie == "abc123"
+
+
+def test_a_forged_cursor_is_refused_not_interpreted():
+    from dashboard.repository import QueryRefused, decode_cursor
+
+    for forged in ("not-base64!!", "", "eyJhIjogMX0="):
+        with pytest.raises(QueryRefused):
+            decode_cursor(forged)
+
+
+def test_the_seek_predicate_includes_the_tie_break():
+    """Asserted against the emitted SQL, because this is a correctness property."""
+    connection = FakeConnection([])
+    from dashboard.repository import encode_cursor
+
+    Repository(connection).alphas(after=encode_cursor(0.05, "abc123"))
+    sql = " ".join(connection.statements)
+    assert "a.alpha_hash) <" in sql, "the cursor comparison must be a row value"
 
 
 # --- behaviour ------------------------------------------------------------------

@@ -124,6 +124,53 @@ def test_research_is_behind_a_profile(compose):
     assert "research" in compose["services"]["research"]["profiles"]
 
 
+def test_the_base_image_is_pinned_by_digest(dockerfile):
+    """A moving tag under a comment claiming a digest is worse than no claim.
+
+    The file read "Pinned by digest rather than tag" directly above
+    `FROM python:3.12-slim`, so a reader checking whether the base was pinned would have
+    stopped there satisfied. The base layer of a system whose results must be reproducible
+    cannot float.
+    """
+    from_lines = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
+    assert from_lines
+    for line in from_lines:
+        assert "@sha256:" in line, f"unpinned base image: {line}"
+
+
+def test_dependencies_install_from_a_hash_locked_file(dockerfile):
+    """`--require-hashes` against a file with no hashes, then `||`, verifies nothing.
+
+    The original step failed its hash check on every build and fell through to an
+    unverified install. A supply-chain control that logs and continues is not a control,
+    so the fallback must not exist.
+    """
+    assert "requirements-runtime.lock" in dockerfile
+    assert "--require-hashes" in dockerfile
+
+    install = [
+        line
+        for line in dockerfile.splitlines()
+        if "pip install" in line and not line.lstrip().startswith("#")
+    ]
+    assert install, "no dependency install step"
+    assert not any("||" in line for line in install), (
+        "a fallback install defeats the hash check it follows"
+    )
+
+
+def test_the_locked_requirements_actually_carry_hashes():
+    """The other half: the file the Dockerfile trusts must be worth trusting."""
+    lock = ROOT / "requirements-runtime.lock"
+    assert lock.exists(), "requirements-runtime.lock is missing"
+    text = lock.read_text()
+    assert text.count("--hash=sha256:") > 50, "lock file has too few hashes to be real"
+    # Every pinned distribution must carry at least one hash, not just some of them.
+    for line in text.splitlines():
+        if "==" in line and not line.strip().startswith("#"):
+            assert line.rstrip().endswith("\\"), f"pinned without hashes: {line.strip()}"
+
+
 def test_the_benchmark_reports_cost_per_ten_thousand_candidates():
     """The figure that actually decides instance choice."""
     text = BENCHMARK.read_text()

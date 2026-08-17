@@ -28,7 +28,16 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
     environment:
+      # The DSN carries no password on purpose. `DSL_ALPHA_PASSWORD_FILE` points at the
+      # mounted secret and `library.store.connect` reads it at connection time, so the
+      # credential never appears in `docker inspect`, the process table, the rendered
+      # Compose config or a log line that prints the DSN before redaction.
+      #
+      # Without this the stack was silently broken: PostgreSQL took its password from
+      # POSTGRES_PASSWORD_FILE, the DSN had none, and `pg_isready` reported healthy while
+      # every application connection was rejected.
       DSL_ALPHA_DSN: postgresql://dslalpha@postgres/dsl_alpha
+      DSL_ALPHA_PASSWORD_FILE: /run/secrets/postgres_password
     secrets: [postgres_password]
     volumes:
       # Writable state the container owns: checkpoints, the fitness cache, telemetry.

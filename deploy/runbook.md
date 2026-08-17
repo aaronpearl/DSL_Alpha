@@ -23,7 +23,7 @@ is measured on arrival, never assumed from the product page.
 
 ## Rent, benchmark, then decide
 
-Every cost figure in `docs/BLUEPRINT_REVIEW_AND_BUILD_PLAN.md` rests on `t_c ≈ 1.3 s`
+Every cost figure in `docs/BLUEPRINT.md` rests on `t_c ≈ 1.3 s`
 measured on a laptop and an assumed parallel efficiency of 0.75. **Neither has been
 observed on rented hardware.** Replace both before authorising a campaign:
 

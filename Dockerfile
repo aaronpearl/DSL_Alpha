@@ -4,9 +4,16 @@
 # a base so a campaign and the thing watching it cannot disagree about library versions —
 # a dashboard reporting numbers computed by a different pandas is not a dashboard.
 #
-# Pinned by digest rather than tag. `python:3.12-slim` moves, and a search whose results
-# are supposed to be reproducible cannot rest on a moving base layer.
-FROM python:3.12-slim AS base
+# Pinned by digest, not tag. `python:3.12-slim` moves, and a search whose results are
+# supposed to be reproducible cannot rest on a moving base layer.
+#
+# This comment used to sit directly above `FROM python:3.12-slim` — it described a
+# property the file did not have, which is worse than not claiming it, because a reader
+# checking whether the base was pinned would have stopped here satisfied.
+#
+# To update: verify the new digest, replace it below, and rebuild. Resolve it with
+#   docker manifest inspect python:3.12-slim --verbose | grep -m1 digest
+FROM python:3.12-slim@sha256:2c941e860699f878900b0edc2403613c234d4b32eda3cc9fa7036991a2a63c4a AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -25,10 +32,20 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /srv/dsl-alpha
 
 # Dependencies first, so a code change does not reinstall numpy.
-COPY requirements-runtime.txt ./
+#
+# `requirements-runtime.lock` is pip-compile output carrying a hash for every artefact.
+# This step used to run `--require-hashes` against `requirements-runtime.txt`, which
+# contains none, followed by `|| pip install -r requirements-runtime.txt` — so the check
+# failed on every build and the fallback installed unverified packages. It had never
+# verified anything and could not. The fallback is gone: a hash mismatch must fail the
+# build, because a supply-chain substitution that merely logs is not a control.
+#
+# Regenerate with:
+#   pip-compile --generate-hashes --strip-extras --allow-unsafe \
+#       --output-file=requirements-runtime.lock requirements-runtime.txt
+COPY requirements-runtime.lock ./
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --require-hashes --no-deps -r requirements-runtime.txt \
-    || pip install -r requirements-runtime.txt
+    pip install --require-hashes -r requirements-runtime.lock
 
 COPY . .
 

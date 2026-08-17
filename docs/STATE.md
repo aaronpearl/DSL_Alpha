@@ -44,7 +44,7 @@ commitments. See `BLUEPRINT.md` and `CONFORMANCE.md` for the governing contracts
 
 ## 2026-08-16 Stage A — the scientific correctness firewall
 
-`docs/AUDIT_REVIEW_AND_RENOVATION_PLAN.md` is the active build list, verified against
+`docs/BLUEPRINT.md` §23 is the active build list, verified against
 the comprehensive audit and slotted below `CONFORMANCE.md`. Stage A is **complete**: all
 fourteen steps implemented, each with a test shown failing against the unfixed code, and
 each with the measurement the plan asked for.
@@ -88,7 +88,7 @@ were calibrated on panels containing the outlier-mask lookahead.
 
 ## Discovery engine build — local track complete
 
-`docs/BLUEPRINT_REVIEW_AND_BUILD_PLAN.md` is the active build list for this phase. The
+`docs/BLUEPRINT.md` §23 is the active build list. The
 packages that need no rented compute are done, each behind a version flag.
 
 | | What it fixes | Measured |
@@ -230,6 +230,57 @@ thread; `lscpu | grep 'Thread(s) per core'` is now the first command in the runb
 lands near $0.013/core-hour against $0.017 for large cloud spot and $0.067 for a small
 dedicated-vCPU VM, so the cheap-looking box is usually the most expensive way to buy the
 work.
+
+## 2026-08-16 documentation consolidated, and three blockers that had never been run
+
+**Eleven documents became four.** `docs/BLUEPRINT.md` is now the single design and
+execution document; `CONFORMANCE.md`, `STATE.md` and `OPERATIONS.md` remain separate.
+Eight superseded reviews, audits and plans were merged into it and deleted — their
+reasoning is in Git history, and `CLAUDE.md`'s precedence chain was rewritten to match.
+`CONFORMANCE.md` stays separate and supreme deliberately: it is a stable contract that
+gates every commit, and merging it into a plan that changes constantly would let a plan
+edit quietly relax an invariant.
+
+Three deployment defects were then verified against the tree. **Each would have stopped a
+paid campaign on its first command**, and none was visible to the test suite.
+
+**The Compose stack could not authenticate.** PostgreSQL took its password from
+`POSTGRES_PASSWORD_FILE`, `DSL_ALPHA_DSN` carried none, and nothing bridged them. The
+failure mode was worse than an outage: `pg_isready` runs *inside the database container*
+and reported healthy, so the health check actively concealed a stack where every
+application connection was rejected. `library.store.connect` now reads
+`DSL_ALPHA_PASSWORD_FILE` at connection time and passes the secret as a separate libpq
+parameter, so it never enters the DSN — and therefore never reaches `docker inspect`, the
+process table, the rendered Compose config, or a log line that prints the DSN before
+redaction. A missing or empty secret file is a named error rather than a fallback to no
+password, because falling back reports the database as the problem instead of the typo.
+
+While fixing it, `DEFAULT_DSN` turned out to be **bound at import**, so setting
+`DSL_ALPHA_DSN` from a test, a CLI flag or an entrypoint silently did nothing while the
+module still looked configurable. That is the third occurrence of this exact shape, after
+`load_calibrations` and the `CALIBRATION_FILE` default argument. It resolves at call time
+now.
+
+**The Dockerfile contradicted its own comment.** It read "Pinned by digest rather than
+tag" directly above `FROM python:3.12-slim` — so a reader checking whether the base was
+pinned would have stopped there satisfied. Now pinned to a resolved digest.
+
+**The hash check was decorative.** `pip install --require-hashes -r
+requirements-runtime.txt` ran against a file containing **zero** hashes and was followed by
+`|| pip install -r requirements-runtime.txt`, which caught the failure. It failed on every
+build and installed unverified packages. There is now a real `requirements-runtime.lock`
+with 584 hashes and no fallback: a supply-chain control that logs and continues is not a
+control.
+
+**The dashboard's sort allowlist named columns that do not exist.** It interpolated
+`s.{name}` from a set of eight bare names, three of which were not in the queried relation
+— `complexity` and `created_at` belong to `alpha`, and the out-of-sample columns live on
+`verdict`, which the query does not join. Sorting by any of them raised a SQL error, and
+the allowlist is what made it invisible: every name in it looked approved. It is now a map
+from public key to qualified SQL expression, with a test that derives the check from the
+query itself. The cursor, previously a bare float, could not represent a text or timestamp
+key and omitted the `alpha_hash` tie-break, so a page boundary inside a run of equal values
+would skip or repeat rows; it is now an opaque cursor carrying both halves.
 
 ## Current verification status
 

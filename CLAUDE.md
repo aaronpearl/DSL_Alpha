@@ -17,17 +17,21 @@ failure in its own right**, not a blank to skip past.
 Precedence when documents conflict:
 
 ```
-docs/CONFORMANCE.md  >  docs/AUDIT_REVIEW_AND_RENOVATION_PLAN.md  >  docs/CODE_REVIEW.md
-                     >  docs/DSL_Alpha_Master_Review.md  >  docs/BLUEPRINT.md
+docs/CONFORMANCE.md          the invariants and the §11 checklist — highest authority
+approved code + measurements what the tree actually does, with evidence
+docs/BLUEPRINT.md            design decisions and the active execution plan
+docs/STATE.md                what has happened so far
 ```
 
-`AUDIT_REVIEW_AND_RENOVATION_PLAN.md` is the **active build list**. It records which
-findings of `COMPREHENSIVE_ENGINEERING_AND_QUANTITATIVE_CRITIQUE_2026-08-15.md` survived
-independent verification, which did not, and the order to fix them in. Stage A is
-complete; work Stage B onward from there.
+`docs/BLUEPRINT.md` is the **single design and execution document**, and its §23 is the
+active build list. Eight superseded reviews, audits and plans were consolidated into it on
+2026-08-16 and deleted; their reasoning is in Git history. Do not resurrect them — if
+something in one of them was live and is missing from the blueprint, that is a defect in
+the blueprint, so fix it there.
 
-`DSL_Alpha_Master_Review.md` and `CODE_REVIEW.md` are historical and closed. `REVIEW_RESPONSE.md` is the record of what was
-done about it and is closed — new work is recorded in `docs/STATE.md`.
+`CONFORMANCE.md` stays separate and supreme on purpose: it is a stable contract that gates
+every commit, while the blueprint is a plan that changes constantly. Merging them would let
+a plan edit quietly relax an invariant.
 
 ## Every capability needs a caller, a reachability test, and a measurement
 

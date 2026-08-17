@@ -66,7 +66,9 @@ def create_app(repository: Repository | None = None, sink: EventSink | None = No
         limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
         sort: str = "fitness",
         descending: bool = True,
-        after: float | None = None,
+        # An opaque cursor, not a float: the sort key may be text or a timestamp, and the
+        # cursor carries the alpha-hash tie-break alongside the value.
+        after: str | None = None,
     ) -> dict[str, Any]:
         try:
             page = repo().alphas(limit=limit, sort=sort, descending=descending, after=after)
