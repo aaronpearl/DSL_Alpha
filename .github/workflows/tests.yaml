@@ -78,11 +78,20 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install --require-hashes -r requirements-lock.txt
-      - run: pip-audit -r requirements-runtime.txt
-      - run: bandit -q -lll -r dsl data backtesting search validation ensemble library research
+      - run: pip-audit -r requirements-runtime.lock && pip-audit -r requirements-dashboard.lock
       - run: >-
-          detect-secrets scan --slim --no-verify
-          --exclude-files '(^|/)(\.git/|skills-lock\.json$)' > secrets.json
+          bandit -q -lll -r dsl data backtesting search validation ensemble
+          library research dashboard deploy benchmarks
+      # Scanned against an audited baseline rather than a bare scan. Every finding in the
+      # baseline was reviewed individually: they are the redaction machinery itself — the
+      # regex matching `password|token|api_key` — and fixtures written to prove that
+      # redaction works. A bare scan fails on those forever, and the tempting fix is to
+      # exclude the production directories, which is how a real credential later slips
+      # through unnoticed.
+      #
+      # `scan --baseline` rewrites the file in place with anything new, so a non-empty
+      # diff means an unreviewed secret appeared.
       - run: >-
-          python -c "import json,sys; data=json.load(open('secrets.json'));
-          sys.exit(1 if data['results'] else 0)"
+          detect-secrets scan --baseline .secrets.baseline --no-verify
+          --exclude-files '(^|/)(\.git/|skills-lock\.json$|\.secrets\.baseline$)'
+      - run: git diff --exit-code .secrets.baseline
