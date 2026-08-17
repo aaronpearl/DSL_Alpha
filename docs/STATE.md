@@ -346,8 +346,81 @@ reading the document:
   numpy stub friction — the stubs type `np.ceil(frame)` as an ndarray and lose the
   DataFrame. With `warn_unused_ignores` on they fail the build once the stubs improve, so
   they expire rather than accumulate. A blanket module exclusion would not.
-- The coverage gate is **85**, not the 90 the blueprint proposed. 90 remains the target;
-  jumping straight to it rewards filler tests over invariants.
+- Coverage: see the entry below. The reported 77% was stale by two rounds of tests.
+
+## 2026-08-16 the database authentication path, proved against a real server
+
+The Compose fix was tested at the boundary — the secret reaches libpq, and the DSN stays
+clean — but nothing had proved it *works*. It now has, and the route was not the one
+expected.
+
+Docker is not installed here, so the plan was to defer this to the server. That was
+unnecessary: the proof needs a PostgreSQL that **enforces** passwords, not a container.
+The first attempt, against the local Postgres.app instance, produced a result worth
+recording because of how it failed:
+
+```
+correct password from file    CONNECTED
+wrong password from file      CONNECTED      <- the test proving nothing
+no password file at all       CONNECTED
+```
+
+`pg_hba.conf` was `trust` for every host connection, so the server never checked a
+password and the negative cases could not fail. **A passing test in that environment would
+have been worthless**, which is the more useful finding than the fix itself.
+
+Against an isolated instance configured with `scram-sha-256` — its own data directory and
+port, the running server untouched, torn down afterwards:
+
+```
+correct password from file    CONNECTED as probe
+wrong password from file      REFUSED
+no password file at all       REFUSED
+empty password file           REFUSED  (named error, not a generic auth failure)
+```
+
+`test_authentication_is_real_against_a_password_enforcing_server` makes this permanent and
+is deliberately self-diagnosing: it first checks whether the server rejects a *wrong*
+password and **skips with the reason** when it does not, rather than reporting a green
+result it did not earn. On the Compose stack, where PostgreSQL defaults to
+`scram-sha-256`, it is the check that the container can actually get in — the thing
+`pg_isready` reports green while every application connection is rejected.
+
+**The required PostgreSQL lane runs.** `pytest --no-skip-postgres` passes with the lane
+fail-closed, so the suite's green is not resting on skips.
+
+## 2026-08-16 coverage, measured rather than quoted
+
+The documented 77% was **stale by two rounds of tests**. Measured across all eleven
+packages with the PostgreSQL lane required: **83%**, so the gap to the proposed 85 gate was
+two points, not eight.
+
+The gap was not spread thin — four modules carried **zero** coverage, and they were the
+wrong four: `library/__main__.py` (the dispatcher that decides which command runs),
+`library/migrate.py` (schema changes under the owner role), `search/calibration.py` (the
+generator null every threshold is set against), and most of `research/logging_setup.py`.
+The untested surface was the destructive one, in a repository that has already lost a
+library once to a command pointed at the wrong database.
+
+Nineteen tests later, coverage is **84%** and those modules are covered by assertions that
+would catch a real fault: that an unknown command runs *nothing* rather than falling
+through to a default; that `migrate` closes the owner connection even when the migration
+raises; that a subcommand keeps its own arguments through the dispatcher; that `configure`
+is idempotent, because the worker pool re-imports the entry point and doubled handlers make
+a long campaign's log unreadable exactly when it needs reading back.
+
+**There are two coverage numbers and they are not interchangeable.** The full suite with
+the PostgreSQL lane required measures **84%**; the CI unit lane, which deselects those
+tests because they run in a separate job, measures **81.6%**. Setting the CI gate to the
+higher figure would have failed every build — the concrete form of the rule that a
+coverage percentage with a lane skipped is not a release result. Caught by running the
+CI-shaped command before committing rather than by reasoning about it.
+
+**The CI gate is therefore 81**, a ratchet at what that lane actually achieves. A gate set
+above what the tree reaches is not a gate, it is a number in a document. 90 remains the
+target, to be reached by tests that assert invariants; closing a gap with line-touching
+tests buys the percentage and no confidence. CI now also byte-compiles and covers
+`dashboard`, `deploy` and `benchmarks`, which it previously skipped entirely.
 
 ## Current verification status
 

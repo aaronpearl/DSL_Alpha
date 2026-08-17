@@ -893,7 +893,7 @@ number.
 .venv/bin/pip-audit -r requirements-lock.txt
 .venv/bin/pytest -m "not slow and not postgres" --cov=dsl --cov=data --cov=backtesting \
   --cov=search --cov=validation --cov=ensemble --cov=library --cov=research \
-  --cov=dashboard --cov-branch --cov-fail-under=85
+  --cov=dashboard --cov=deploy --cov=benchmarks --cov-branch --cov-fail-under=81
 DSL_ALPHA_TEST_DSN=postgresql:///dsl_alpha_test .venv/bin/pytest -m postgres --no-skip-postgres
 .venv/bin/pytest -m slow tests/test_reference_alphas.py
 .venv/bin/pytest tests/test_integration.py tests/test_reachability.py
@@ -1603,7 +1603,7 @@ The implementation completion record must capture exact output of:
 .venv/bin/pip-audit -r requirements-lock.txt
 .venv/bin/pytest -m "not slow and not postgres" --cov=dsl --cov=data --cov=backtesting \
   --cov=search --cov=validation --cov=ensemble --cov=library --cov=research \
-  --cov=dashboard --cov-branch --cov-fail-under=85
+  --cov=dashboard --cov=deploy --cov=benchmarks --cov-branch --cov-fail-under=81
 DSL_ALPHA_TEST_DSN=postgresql:///dsl_alpha_test .venv/bin/pytest -m postgres --no-skip-postgres
 .venv/bin/pytest -m slow tests/test_reference_alphas.py
 .venv/bin/pytest tests/test_integration.py tests/test_reachability.py

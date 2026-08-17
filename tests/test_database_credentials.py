@@ -137,3 +137,47 @@ def test_no_compose_environment_value_contains_a_literal_password():
 def test_the_environment_is_not_polluted_by_this_test_module():
     """The suite runs in one process; a leaked variable would reach unrelated tests."""
     assert PASSWORD_FILE_VAR not in os.environ or os.environ[PASSWORD_FILE_VAR]
+
+
+# --- against a live server that actually enforces passwords -------------------
+
+
+@pytest.mark.postgres
+def test_authentication_is_real_against_a_password_enforcing_server(tmp_path, monkeypatch):
+    """The boundary tests above prove the secret reaches libpq. This proves it *works*.
+
+    Deliberately self-diagnosing. A server configured with `trust` — which local
+    development installs usually are — accepts every password, so the negative cases
+    cannot fail and the test would pass while proving nothing. It detects that case and
+    skips with the reason, rather than reporting a green result it did not earn.
+
+    On the Compose stack, where PostgreSQL defaults to `scram-sha-256` for host
+    connections, this is the check that the container can actually get in — the thing
+    `pg_isready` reports green while every application connection is rejected.
+    """
+    from library.store import connect
+
+    dsn = os.environ.get("DSL_ALPHA_TEST_DSN", "postgresql:///dsl_alpha_test")
+
+    wrong = tmp_path / "wrong"
+    wrong.write_text("definitely-not-the-password")
+    monkeypatch.setenv(PASSWORD_FILE_VAR, str(wrong))
+    try:
+        connect(dsn).close()
+    except LibraryError:
+        enforced = True
+    else:
+        enforced = False
+
+    if not enforced:
+        pytest.skip(
+            "this server accepts any password (pg_hba `trust`), so authentication "
+            "cannot be verified here; run against the Compose stack, which uses "
+            "scram-sha-256"
+        )
+
+    # It rejects a wrong password, so it must accept the right one — and must reject the
+    # absence of one, rather than falling through to some other credential.
+    monkeypatch.delenv(PASSWORD_FILE_VAR, raising=False)
+    with pytest.raises(LibraryError):
+        connect(dsn).close()

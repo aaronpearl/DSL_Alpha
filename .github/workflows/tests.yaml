@@ -22,15 +22,27 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy
-      - run: python -m compileall -q dsl data backtesting search validation ensemble library research
+      - run: >-
+          python -m compileall -q dsl data backtesting search validation ensemble
+          library research dashboard deploy benchmarks
       - run: pip check
       - run: python -m build
       - run: python -m benchmarks.benchmark_pipeline --quick
+      # A ratchet at the measured value of THIS lane, not an aspiration and not the
+      # figure the full suite reports. This job deselects the PostgreSQL tests, which run
+      # in the `postgres` job below, so it measures 81.6% where the complete suite
+      # measures 84%. Gating this lane on the higher number would fail every build —
+      # which is the concrete form of "a coverage percentage with a lane skipped is not a
+      # release result".
+      #
+      # 90 remains the target. Raise this only when tests that assert invariants move it;
+      # closing a gap with line-touching tests buys the percentage and no confidence.
       - run: >-
           pytest -m "not slow and not postgres"
           --cov=dsl --cov=data --cov=backtesting --cov=search
           --cov=validation --cov=ensemble --cov=library --cov=research
-          --cov-branch --cov-fail-under=77
+          --cov=dashboard --cov=deploy --cov=benchmarks
+          --cov-branch --cov-fail-under=81
 
   postgres:
     runs-on: ubuntu-latest
