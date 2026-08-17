@@ -56,9 +56,13 @@ DEFAULT_CORPUS = 200
 #: Distinct candidates per worker in `capacity` mode. Row wall time is roughly
 #: `BUDGET_PER_WORKER x t_c` at every width.
 DEFAULT_BUDGET_PER_WORKER = 200
-#: Candidates handed to the pool at once. Only a scheduling detail — no candidate
-#: influences another — but it bounds how far ahead a fast worker can run.
-BATCH = 64
+#: Candidates handed to the pool at once, **as a multiple of the worker count**.
+#:
+#: This was a fixed 64, which combined with the evaluator's chunking to cap concurrency:
+#: 64 candidates at four per chunk is 16 schedulable units, so a 32- or 64-worker row
+#: measured mostly idle workers and reported it as poor scaling. A batch must be able to
+#: reach every worker several times over or the row describes the benchmark, not the box.
+BATCH_PER_WORKER = 16
 
 
 def build_corpus(
@@ -81,6 +85,17 @@ def build_corpus(
         expr = build_alpha(rng, max_depth=max_depth)
         seen.setdefault(canonical(expr), expr)
     return list(seen.values())
+
+
+def warm_up_size(workers: int) -> int:
+    """How many tasks it takes to be sure every worker has loaded its panel.
+
+    Not `workers`. The evaluator dispatches in chunks, so submitting exactly one task per
+    worker leaves most of the pool untouched — the tasks collapse into a handful of chunks
+    that a few workers take. Oversubscribing by the chunk factor makes cold start-up land
+    outside the measured window where it belongs.
+    """
+    return max(1, workers * 4)
 
 
 def corpus_hash(exprs: list[Expr]) -> str:
@@ -246,13 +261,19 @@ def measure(
         # use, and charging that to throughput penalises wide pools for being wide — 8
         # workers pay it 8 times, 64 pay it 64 — inverting the comparison this exists to
         # make. Measured at W=1: 5.5 s/candidate with start-up, 2.95 without.
-        scorer([parse("cs_rank(close)")] * workers)
+        #
+        # Sized to actually reach every worker. Submitting exactly `workers` tasks was not
+        # enough: under the evaluator's chunking those became `workers / 4` chunks, so
+        # three quarters of the pool was still cold when the clock started and paid its
+        # panel load inside the measured window.
+        scorer([parse("cs_rank(close)")] * warm_up_size(workers))
         scorer.reset()
 
         started = perf_counter()
         viable = 0
-        for start in range(0, len(corpus), BATCH):
-            for fitness in scorer(corpus[start : start + BATCH]):
+        batch = max(1, BATCH_PER_WORKER * workers)
+        for start in range(0, len(corpus), batch):
+            for fitness in scorer(corpus[start : start + batch]):
                 viable += bool(fitness.viable)
         elapsed = perf_counter() - started
 

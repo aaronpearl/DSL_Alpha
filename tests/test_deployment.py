@@ -124,6 +124,125 @@ def test_research_is_behind_a_profile(compose):
     assert "research" in compose["services"]["research"]["profiles"]
 
 
+# --- the build context must not be able to carry a secret ---------------------
+
+DOCKERIGNORE = ROOT / ".dockerignore"
+
+
+def _context_excludes(pattern_source: str) -> set[str]:
+    return {
+        line.strip().lstrip("!")
+        for line in pattern_source.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+
+
+def test_a_dockerignore_exists_and_denies_by_default():
+    """Docker sends the whole directory, recursively, to the builder.
+
+    Measured before this file existed: a 1.1 GB context containing a real 49-byte
+    `secrets/postgres_password`, a 615 MB virtualenv, 476 MB of vendor market data and
+    `.git`. With `COPY . .` all of it entered image layers — and a secret in a layer stays
+    readable in `docker history` and in the exported layers even if a later step deletes
+    the file.
+    """
+    assert DOCKERIGNORE.exists(), ".dockerignore is the only thing between a build and a secret"
+    lines = [
+        line.strip()
+        for line in DOCKERIGNORE.read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert lines[0] == "*", "the first rule must exclude everything; allowlists fail closed"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "secrets/postgres_password",
+        ".venv/bin/python",
+        "data/cache/panels/2026-08-15/close.parquet",
+        ".git/config",
+        "data/cache/ff_factors.parquet",
+    ],
+)
+def test_sensitive_paths_are_excluded_from_the_build_context(path):
+    """Each of these was in the 1.1 GB context that `COPY . .` would have shipped."""
+    import fnmatch
+
+    patterns = _context_excludes(DOCKERIGNORE.read_text())
+    admitted = {p for p in patterns if not p.startswith("*")}
+
+    # Nothing re-admits a parent of these paths without a narrower rule putting it back.
+    parents = {path.split("/")[0], path.split("/")[0] + "/"}
+    reachable = parents & admitted
+    if not reachable:
+        return  # excluded by the leading `*` and never re-admitted
+
+    text = DOCKERIGNORE.read_text()
+    assert any(
+        fnmatch.fnmatch(path, pattern.rstrip("/") + "/*") or pattern.rstrip("/") in path
+        for pattern in patterns
+        if not pattern.startswith("!")
+    ), f"{path} is re-admitted by {reachable} and never excluded again:\n{text}"
+
+
+def test_the_dockerfile_never_copies_the_whole_context(dockerfile):
+    """`COPY . .` makes `.dockerignore` the only defence. Two defences are better.
+
+    Naming each package also means a new top-level directory cannot be swept into the
+    image by accident — it has to be added deliberately.
+    """
+    copies = [
+        line.strip()
+        for line in dockerfile.splitlines()
+        if line.strip().startswith("COPY") and not line.lstrip().startswith("#")
+    ]
+    assert copies, "no COPY instructions found"
+    for line in copies:
+        assert not line.startswith("COPY . "), f"whole-context copy: {line}"
+
+
+def test_every_production_package_reaches_the_research_image(dockerfile):
+    """An explicit copy list is only safe if it is complete; a missing package is an
+    ImportError on the paid machine rather than at build time."""
+    research = dockerfile.split("AS research")[1].split("AS dashboard")[0]
+    for package in ("dsl", "data", "backtesting", "search", "validation", "ensemble", "library"):
+        assert f"COPY {package}/" in research, f"{package} is missing from the research image"
+
+
+def test_research_and_dashboard_are_separate_images(dockerfile):
+    """Their blast radii differ: research holds the write credential and vendor token.
+
+    FastAPI inside the research image would be attack surface on the process that can
+    write to the evidence library.
+    """
+    assert "AS research" in dockerfile and "AS dashboard" in dockerfile
+    research = dockerfile.split("AS research")[1].split("AS dashboard")[0]
+    assert "requirements-dashboard.lock" not in research, (
+        "research must not carry the dashboard's web dependencies"
+    )
+
+
+def test_the_dashboard_image_carries_its_templates(dockerfile):
+    """The template is package data; assuming it is present fails only at request time."""
+    dashboard = dockerfile.split("AS dashboard")[1]
+    assert "COPY dashboard/" in dashboard
+
+
+def test_the_dashboard_binds_to_loopback(dockerfile):
+    """A dashboard on every interface is a public read interface to an unpublished result.
+
+    Comments are stripped before checking: the Dockerfile explains *why* it avoids the
+    wildcard address, and an unstripped scan finds that explanation and fails.
+    """
+    dashboard = dockerfile.split("AS dashboard")[1]
+    instructions = "\n".join(
+        line for line in dashboard.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert "127.0.0.1" in instructions
+    assert "0.0.0.0" not in instructions  # noqa: S104 - asserting its absence
+
+
 def test_the_base_image_is_pinned_by_digest(dockerfile):
     """A moving tag under a comment claiming a digest is worse than no claim.
 
@@ -132,9 +251,20 @@ def test_the_base_image_is_pinned_by_digest(dockerfile):
     stopped there satisfied. The base layer of a system whose results must be reproducible
     cannot float.
     """
-    from_lines = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
-    assert from_lines
-    for line in from_lines:
+    # Only images pulled from a registry can float. `FROM base AS research` refers to a
+    # stage built in this file, which inherits whatever the external base was pinned to.
+    stages = {
+        line.split(" AS ")[-1].strip()
+        for line in dockerfile.splitlines()
+        if line.startswith("FROM ") and " AS " in line
+    }
+    external = [
+        line
+        for line in dockerfile.splitlines()
+        if line.startswith("FROM ") and line.split()[1] not in stages
+    ]
+    assert external, "no external base image found"
+    for line in external:
         assert "@sha256:" in line, f"unpinned base image: {line}"
 
 

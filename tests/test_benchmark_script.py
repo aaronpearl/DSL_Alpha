@@ -115,6 +115,56 @@ def test_an_impossible_corpus_stops_rather_than_spinning(monkeypatch):
     assert len(benchmark.build_corpus(100, seed=0)) == 1
 
 
+# --- the batch must be able to fill the pool ----------------------------------
+
+
+@pytest.mark.parametrize("workers", [1, 4, 8, 16, 32, 64, 128])
+def test_a_batch_can_reach_every_worker(workers):
+    """A fixed batch of 64 capped concurrency at 16 workers, whatever the pool size.
+
+    The evaluator dispatches in chunks, so 64 candidates became 16 schedulable units. A
+    32- or 64-worker row measured under that rule reports mostly idle workers — and
+    reports it as low efficiency, which reads exactly like "this workload does not scale".
+    The benchmark would have argued against buying the machine it was run to justify.
+    """
+    from deploy.benchmark import BATCH_PER_WORKER
+
+    evaluator = ParallelEvaluator("unused", processes=workers)
+    batch = BATCH_PER_WORKER * workers
+    chunks = batch // evaluator.chunksize(batch)
+
+    assert chunks >= workers, (
+        f"{workers} workers can only receive {chunks} chunks; the row would measure "
+        "the batching rule rather than the machine"
+    )
+
+
+@pytest.mark.parametrize("workers", [1, 8, 64])
+def test_the_warm_up_reaches_every_worker(workers):
+    """Submitting one task per worker leaves most of the pool cold.
+
+    Under chunked dispatch those tasks collapse into `workers / 4` chunks, so three
+    quarters of the pool still paid its panel load inside the measured window — the very
+    cost the warm-up exists to move outside it.
+    """
+    from deploy.benchmark import warm_up_size
+
+    evaluator = ParallelEvaluator("unused", processes=workers)
+    tasks = warm_up_size(workers)
+    chunks = tasks // evaluator.chunksize(tasks)
+
+    assert chunks >= workers, f"warm-up reaches {chunks} of {workers} workers"
+
+
+def test_chunksize_is_never_zero_or_larger_than_the_batch():
+    """Guard the arithmetic itself: `n // (4 * workers)` is zero for small batches."""
+    for workers in (1, 8, 64, 256):
+        evaluator = ParallelEvaluator("unused", processes=workers)
+        for n in (1, 3, 7, 64, 1000):
+            size = evaluator.chunksize(n)
+            assert 1 <= size <= max(n, 1), f"chunksize({n}) at W={workers} was {size}"
+
+
 # --- the production objective -------------------------------------------------
 
 

@@ -120,14 +120,18 @@ the `data` package.
 
 ## Repository State
 
-Implemented:
-- `data/` — point-in-time S&P 500 universe reconstruction and tiered sector reference data
-  (`universe.py`, `sic_gics.py`). Generated tables are committed under `data/reference/`.
-- `tests/` — pytest suite, network-free (no live scrapes or API keys in CI).
+Every package listed under Directory Layout is implemented and tested: the typed DSL, the
+point-in-time data layer, the backtesting engine, genetic and random search, the validation
+pipeline, the ensemble, the PostgreSQL evidence library, CLI orchestration, a container and
+benchmark kit under `deploy/`, and a private read-only dashboard.
 
-Still empty scaffolding: `dsl/`, `backtesting/`. The genetic algorithm, validation pipeline,
-gradient-boosted ensemble and PostgreSQL alpha library are not started. See `docs/STATE.md` for the
-phase ordering and what's next.
+This section previously said `dsl/` and `backtesting/` were "still empty scaffolding" and
+that the genetic algorithm, validation pipeline, ensemble and library "are not started" —
+all four had been built, tested and used for weeks. Stale state in the file an agent reads
+first is worse than no file: it argues confidently for rebuilding what already exists.
+
+`docs/STATE.md` carries what actually changed and when; `docs/BLUEPRINT.md` §23 is the
+active build list.
 
 ## Directory Layout
 

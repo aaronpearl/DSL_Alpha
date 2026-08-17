@@ -4,8 +4,14 @@ _Last updated: 2026-08-16 (discovery build, local track)_
 
 DSL_Alpha is a local Python 3.12 quantitative-research platform. It has a typed DSL,
 point-in-time market-data assembly, genetic search, statistical validation, ensemble,
-portfolio backtesting, PostgreSQL evidence library, and CLI orchestration. There is no
-frontend, HTTP API, multi-user authentication layer, or hosted deployment.
+portfolio backtesting, PostgreSQL evidence library, CLI orchestration, a container and
+benchmark kit, and a private read-only FastAPI dashboard. There is no multi-user
+authentication layer and nothing is hosted or publicly reachable.
+
+This paragraph previously said there was no frontend, HTTP API or deployment while later
+sections of this same file described all three as built. A document that contradicts
+itself within one page cannot be used to decide anything, and the contradiction survived
+because sections were appended without re-reading the summary.
 
 ## Verified architecture
 

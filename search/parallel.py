@@ -248,10 +248,28 @@ class ParallelEvaluator:
         if self._pool is None:  # fall back to in-process, for tests and small runs
             results = [_score_one(t) for t in texts]
         else:
-            # Chunking keeps the dispatch overhead well below the seconds each task costs.
-            results = list(self._pool.imap_unordered(_score_one, texts, chunksize=4))
+            results = list(
+                self._pool.imap_unordered(_score_one, texts, chunksize=self.chunksize(len(texts)))
+            )
         self.last_seconds = [seconds for _, _, seconds in results]
         return {text: fitness for text, fitness, _ in results}
+
+    def chunksize(self, n: int) -> int:
+        """Tasks per dispatch, sized so the pool can actually be filled.
+
+        This was a hard-coded 4, which silently capped concurrency: a batch of `n`
+        candidates yields `n / 4` schedulable chunks, so a 64-candidate batch could occupy
+        **at most 16 workers** no matter how many the pool had. A 64-worker scaling row
+        measured under that rule reports the batching rule, not the machine — and reports
+        it as poor efficiency, which reads exactly like "this workload does not scale".
+
+        Aiming for roughly four chunks per worker keeps dispatch overhead negligible
+        against a candidate costing seconds, while leaving enough chunks for the scheduler
+        to even out a slow one. Never zero, and never so large that a chunk cannot be
+        handed to every worker.
+        """
+        workers = max(self.processes, 1)
+        return max(1, min(n // (4 * workers) or 1, max(1, n // workers)))
 
     def efficiency(self, wall_seconds: float) -> float:
         """Share of the pool's capacity the last batch actually used.
