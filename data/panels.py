@@ -503,6 +503,39 @@ def build_panels(
     )
 
 
+def _code_version() -> str:
+    """The commit that built a snapshot, marked `-dirty` when the tree was not clean.
+
+    A dirty tree means the commit does not describe what ran, so the marker is part of the
+    answer rather than a warning to remember separately.
+    """
+    import subprocess
+
+    try:
+        root = Path(__file__).resolve().parent.parent
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout.strip()
+        return f"{commit}-dirty" if dirty else commit
+    except (OSError, subprocess.SubprocessError):
+        # A snapshot built outside a checkout is still buildable; it just cannot claim a
+        # commit, and saying so is better than recording a plausible-looking wrong one.
+        return "unknown"
+
+
 def save_panels(panel_set: PanelSet, directory: Path = PANEL_DIR) -> Path:
     """Atomically publish an immutable, content-verified panel snapshot."""
     from .panels_io import SNAPSHOT_MANIFEST, SNAPSHOT_SCHEMA_VERSION, _sha256
@@ -534,6 +567,15 @@ def save_panels(panel_set: PanelSet, directory: Path = PANEL_DIR) -> Path:
         close = panel_set.panels["close"]
         manifest = {
             "schema_version": SNAPSHOT_SCHEMA_VERSION,
+            # Which code produced this panel, and whether the tree was clean when it did.
+            #
+            # Its absence was a real gap. Establishing whether the `2026-08-15` snapshot
+            # predated the outlier-mask lookahead fix required comparing file mtimes
+            # against commit timestamps — forensics, not provenance — and the answer was
+            # that it predated it by 87 minutes, so every scientific result resting on it
+            # was void. A snapshot that cannot say what built it cannot be trusted or
+            # reproduced, which is the whole premise of pinning one.
+            "code_version": _code_version(),
             "as_of": panel_set.as_of.date().isoformat(),
             "start_date": close.index.min().date().isoformat(),
             "end_date": close.index.max().date().isoformat(),
