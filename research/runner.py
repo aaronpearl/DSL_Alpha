@@ -592,10 +592,13 @@ def run_loop(
         )
 
     from search.parallel import (
+        MEMORY_BUDGET,
         ParallelEvaluator,
+        available_memory_bytes,
         context_bytes,
         default_processes,
         memory_plan,
+        projected_bytes,
     )
 
     # Each worker holds its own copy of the panel, so the pool's memory is
@@ -623,9 +626,25 @@ def run_loop(
         context_bytes=per_worker,
         fitness_kwargs=fitness_kwargs,
     )
+    chosen = config.processes or default_processes(per_worker)
     if verbose:
-        chosen = config.processes or default_processes(per_worker)
         log.info(memory_plan(per_worker, chosen))
+
+    # `default_processes` floors at one worker, because a campaign that declines to run is
+    # not a useful answer. But one worker is not always affordable, and when it is not the
+    # run proceeds straight into the OOM killer — observed here as a `WorkerLost` on a
+    # 10 GiB ceiling. Saying so before the pool starts costs nothing and turns a confusing
+    # death several minutes in into a decision the operator can make now.
+    budget = available_memory_bytes()
+    if budget is not None:
+        needed = projected_bytes(per_worker, chosen)
+        if needed > budget * MEMORY_BUDGET:
+            log.warning(
+                f"projected {needed / 1e9:.1f} GB exceeds the "
+                f"{budget * MEMORY_BUDGET / 1e9:.1f} GB budget of {budget / 1e9:.1f} GB "
+                "available; expect the OOM killer. Raise the memory limit, or lower "
+                "--population and re-measure with deploy/benchmark.sh"
+            )
 
     started = time.time()
     if sink is not None:

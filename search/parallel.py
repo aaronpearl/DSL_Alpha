@@ -205,6 +205,21 @@ def measured_worker_bytes() -> int | None:
     return int(gib * 1024**3) if gib > 0 else None
 
 
+def worker_bytes(context_bytes: int) -> int:
+    """What one worker is expected to occupy: measured if known, projected otherwise."""
+    return measured_worker_bytes() or int(context_bytes * TRANSIENT_FACTOR)
+
+
+def projected_bytes(context_bytes: int, processes: int) -> int:
+    """What the whole pool is expected to occupy, parent included.
+
+    One definition, because two copies of this arithmetic is how a log line comes to
+    describe a number the run is not using. `memory_plan` prints it and `research.runner`
+    compares it against the budget before starting the pool.
+    """
+    return context_bytes + processes * worker_bytes(context_bytes)
+
+
 def affordable_processes(context_bytes: int | None = None) -> int | None:
     """How many workers memory alone allows, ignoring the core count.
 
@@ -220,10 +235,9 @@ def affordable_processes(context_bytes: int | None = None) -> int | None:
     available = available_memory_bytes()
     if not context_bytes or not available:
         return None
-    per_worker = measured_worker_bytes() or int(context_bytes * TRANSIENT_FACTOR)
     # The parent holds a context too, and it is already resident.
     spare = available * MEMORY_BUDGET - context_bytes
-    return max(1, int(spare // per_worker))
+    return max(1, int(spare // worker_bytes(context_bytes)))
 
 
 def default_processes(context_bytes: int | None = None) -> int:
@@ -271,13 +285,13 @@ def memory_plan(context_bytes: int, processes: int) -> str:
     """
     available = available_memory_bytes() or 0
     measured = measured_worker_bytes()
-    per_worker = measured or int(context_bytes * TRANSIENT_FACTOR)
+    per_worker = worker_bytes(context_bytes)
     basis = (
         f"{per_worker / 1e9:.2f} GB measured"
         if measured
         else f"{TRANSIENT_FACTOR:.1f}x transients projected"
     )
-    projected = context_bytes + processes * per_worker
+    projected = projected_bytes(context_bytes, processes)
     return (
         f"{processes} workers x {context_bytes / 1e9:.2f} GB context "
         f"({basis}) + parent "

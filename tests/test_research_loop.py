@@ -994,3 +994,62 @@ def test_a_stopped_campaign_says_so_in_its_telemetry(tmp_path, dsl_context):
     written = (tmp_path / "events.jsonl").read_text()
     assert EventType.CAMPAIGN_INTERRUPTED.value in written
     assert "stop requested" in written, "the reason must be recorded, not just the fact"
+
+
+def test_the_run_warns_when_even_one_worker_will_not_fit(tmp_path, dsl_context, caplog):
+    """`default_processes` floors at one worker, and one worker is not always affordable.
+
+    Observed on the container stack: the pool started anyway and died several minutes later
+    as a `WorkerLost` from the OOM killer. Saying so before the pool starts costs nothing
+    and turns a confusing death into a decision the operator can still make.
+    """
+    import logging
+
+    import search.parallel as parallel
+    from research.runner import LoopConfig, run_loop
+
+    snapshot = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    # One megabyte. The fixture's panel is small, so the budget has to be smaller still
+    # for the projection to exceed it — the real case is a 0.58 GB context against a
+    # container ceiling, and the arithmetic is the same either way.
+    monkeypatched = pytest.MonkeyPatch()
+    monkeypatched.setattr(parallel, "available_memory_bytes", lambda: 1_000_000)
+    try:
+        with caplog.at_level(logging.WARNING, logger="research.runner"):
+            run_loop(
+                LoopConfig(
+                    cycles=1,
+                    generations_per_cycle=1,
+                    population_size=4,
+                    processes=1,
+                    factor_orthogonal=False,
+                    persist_results=False,
+                    use_seed_catalogue=False,
+                ),
+                name="tightdrill",
+                snapshot=snapshot,
+                verbose=True,
+                checkpoint_dir=tmp_path,
+            )
+    finally:
+        monkeypatched.undo()
+
+    assert any("expect the OOM killer" in record.message for record in caplog.records), (
+        "a projection over budget must be said out loud before the pool starts"
+    )
+
+
+def test_one_definition_of_the_projection(monkeypatch):
+    """`memory_plan` prints it and the runner compares against it; two copies would drift.
+
+    That drift is exactly what produced a log line reassuring the reader about a number the
+    run was not using, moments before it was `OOMKilled`.
+    """
+    import search.parallel as parallel
+
+    context = int(0.58 * 1024**3)
+    monkeypatch.setattr(parallel, "available_memory_bytes", lambda: 64 * 1024**3)
+    monkeypatch.setenv(parallel.WORKER_BYTES_VAR, "8.0")
+
+    projected = parallel.projected_bytes(context, 4)
+    assert f"~{projected / 1e9:.1f} GB" in parallel.memory_plan(context, 4)

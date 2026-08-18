@@ -758,6 +758,21 @@ actually used and says which it is. Verified in the container: the same run now 
 `1 workers x 0.58 GB context (6.46 GB measured) + parent = ~7.0 GB of 9.2 GB free`. A log
 line reassuring the reader about a number the run is not using is worse than no log line.
 
+### And a warning, because one worker is not always affordable
+
+`default_processes` floors at one — a campaign that declines to run is not a useful answer —
+but one worker does not always fit, and the run then walked straight into the OOM killer.
+It now says so first. Verified on the real stack at an 8 GiB ceiling:
+
+```
+1 workers x 0.58 GB context (6.46 GB measured) + parent = ~7.0 GB of 7.1 GB free
+projected 7.0 GB exceeds the 4.2 GB budget of 7.1 GB available; expect the OOM killer.
+```
+
+The projection has one definition — `search.parallel.projected_bytes` — used by both
+`memory_plan` and the check. Two copies of that arithmetic is precisely how a log line came
+to describe a number the run was not using.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,
