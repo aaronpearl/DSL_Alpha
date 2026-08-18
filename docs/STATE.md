@@ -629,6 +629,73 @@ while the code was correct. It passed locally only because this machine has enou
 for memory to be the binding constraint — a test whose verdict depended on the hardware it
 ran on.
 
+## 2026-08-17 the benchmark could not have been run on the box at all
+
+Checking whether anything besides CI stood between us and the rental found that **the
+documented procedure could not be executed on a fresh server**, and that if it somehow
+had been, its numbers would not have described the campaign.
+
+`deploy/benchmark.sh` set none of `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,
+`MKL_NUM_THREADS` or `NUMEXPR_NUM_THREADS`. The `Dockerfile` sets all four and
+`tests/test_deployment.py` asserts it — but the runbook ran the script **on the host**,
+where nothing does, while the same runbook says bare metal without those exports is "slower
+than a laptop". A pip-installed numpy on Linux links OpenBLAS, which defaults to one thread
+per core: 32 workers on a 64-core box ask for 2,048 threads. The script now exports them
+itself; a measurement tool controls its own environment rather than inheriting one.
+
+Neither execution path worked in any case. On the host, nothing outside the image installs
+Python or the dependency set. In the container, `ENTRYPOINT ["python", "-m"]` reads a script
+path as a module name, so only single rows were reachable, never the sweep. A `benchmark`
+service now overrides the entrypoint and runs in the campaign's own image, which is also
+what makes its numbers transferable — a cost model measured somewhere other than where the
+work happens is not a cost model.
+
+And the container's own 6 GiB limit would have strangled it: `available_memory_bytes` reads
+the cgroup, correctly, so on a 256 GiB box the sweep inside that container computed a
+ceiling of **1 worker** and skipped every other row. Confirmed by running it. `memory` is
+now `${DSL_ALPHA_MEMORY_LIMIT:-6G}` — the instruction "raise it on a larger machine" had
+nothing to act on short of editing a committed file on the rented box. Verified wired
+rather than merely present: at limits of 4G/6G/11G the container read 3.93/5.95/10.95 GiB.
+
+**The shared service definition moved out of `research` into an `x-research-base` field.**
+Anchoring a real service means everything composed from it inherits every field that service
+needs, and `depends_on: postgres` is one the benchmark must not have — it reads panels,
+writes nothing, and never opens the database. `!reset` does not help: it applies across
+override files, not within one file's merge, and it silently broke `yaml.safe_load` for
+every test that reads `compose.yaml`. The restructure was verified by diffing the *rendered*
+`docker compose config` against the previous one: byte-for-byte identical for `research`,
+`campaign` and `dashboard`. That diff is what caught `campaign` losing its database
+dependency — the source file looked correct either way.
+
+### The constant does not travel, so the ceiling now measures instead
+
+`TRANSIENT_FACTOR = 6.5` came from this laptop. Running the same panel in the Linux
+container, per-worker peak plateaued at **6.02 GiB against a 0.54 GiB context — 11.1x**,
+where the host measured 5.8x. The constant under-predicts by 1.7x there, in the direction
+that kills runs, which would have let too-wide rows past the guard added earlier today.
+
+It is a plateau, not unbounded growth — measured rather than assumed, because the first
+hypothesis was that worker memory grows with candidates scored:
+
+| corpus | worker peak | pool peak |
+|---:|---:|---:|
+| 8 | 4.69 GiB | 5.97 GiB |
+| 20 | 6.02 GiB | 7.30 GiB |
+| 40 | 6.02 GiB | 7.30 GiB |
+
+So `feasible_width` now accepts a measured per-worker figure, and `benchmark.sh` feeds each
+completed row's `workerGiB` back in before the next width. The ladder is guarded by a
+constant only until the first row finishes, and by observation on the actual machine after
+that. It only ever tightens: a narrow row understates what a wide one costs in shared pages,
+so the measurement may lower the bound and never raise it. Verified at a 60 GiB cgroup
+limit — projection 9 workers, a measured 4.69 GiB per worker gives **7**, a measured
+1.00 GiB still gives 9.
+
+One defect of mine that CI caught and this laptop could not: resolving the snapshot before
+validating arguments made `--rate -1` fail with `FileNotFoundError: no panel snapshot`
+instead of a usage error, on every machine without a built snapshot. It passed here because
+this one has one.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,

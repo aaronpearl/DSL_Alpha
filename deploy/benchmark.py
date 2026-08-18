@@ -94,7 +94,7 @@ class WidthExceedsMemory(RuntimeError):
     """
 
 
-def feasible_width(context: Context) -> int | None:
+def feasible_width(context: Context, worker_bytes: int | None = None) -> int | None:
     """The widest pool this machine can hold for this context, or None if unknowable.
 
     `measure` passes `processes=workers` straight through, deliberately bypassing
@@ -106,8 +106,30 @@ def feasible_width(context: Context) -> int | None:
 
     `MemoryReport.fits_in` existed for this and had no caller — it can only judge a row
     *after* the row has run, which is too late to be a guard. This is the before.
+
+    **`worker_bytes` is what makes this more than a restatement of the constant.**
+    Without it the ceiling is `context x TRANSIENT_FACTOR`, and that constant is not
+    portable: 6.5 was measured on this laptop, the same panel in a Linux container peaked at
+    **11.1x** the context, and the difference is in the direction that kills runs. Given a
+    per-worker figure measured on *this* machine — which every completed row produces — the
+    ceiling stops being a projection. `benchmark.sh` feeds each row's `workerGiB` back in,
+    so the sweep tightens as it climbs and the widths that matter are guarded by
+    observation rather than by a number imported from somewhere else.
     """
-    return affordable_processes(context_bytes(context))
+    per_context = context_bytes(context)
+    if not worker_bytes:
+        return affordable_processes(per_context)
+
+    available = available_memory_bytes()
+    if not available:
+        return None
+    # The parent holds a context too, and it is already resident.
+    spare = available * MEMORY_BUDGET - per_context
+    measured = max(1, int(spare // worker_bytes))
+    # Never looser than the projection: a narrow row understates what a wide one costs in
+    # shared pages, so the measurement is allowed to tighten the bound, not relax it.
+    projected = affordable_processes(per_context)
+    return measured if projected is None else min(measured, projected)
 
 
 def width_refusal(workers: int, context: Context) -> str | None:
@@ -388,6 +410,15 @@ def main(argv: list[str] | None = None) -> None:
         help="run a width the memory check refuses, to correct the estimate by measuring it",
     )
     parser.add_argument(
+        "--worker-gib",
+        type=float,
+        default=None,
+        help=(
+            "with --ceiling: per-worker peak measured on this machine, in GiB, used "
+            "instead of the portable-but-wrong context x transients estimate"
+        ),
+    )
+    parser.add_argument(
         "--mode",
         choices=("fixed", "capacity"),
         default="fixed",
@@ -414,13 +445,18 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    snapshot = args.snapshot or latest_snapshot()
-
+    # Arguments before the disk. Resolving the snapshot first made `--rate -1` fail with
+    # `FileNotFoundError: no panel snapshot` instead of the usage error, on any machine
+    # without a built snapshot — which is every CI runner, and passed here only because
+    # this laptop has one.
     if args.ceiling:
         # Loading the context is the only honest way to answer: the figure depends on the
         # panel's size, which is the thing that grew fivefold and invalidated the old
         # guidance. A constant printed here would be the same mistake in a new place.
-        ceiling = feasible_width(load_context(snapshot))
+        if args.worker_gib is not None and args.worker_gib <= 0:
+            parser.error("--worker-gib must be positive")
+        measured = int(args.worker_gib * 1024**3) if args.worker_gib else None
+        ceiling = feasible_width(load_context(args.snapshot or latest_snapshot()), measured)
         print(ceiling if ceiling is not None else "unknown")
         return
 
@@ -434,7 +470,7 @@ def main(argv: list[str] | None = None) -> None:
     size = args.corpus if args.mode == "fixed" else args.workers * args.budget_per_worker
     try:
         row = measure(
-            snapshot,
+            args.snapshot or latest_snapshot(),
             workers=args.workers,
             corpus_size=size,
             horizon=args.horizon,

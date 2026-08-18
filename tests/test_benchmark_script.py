@@ -394,7 +394,7 @@ def test_the_ceiling_can_be_asked_for_without_running_a_row(snapshot, monkeypatc
     """The caller the rule requires: `benchmark.sh` reads this once to trim the ladder."""
     import deploy.benchmark as benchmark
 
-    monkeypatch.setattr(benchmark, "feasible_width", lambda context: 43)
+    monkeypatch.setattr(benchmark, "feasible_width", lambda context, worker=None: 43)
     benchmark.main(["--ceiling", "--snapshot", str(snapshot)])
     assert capsys.readouterr().out.strip() == "43"
 
@@ -403,7 +403,7 @@ def test_an_unknowable_ceiling_prints_a_word_the_sweep_can_test(snapshot, monkey
     """Not 0, which the shell would read as "skip everything"."""
     import deploy.benchmark as benchmark
 
-    monkeypatch.setattr(benchmark, "feasible_width", lambda context: None)
+    monkeypatch.setattr(benchmark, "feasible_width", lambda context, worker=None: None)
     benchmark.main(["--ceiling", "--snapshot", str(snapshot)])
     assert capsys.readouterr().out.strip() == "unknown"
 
@@ -476,6 +476,84 @@ def test_the_sweep_skips_a_width_it_cannot_hold_and_keeps_going(snapshot, tmp_pa
     assert by_width[str(too_wide)][1] == "skipped:", "the width that cannot fit must be named"
     # And the row that *does* fit still ran, which is the half a refusal would throw away.
     assert by_width["1"][1] == "2", "the one-worker row scored its two candidates"
+
+
+# --- the ceiling stops being a projection once a row has measured one -----------
+#
+# `TRANSIENT_FACTOR = 6.5` was measured on a laptop. The same panel in a Linux container
+# peaked at **11.1x** the context — the constant under-predicts by 1.7x there, in the
+# direction that kills runs. A guard resting on it is only as portable as it is, so every
+# completed row feeds its measured per-worker peak back in.
+
+
+def test_a_measured_worker_peak_tightens_the_ceiling(snapshot, monkeypatch):
+    import deploy.benchmark as benchmark
+    from data.panels_io import load_context
+
+    monkeypatch.setattr(benchmark, "available_memory_bytes", lambda: 64 * 1024**3)
+    context = load_context(snapshot)
+
+    projected = benchmark.feasible_width(context)
+    assert projected is not None
+
+    heavy = benchmark.feasible_width(context, worker_bytes=8 * 1024**3)
+    assert heavy < projected, "a worker heavier than the estimate must narrow the ladder"
+
+
+def test_a_measured_worker_peak_never_loosens_the_ceiling(snapshot, monkeypatch):
+    """A narrow row understates what a wide one costs in shared pages.
+
+    So the measurement is allowed to tighten the bound and not to relax it — otherwise the
+    one-worker row, which is the cheapest and the first, would licence every width above
+    it.
+    """
+    import deploy.benchmark as benchmark
+    from data.panels_io import load_context
+
+    monkeypatch.setattr(benchmark, "available_memory_bytes", lambda: 64 * 1024**3)
+    context = load_context(snapshot)
+
+    projected = benchmark.feasible_width(context)
+    featherweight = benchmark.feasible_width(context, worker_bytes=1024**2)
+    assert featherweight == projected
+
+
+def test_the_measured_ceiling_is_reachable_from_the_command_line(snapshot, monkeypatch, capsys):
+    """The caller: `benchmark.sh` passes each row's `workerGiB` back through this flag."""
+    import deploy.benchmark as benchmark
+
+    monkeypatch.setattr(
+        benchmark, "feasible_width", lambda context, worker=None: 7 if worker else 9
+    )
+    benchmark.main(["--ceiling", "--worker-gib", "4.69", "--snapshot", str(snapshot)])
+    assert capsys.readouterr().out.strip() == "7"
+
+
+def test_a_nonsense_worker_peak_is_refused(snapshot):
+    from deploy.benchmark import main
+
+    with pytest.raises(SystemExit):
+        main(["--ceiling", "--worker-gib", "0", "--snapshot", str(snapshot)])
+
+
+def test_arguments_are_validated_before_the_disk_is_touched(monkeypatch):
+    """`--rate -1` must be a usage error, not `FileNotFoundError: no panel snapshot`.
+
+    Resolving the snapshot before validating made every argument error depend on the
+    machine having a built snapshot — true here, false on every CI runner, which is exactly
+    where it failed.
+    """
+    import deploy.benchmark as benchmark
+
+    def absent() -> object:
+        raise FileNotFoundError("no panel snapshot")
+
+    monkeypatch.setattr(benchmark, "latest_snapshot", absent)
+
+    for argv in (["--workers", "1", "--rate", "-1"], ["--corpus", "2"]):
+        with pytest.raises(SystemExit) as exited:
+            benchmark.main(argv)
+        assert exited.value.code == 2, argv
 
 
 def test_the_ceiling_is_computed_from_the_real_snapshot(snapshot):

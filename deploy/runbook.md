@@ -34,9 +34,22 @@ measured on a laptop and an assumed parallel efficiency of 0.75. **Neither has b
 observed on rented hardware.** Replace both before authorising a campaign:
 
 ```bash
+docker compose build
 ./deploy/prepare.sh
-MODE=fixed CORPUS=200 RATE=<your hourly rate> WORKERS="1 2 4 8 16 32 64" ./deploy/benchmark.sh
+DSL_ALPHA_MEMORY_LIMIT=<most of RAM, e.g. 200G> docker compose --profile benchmark run --rm \
+    -e MODE=fixed -e CORPUS=200 -e RATE=<your hourly rate> \
+    -e WORKERS="1 2 4 8 16 32 64" benchmark
 ```
+
+**In the container, not on the host**, and this is not a preference. A host run could not
+work on a fresh server — nothing outside the image installs Python or the dependency set —
+and if it somehow did, it would measure a different configuration than the one being sized:
+different interpreter, unpinned library versions, and no BLAS thread pinning. A cost model
+measured somewhere other than where the work happens is not a cost model.
+
+**Raise `DSL_ALPHA_MEMORY_LIMIT` first.** The sweep asks the *cgroup* how much it may use,
+so the container's limit decides the worker ceiling — not the machine's RAM. Left at the
+6 GiB default, a 256 GiB box would skip every row above the first.
 
 `MODE=fixed` scores an identical, hash-verified corpus at every width, which is what a
 scaling curve requires: the rows then differ solely in width. **Every row must print the

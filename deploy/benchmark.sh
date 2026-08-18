@@ -10,6 +10,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# One BLAS thread per process, set here rather than inherited.
+#
+# The `Dockerfile` pins these and `tests/test_deployment.py` asserts it, but this script
+# was documented to run on the *host*, where nothing sets them — so the tool whose entire
+# purpose is a trustworthy cost model ran in the one configuration this project's own
+# runbook calls untrustworthy. A pip-installed numpy on Linux links OpenBLAS, which
+# defaults to one thread per core: 32 worker processes on a 64-core box then ask for 2,048
+# threads, and oversubscription of that order does not degrade gracefully.
+#
+# A measurement tool controls its own environment. Exported unconditionally rather than
+# with `:-` defaults, because the point is that no caller can hand this script a
+# configuration that quietly invalidates its output.
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
+export MKL_NUM_THREADS=1
+export NUMEXPR_NUM_THREADS=1
+
 # MODE=fixed scores an identical, hash-verified corpus at every width. That is the only way
 # to read a scaling curve: the rows then differ solely in width, so a change in wall time
 # is a property of the machine rather than of the workload.
@@ -80,6 +97,22 @@ for w in $WORKERS; do
         printf '%s\n' "$row" \
         | awk -F'\t' '{printf "%-8s %-8s %-9s %-10s %-10s %-10s %-11s %-18s %-11s\n", \
                        $1,$2,$3,$4,$5,$6,$7,$8,$9}'
+
+        # Re-derive the ceiling from what this row actually cost. The starting estimate is
+        # `context x TRANSIENT_FACTOR`, and that constant does not travel: 6.5 was measured
+        # on a laptop, the same panel in a Linux container peaked at 11.1x, and the gap is
+        # in the direction that kills runs. A completed row is a measurement on *this*
+        # machine, so from here on the ladder is guarded by observation. It only ever
+        # tightens — see `feasible_width`.
+        worker_gib=$(printf '%s\n' "$row" | cut -f6)
+        if [ "$worker_gib" != "-" ] && [ -z "${FORCE:-}" ]; then
+            measured=$("$PYTHON" -m deploy.benchmark --ceiling --worker-gib "$worker_gib" \
+                       "${common[@]}")
+            if [ "$measured" != "unknown" ] && [ "$measured" != "$ceiling" ]; then
+                echo "         ceiling now ${measured} workers, from ${worker_gib} GiB measured here"
+                ceiling="$measured"
+            fi
+        fi
     elif [ "$status" = 3 ]; then
         printf '%-8s %s\n' "$w" "refused: does not fit in memory (reason above)"
     else
