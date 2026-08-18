@@ -32,6 +32,11 @@ x-research-base: &research-service
       # research service holds it only to *create* that role; the dashboard connects with
       # it and has no access to the write credential above.
       DSL_ALPHA_READER_PASSWORD_FILE: /run/secrets/dashboard_password
+      # Per-worker peak in GiB, taken from the benchmark's winning row. Unset falls back
+      # to `context x TRANSIENT_FACTOR`, which is a projection and does not travel: a
+      # campaign here projected "~4.4 GB of 9.2 GB free" against a 10 GiB ceiling and was
+      # `OOMKilled` anyway. Set it and the pool is sized by what this machine measured.
+      DSL_ALPHA_WORKER_GIB: ${DSL_ALPHA_WORKER_GIB:-}
     secrets: [postgres_password, dashboard_password]
     volumes:
       # Writable run state — checkpoints and the fitness cache — on its own volume with
@@ -73,6 +78,13 @@ x-research-base: &research-service
         target: /srv/dsl-alpha/logs
     # SIGTERM must reach the process so the atomic checkpoint completes. 120s matches the
     # runbook's stop timeout.
+    #
+    # This described a mechanism that did not exist until `research.runner.StopRequest`.
+    # Nothing caught SIGTERM, so Python took the OS default: measured on this stack,
+    # `docker stop --time 120` returned in **0 seconds**, the container exited **143**, and
+    # no checkpoint was written. The grace period was buying nothing. It now takes as long
+    # as the generation in flight needs and exits 0 — so set this above one generation's
+    # wall time, which `research timing` reports.
     stop_grace_period: 120s
     init: true
     security_opt: ["no-new-privileges:true"]
@@ -87,8 +99,13 @@ x-research-base: &research-service
     # widens the pool. Raise it on a larger machine — and size it from a measured
     # benchmark row, not from a guess: one worker plus the parent was observed at
     # **2.79 GiB** against a 0.54 GiB context, so a 3 GiB ceiling could not hold even a
-    # single-worker campaign. Budget roughly 6.5x the context per worker until a row on
-    # the target machine says otherwise.
+    # single-worker campaign.
+    #
+    # Do not budget from the 6.5x constant. It does not travel: a campaign in this
+    # container, given 10 GiB and sizing itself to one worker, printed "~4.4 GB of 9.2 GB
+    # free" and was `OOMKilled` anyway — the projection was wrong by 2.3x. Set
+    # `DSL_ALPHA_WORKER_GIB` from the benchmark's `workerGiB` column and the pool is sized
+    # by what this machine measured instead.
     #
     # Settable, because "raise it on a larger machine" was an instruction with nothing to
     # act on: editing a committed file on the rented box is how a tree stops matching the
@@ -100,22 +117,6 @@ x-research-base: &research-service
         limits:
           memory: ${DSL_ALPHA_MEMORY_LIMIT:-6G}
 
-# An official campaign runs here, not through `compose run --rm`.
-#
-# `run --rm` creates a container named `<project>-research-run-<random>` and deletes it
-# on exit — so the documented `docker stop dsl-alpha-research` referred to something that
-# never existed, there was no stable handle to send SIGTERM to, and the exit state and
-# logs vanished with the container. A campaign you cannot stop cleanly is one that loses
-# the generation in flight, and possibly the checkpoint that would have resumed it.
-#
-# Composed from a YAML anchor rather than `extends`, which merges list fields — the
-# campaign inherited the `research` profile and would have started alongside it.
-#
-#   start:   docker compose --profile campaign up -d campaign
-#   status:  docker compose --profile campaign ps
-#   logs:    docker compose --profile campaign logs -f campaign
-#   stop:    docker stop --time 120 dsl-alpha-campaign
-#   resume:  docker compose --profile campaign up -d campaign
 services:
   postgres:
     # Pinned by digest for the same reason the Python base is: `17-alpine` moves, and a
@@ -150,6 +151,22 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
 
+  # An official campaign runs here, not through `compose run --rm`.
+  #
+  # `run --rm` creates a container named `<project>-research-run-<random>` and deletes it
+  # on exit — so the documented `docker stop dsl-alpha-research` referred to something that
+  # never existed, there was no stable handle to send SIGTERM to, and the exit state and
+  # logs vanished with the container. A campaign you cannot stop cleanly is one that loses
+  # the generation in flight, and possibly the checkpoint that would have resumed it.
+  #
+  # Composed from a YAML anchor rather than `extends`, which merges list fields — the
+  # campaign inherited the `research` profile and would have started alongside it.
+  #
+  #   start:   docker compose --profile campaign up -d campaign
+  #   status:  docker compose --profile campaign ps
+  #   logs:    docker compose --profile campaign logs -f campaign
+  #   stop:    docker stop --time 120 dsl-alpha-campaign
+  #   resume:  docker compose --profile campaign up -d campaign
   campaign:
     <<: *research-service
     container_name: dsl-alpha-campaign

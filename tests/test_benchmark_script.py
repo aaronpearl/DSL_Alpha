@@ -567,3 +567,34 @@ def test_the_ceiling_is_computed_from_the_real_snapshot(snapshot):
 
     ceiling = feasible_width(load_context(snapshot))
     assert ceiling is None or ceiling >= 1
+
+
+def test_a_row_that_fits_prints_the_cost_and_its_memory(snapshot, capsys):
+    """The happy path through `main`, which nothing exercised end to end.
+
+    Every other CLI test here asserts a refusal or a usage error, so the path an operator
+    actually takes — a row, its price, and the memory line the next machine is sized from —
+    was the one with no coverage at all.
+    """
+    from deploy.benchmark import main
+
+    main(
+        [
+            "--workers",
+            "1",
+            "--corpus",
+            "2",
+            "--raw-ic",
+            "--rate",
+            "1.00",
+            "--snapshot",
+            str(snapshot),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    fields = captured.out.strip().split("\t")
+    assert fields[0] == "1" and fields[1] == "2"
+    assert float(fields[-1]) > 0, "the $/10k column is what an instance is chosen on"
+    assert "memory: aggregate peak" in captured.err
+    assert "objective raw-ic" in captured.err

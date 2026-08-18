@@ -696,6 +696,68 @@ validating arguments made `--rate -1` fail with `FileNotFoundError: no panel sna
 instead of a usage error, on every machine without a built snapshot. It passed here because
 this one has one.
 
+## 2026-08-17 three failures the rented box would have found instead
+
+Running the whole stack end to end — doctor, migrate, campaign, stop — rather than
+reasoning about it turned up three defects, each of which costs money on a metered machine.
+
+### The runbook documented a campaign it could not stop
+
+`## Run` started the campaign with `compose run --rm research`, which names the container
+`<project>-research-run-<random>` and deletes it on exit, and `## Stop` then said
+`docker stop --time 120 dsl-alpha-research` — a container no configuration has ever
+created. `compose.yaml` had already fixed this by adding the `campaign` service with a
+stable `container_name`, and the runbook was never updated to match, so the documented stop
+was a no-op and the only way to end a run was the `kill -9` that section exists to forbid.
+`tests/test_deployment.py` now derives the valid names from `compose.yaml` and checks every
+container the runbook stops is one of them.
+
+### `stop_grace_period` was buying nothing, because nothing caught SIGTERM
+
+Measured before: `docker stop --time 120` returned in **0 seconds**, the container exited
+**143**, and no checkpoint was written. Both `compose.yaml` and the runbook described an
+atomic checkpoint on shutdown that no code implemented.
+
+`research.runner.StopRequest` now installs a handler and the loop stops at the next
+generation boundary — after `save_checkpoint`, which is the only point where the fitness
+cache and the population agree. It returns rather than re-raising, so the container exits
+**0**: a traceback is indistinguishable from a crash to anything reading the exit code.
+Measured after, in a container: stop took **4 s**, exit code **0**. A second signal is left
+to the default handler on purpose. `CAMPAIGN_INTERRUPTED` gets its first ever caller here;
+it was defined and never emitted, so a campaign that ended early looked, in the telemetry,
+exactly like one still running.
+
+The consequence for the runbook is that `stop_grace_period` must now exceed **one
+generation's wall time** — at `--population 4000` that is minutes, and 120 s would SIGKILL
+the checkpoint it exists to protect.
+
+### A dead worker hung the campaign silently — the worst of the three
+
+With a 10 GiB ceiling the cgroup OOM killer took one scoring worker. The campaign did not
+crash. It sat at **0.00% CPU for five minutes**, `docker inspect` reporting
+`running: true`, the last log line perfectly healthy, memory flat at 2.66 GiB. The cgroup
+counters said `oom_kill 1`; nothing in the application said anything. On a rented box that
+bills for hours while producing nothing, and the telemetry shows no error.
+
+`multiprocessing.Pool` cannot detect this — it replaces a worker that dies *between* tasks
+and waits forever for one that dies *holding* a task. Measured both ways rather than
+assumed: killing a worker mid-batch under `Pool` did not complete within 20 seconds;
+the same kill against `ProcessPoolExecutor` raises in about one. `ParallelEvaluator` now
+uses the executor and converts `BrokenProcessPool` into `WorkerLost`, naming the OOM killer
+as the likely cause and the benchmark as the source of the number that prevents it.
+
+### And the projection that caused it
+
+The campaign printed `1 workers x 0.58 GB (+6.5x transients) + parent = ~4.4 GB of 9.2 GB
+free` — and was OOM-killed against a 10 GiB limit. The projection was wrong by **2.3x**,
+because `TRANSIENT_FACTOR` was measured on a laptop and this was a container.
+
+`DSL_ALPHA_WORKER_GIB` now carries the benchmark's measured `workerGiB` into the campaign,
+`affordable_processes` sizes from it when set, and `memory_plan` reports whichever figure it
+actually used and says which it is. Verified in the container: the same run now prints
+`1 workers x 0.58 GB context (6.46 GB measured) + parent = ~7.0 GB of 9.2 GB free`. A log
+line reassuring the reader about a number the run is not using is worse than no log line.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,

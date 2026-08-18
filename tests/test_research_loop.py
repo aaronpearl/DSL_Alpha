@@ -737,3 +737,260 @@ def test_a_tighter_limit_gives_a_smaller_pool(monkeypatch):
     roomy = default_processes(context)
 
     assert tight < roomy, "a tighter memory limit must produce a smaller pool"
+
+
+# --- stopping cleanly, which `stop_grace_period` promised and nothing implemented ---
+
+
+def test_a_stop_request_is_a_flag_not_an_immediate_death():
+    """`stop_grace_period: 120s` bought nothing, because nothing caught SIGTERM.
+
+    Measured on the real stack before this existed: `docker stop --time 120` returned in
+    **0 seconds**, the container exited **143**, and no checkpoint was written. Both
+    `compose.yaml` and the runbook described a mechanism that did not exist.
+    """
+    import os
+    import signal
+
+    from research.runner import StopRequest
+
+    with StopRequest() as stop:
+        assert not stop.requested
+        os.kill(os.getpid(), signal.SIGTERM)
+        assert stop.requested, "SIGTERM must be recorded rather than kill the process"
+
+
+def test_the_previous_handler_is_restored_on_exit():
+    """The suite runs in one process; a leaked handler would swallow another test's signal."""
+    import signal
+
+    from research.runner import StopRequest
+
+    before = signal.getsignal(signal.SIGTERM)
+    with StopRequest():
+        assert signal.getsignal(signal.SIGTERM) is not before
+    assert signal.getsignal(signal.SIGTERM) is before
+
+
+def test_a_second_signal_is_left_to_the_default_handler():
+    """Twice means "stop now, I accept the loss".
+
+    A process that ignores repeated SIGTERMs is worse than one that never handled them:
+    the operator's only remaining option is `kill -9`, which is the thing this exists to
+    avoid.
+    """
+    import os
+    import signal
+
+    from research.runner import StopRequest
+
+    with StopRequest():
+        os.kill(os.getpid(), signal.SIGTERM)
+        assert signal.getsignal(signal.SIGTERM) in (signal.SIG_DFL, signal.default_int_handler), (
+            "after one stop request the default must be back in place"
+        )
+
+
+def test_the_loop_stops_after_the_checkpoint_and_returns_normally(tmp_path, dsl_context):
+    """The property that matters: a stop lands on a resumable boundary, not a traceback.
+
+    Returning rather than re-raising is what makes the container exit 0 — a traceback is
+    indistinguishable from a crash to anything reading the exit code, including the
+    operator deciding whether the rental is safe to destroy.
+    """
+    import os
+    import signal
+
+    from research.runner import LoopConfig, run_loop
+
+    snapshot = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    config = LoopConfig(
+        cycles=2,
+        generations_per_cycle=6,
+        population_size=8,
+        processes=1,
+        factor_orthogonal=False,
+        persist_results=False,
+        use_seed_catalogue=False,
+    )
+
+    fired = {"count": 0}
+    original = run_loop.__globals__["save_checkpoint"]
+
+    def stop_after_first(*args, **kwargs):
+        original(*args, **kwargs)
+        fired["count"] += 1
+        if fired["count"] == 1:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    run_loop.__globals__["save_checkpoint"] = stop_after_first
+    try:
+        state = run_loop(
+            config, name="stopdrill", snapshot=snapshot, verbose=False, checkpoint_dir=tmp_path
+        )
+    finally:
+        run_loop.__globals__["save_checkpoint"] = original
+
+    assert state is not None, "a stop must return state, not raise"
+    assert state.cycle < config.cycles, "it must have stopped before finishing every cycle"
+    from research.runner import load_checkpoint
+
+    resumed, population = load_checkpoint("stopdrill", tmp_path)
+    assert resumed is not None, "the checkpoint must be on disk and loadable"
+    assert population, "and must carry the population, or a resume starts from noise"
+
+
+# --- sizing from a measurement rather than a constant --------------------------
+
+
+def test_a_measured_worker_peak_overrides_the_projection(monkeypatch):
+    """`TRANSIENT_FACTOR` is a projection and it does not travel.
+
+    5.8 measured on this laptop, 11.1 for the same panel in a Linux container — and a
+    campaign given a 10 GiB ceiling projected "~4.4 GB" and was `OOMKilled` anyway. A
+    projection wrong by 2.3x is not a safety margin, so the benchmark's measured `workerGiB`
+    can be handed to the campaign that follows it.
+    """
+    import search.parallel as parallel
+
+    context = int(0.58 * 1024**3)
+    monkeypatch.setattr(parallel, "available_memory_bytes", lambda: 64 * 1024**3)
+
+    monkeypatch.delenv(parallel.WORKER_BYTES_VAR, raising=False)
+    projected = parallel.affordable_processes(context)
+
+    monkeypatch.setenv(parallel.WORKER_BYTES_VAR, "8.0")
+    measured = parallel.affordable_processes(context)
+
+    assert projected is not None and measured is not None
+    assert measured < projected, "a heavier measured worker must narrow the pool"
+
+
+def test_an_unset_measurement_falls_back_to_the_constant(monkeypatch):
+    """The constant is a default that fails safe, not a claim about this hardware."""
+    import search.parallel as parallel
+
+    monkeypatch.delenv(parallel.WORKER_BYTES_VAR, raising=False)
+    assert parallel.measured_worker_bytes() is None
+
+
+@pytest.mark.parametrize("value", ["", "   ", "not-a-number", "0", "-3"])
+def test_an_unusable_measurement_is_ignored_rather_than_fatal(monkeypatch, value):
+    """Losing a paid campaign to a typo in an optional tuning variable would be worse
+    than the failure this prevents."""
+    import search.parallel as parallel
+
+    monkeypatch.setenv(parallel.WORKER_BYTES_VAR, value)
+    assert parallel.measured_worker_bytes() is None
+
+
+def test_the_plan_reports_the_figure_it_sized_from(monkeypatch):
+    """A log line reassuring the reader about a number the run is not using is worse than
+    no log line: the campaign printed "~4.4 GB of 9.2 GB free" moments before dying."""
+    import search.parallel as parallel
+
+    context = int(0.58 * 1024**3)
+    monkeypatch.setattr(parallel, "available_memory_bytes", lambda: 64 * 1024**3)
+
+    monkeypatch.delenv(parallel.WORKER_BYTES_VAR, raising=False)
+    assert "projected" in parallel.memory_plan(context, 4)
+
+    monkeypatch.setenv(parallel.WORKER_BYTES_VAR, "8.0")
+    measured = parallel.memory_plan(context, 4)
+    assert "measured" in measured
+    # 4 workers x 8 GiB + one context, in GB as the line reports it.
+    assert "~35.0 GB" in measured, measured
+
+
+# --- a dead worker must be noticed ---------------------------------------------
+
+
+@pytest.mark.integration
+def test_a_killed_worker_raises_rather_than_hanging(tmp_path, dsl_context):
+    """The failure that is worse than a crash, because it looks like health.
+
+    Measured on the container stack with `multiprocessing.Pool`: the kernel OOM killer took
+    one scoring worker and the campaign sat at **0.00% CPU for five minutes**, container
+    still `running: true`, last log line perfectly normal. The cgroup counters said
+    `oom_kill 1`; nothing in the application did. A crash is visible and resumable from the
+    checkpoint — a hang bills for a machine producing nothing.
+
+    The worker is killed **while it is holding tasks**, which is the case that actually
+    hangs. Killing one between batches proves nothing: `Pool` quietly replaces a dead worker
+    and carries on. It is the task dispatched to a process that then dies which is never
+    completed and never reported, and `Pool` waits for it forever. `ProcessPoolExecutor`
+    raises `BrokenProcessPool` instead, which is the whole reason the pool underneath is
+    now one.
+    """
+    import os
+    import signal
+    import threading
+
+    from search.parallel import ParallelEvaluator, WorkerLost
+
+    snapshot = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    with ParallelEvaluator(snapshot, processes=2) as evaluator:
+        evaluator.score([parse("cs_rank(close)")])  # warm the pool so workers exist
+        victim = list(evaluator._pool._processes)[0]  # noqa: SLF001 - the point is the kill
+
+        killer = threading.Timer(0.05, lambda: os.kill(victim, signal.SIGKILL))
+        killer.start()
+        try:
+            with pytest.raises(WorkerLost, match="OOM"):
+                # Enough distinct work that the batch is still in flight when the kill
+                # lands; every expression is unique so none is served from cache.
+                evaluator.score([parse(f"ts_mean(close, {n})") for n in range(3, 60)])
+        finally:
+            killer.cancel()
+
+
+def test_a_stopped_campaign_says_so_in_its_telemetry(tmp_path, dsl_context):
+    """`CAMPAIGN_INTERRUPTED` was defined and never emitted.
+
+    So a campaign that ended early looked, to anything reading the event log, exactly like
+    one still running — which on a rented box is the difference between "it is working" and
+    "it stopped an hour ago". This is that enum member's first caller.
+    """
+    import os
+    import signal
+
+    from research.runner import LoopConfig, run_loop
+    from research.telemetry import EventSink, EventType
+
+    snapshot = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    config = LoopConfig(
+        cycles=2,
+        generations_per_cycle=6,
+        population_size=8,
+        processes=1,
+        factor_orthogonal=False,
+        persist_results=False,
+        use_seed_catalogue=False,
+    )
+
+    sink = EventSink(tmp_path / "events.jsonl")
+    fired = {"count": 0}
+    original = run_loop.__globals__["save_checkpoint"]
+
+    def stop_after_first(*args, **kwargs):
+        original(*args, **kwargs)
+        fired["count"] += 1
+        if fired["count"] == 1:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    run_loop.__globals__["save_checkpoint"] = stop_after_first
+    try:
+        run_loop(
+            config,
+            name="telemetrydrill",
+            snapshot=snapshot,
+            verbose=False,
+            checkpoint_dir=tmp_path,
+            sink=sink,
+        )
+    finally:
+        run_loop.__globals__["save_checkpoint"] = original
+
+    written = (tmp_path / "events.jsonl").read_text()
+    assert EventType.CAMPAIGN_INTERRUPTED.value in written
+    assert "stop requested" in written, "the reason must be recorded, not just the fact"

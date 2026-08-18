@@ -23,7 +23,8 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Sequence
-from multiprocessing.pool import Pool
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,22 @@ MEMORY_BUDGET = 0.60
 #: per-worker peaks directly, so **size a new machine from a measured row rather than from
 #: this number**. It exists so an unmeasured default fails safe rather than fatally.
 TRANSIENT_FACTOR = 6.5
+
+
+class WorkerLost(RuntimeError):
+    """A scoring worker died mid-batch.
+
+    Raised rather than waited on. `multiprocessing.Pool`, which this used, does not notice
+    a worker that disappears: measured here, the kernel OOM killer took one worker and the
+    campaign sat at **0.00% CPU for five minutes** with the container still reporting
+    `running: true` and the last log line looking perfectly healthy. The cgroup's own
+    counters said `oom_kill 1`; nothing in the application did.
+
+    That is worse than a crash. A crash is visible and the checkpoint resumes from it; a
+    hang bills for a rented machine that is producing nothing, and the telemetry a campaign
+    writes shows no error at all. `ProcessPoolExecutor` raises `BrokenProcessPool` in that
+    situation, which is why the pool underneath is now one.
+    """
 
 
 def total_memory_bytes() -> int | None:
@@ -157,6 +174,37 @@ def context_bytes(ctx: Context) -> int:
     return int(sum(panel.memory_usage(deep=True).sum() for panel in ctx.panels.values()))
 
 
+#: Environment variable carrying a **measured** per-worker peak, in GiB.
+#:
+#: `TRANSIENT_FACTOR` is a projection, and it does not travel. Measured on this laptop it
+#: is 5.8; the same panel in a Linux container plateaued at 11.1, and a campaign given a
+#: 10 GiB ceiling projected "1 worker x 0.58 GB + parent = ~4.4 GB" and was `OOMKilled`
+#: anyway. A projection wrong by 2.3x is not a safety margin.
+#:
+#: `deploy/benchmark.sh` reports `workerGiB` per row. Setting this from the winning row is
+#: how a campaign gets sized by measurement on the machine it runs on instead of by a
+#: constant measured somewhere else.
+WORKER_BYTES_VAR = "DSL_ALPHA_WORKER_GIB"
+
+
+def measured_worker_bytes() -> int | None:
+    """A per-worker peak measured on this machine, if one has been supplied.
+
+    Unset means fall back to the projection — the constant is a default that fails safe,
+    not a claim about this hardware. An unparseable value is ignored rather than fatal:
+    losing a campaign to a typo in an optional tuning variable would be a worse failure
+    than the one this prevents.
+    """
+    raw = os.environ.get(WORKER_BYTES_VAR, "").strip()
+    if not raw:
+        return None
+    try:
+        gib = float(raw)
+    except ValueError:
+        return None
+    return int(gib * 1024**3) if gib > 0 else None
+
+
 def affordable_processes(context_bytes: int | None = None) -> int | None:
     """How many workers memory alone allows, ignoring the core count.
 
@@ -172,9 +220,10 @@ def affordable_processes(context_bytes: int | None = None) -> int | None:
     available = available_memory_bytes()
     if not context_bytes or not available:
         return None
+    per_worker = measured_worker_bytes() or int(context_bytes * TRANSIENT_FACTOR)
     # The parent holds a context too, and it is already resident.
     spare = available * MEMORY_BUDGET - context_bytes
-    return max(1, int(spare // (context_bytes * TRANSIENT_FACTOR)))
+    return max(1, int(spare // per_worker))
 
 
 def default_processes(context_bytes: int | None = None) -> int:
@@ -213,12 +262,25 @@ def memory_is_critical(floor: int = MEMORY_FLOOR) -> bool:
 
 
 def memory_plan(context_bytes: int, processes: int) -> str:
-    """One line describing what the run intends to occupy, for printing before it does."""
+    """One line describing what the run intends to occupy, for printing before it does.
+
+    Reports the same per-worker figure the pool was *sized* from, and says which it is.
+    Printing the projection while sizing from a measurement — or the reverse — produces a
+    log line that reassures the reader about a number the run is not using, which is how a
+    campaign came to print "~4.4 GB of 9.2 GB free" moments before being `OOMKilled`.
+    """
     available = available_memory_bytes() or 0
-    projected = context_bytes * (1 + processes * TRANSIENT_FACTOR)
+    measured = measured_worker_bytes()
+    per_worker = measured or int(context_bytes * TRANSIENT_FACTOR)
+    basis = (
+        f"{per_worker / 1e9:.2f} GB measured"
+        if measured
+        else f"{TRANSIENT_FACTOR:.1f}x transients projected"
+    )
+    projected = context_bytes + processes * per_worker
     return (
-        f"{processes} workers x {context_bytes / 1e9:.2f} GB "
-        f"(+{TRANSIENT_FACTOR:.1f}x transients) + parent "
+        f"{processes} workers x {context_bytes / 1e9:.2f} GB context "
+        f"({basis}) + parent "
         f"= ~{projected / 1e9:.1f} GB of {available / 1e9:.1f} GB free"
     )
 
@@ -294,7 +356,7 @@ class ParallelEvaluator:
         self.train_fraction = train_fraction
         self.processes = processes or default_processes(context_bytes)
         self.fitness_kwargs = fitness_kwargs or {}
-        self._pool: Pool | None = None
+        self._pool: ProcessPoolExecutor | None = None
         #: Seconds each candidate of the most recent batch spent being scored. Read by
         #: the caller immediately after `score`; kept here rather than returned so the
         #: `dict[str, Fitness]` contract every existing caller relies on is unchanged.
@@ -302,9 +364,11 @@ class ParallelEvaluator:
 
     def __enter__(self) -> ParallelEvaluator:
         import multiprocessing as mp
+        from concurrent.futures import ProcessPoolExecutor
 
-        self._pool = mp.get_context("spawn").Pool(
-            processes=self.processes,
+        self._pool = ProcessPoolExecutor(
+            max_workers=self.processes,
+            mp_context=mp.get_context("spawn"),
             initializer=_init_worker,
             initargs=(str(self.snapshot), self.horizon, self.train_fraction, self.fitness_kwargs),
         )
@@ -312,8 +376,7 @@ class ParallelEvaluator:
 
     def __exit__(self, *exc: object) -> None:
         if self._pool is not None:
-            self._pool.terminate()
-            self._pool.join()
+            self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
 
     def score(self, expressions: Sequence[Expr]) -> dict[str, Fitness]:
@@ -330,9 +393,17 @@ class ParallelEvaluator:
         if self._pool is None:  # fall back to in-process, for tests and small runs
             results = [_score_one(t) for t in texts]
         else:
-            results = list(
-                self._pool.imap_unordered(_score_one, texts, chunksize=self.chunksize(len(texts)))
-            )
+            try:
+                results = list(
+                    self._pool.map(_score_one, texts, chunksize=self.chunksize(len(texts)))
+                )
+            except BrokenProcessPool as broken:
+                raise WorkerLost(
+                    "a scoring worker died — almost always the kernel OOM killer taking it, "
+                    "since each worker holds its own copy of the panel. Lower the pool width "
+                    "or raise the memory limit; `deploy/benchmark.sh` reports the per-worker "
+                    "peak this machine actually needs."
+                ) from broken
         self.last_seconds = [seconds for _, _, seconds in results]
         return {text: fitness for text, fitness, _ in results}
 

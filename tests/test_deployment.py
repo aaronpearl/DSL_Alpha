@@ -546,3 +546,57 @@ def test_the_memory_limit_is_settable_but_never_unlimited(compose):
     limit = compose["services"]["research"]["deploy"]["resources"]["limits"]["memory"]
     assert limit.startswith("${DSL_ALPHA_MEMORY_LIMIT:-"), limit
     assert limit.endswith("6G}"), "an unset variable must still give a real ceiling"
+
+
+# --- the runbook must name things that exist ----------------------------------
+
+RUNBOOK = ROOT / "deploy" / "runbook.md"
+
+
+def test_every_container_the_runbook_stops_is_one_compose_creates(compose):
+    """`docker stop --time 120 dsl-alpha-research` named a container nothing ever created.
+
+    It sat in the runbook for months next to a start command that used `compose run --rm`,
+    which generates a random name and deletes the container on exit — so the documented
+    stop was a no-op, and the only way to end a campaign was the `kill -9` that section
+    exists to forbid. That is not a documentation slip: losing the generation in flight is
+    the failure the whole checkpoint design is for.
+
+    Derived from `compose.yaml` rather than written down, so the check cannot go stale the
+    way the thing it is checking did.
+    """
+    import re
+
+    named = {
+        service["container_name"]
+        for service in compose["services"].values()
+        if "container_name" in service
+    }
+    stopped = set(re.findall(r"docker stop[^\n]*?(dsl-alpha-\S+)", RUNBOOK.read_text()))
+
+    assert stopped, "the runbook must document how to stop a campaign"
+    assert stopped <= named, (
+        f"the runbook stops {stopped - named}, which `compose.yaml` never creates; "
+        f"it creates {named}"
+    )
+
+
+def test_the_runbook_starts_the_campaign_as_a_stoppable_container(compose):
+    """The other half: a stable name is only useful if the start command produces one."""
+    text = RUNBOOK.read_text()
+    assert "--profile campaign up -d campaign" in text
+    assert "run --rm research research --seed" not in text, (
+        "starting a campaign through `run --rm` leaves nothing to send SIGTERM to"
+    )
+
+
+def test_the_runbook_raises_the_memory_limit_for_the_campaign():
+    """A 6 GiB default on a rented box is one worker on sixty-four idle cores.
+
+    The pool is sized from the cgroup, so this variable and not the machine's RAM decides
+    how wide the campaign runs — which makes it the difference between the box being worth
+    renting and not.
+    """
+    text = RUNBOOK.read_text()
+    campaign = text.split("## Run", 1)[1]
+    assert "DSL_ALPHA_MEMORY_LIMIT" in campaign
