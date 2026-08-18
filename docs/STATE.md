@@ -1,6 +1,6 @@
 # Current State
 
-_Last updated: 2026-08-16 (discovery build, local track)_
+_Last updated: 2026-08-17 (discovery build, local track)_
 
 DSL_Alpha is a local Python 3.12 quantitative-research platform. It has a typed DSL,
 point-in-time market-data assembly, genetic search, statistical validation, ensemble,
@@ -161,6 +161,9 @@ Two measurements taken while building it, both of which move the build plan's ar
   `TRANSIENT_FACTOR = 1.8` a worker needs roughly 1 GiB. RAM, not cores, sets the worker
   count: 96 workers need ~93 GiB and 192 need ~187 GiB, and `default_processes` will
   silently run a narrower pool on a box that cannot feed them.
+  > **Superseded.** The factor is 6.5, not 1.8, and a worker needs ~3.5 GiB — see "the
+  > corrected sizing was still killed" below. The conclusion above holds and is stronger
+  > than stated; only the numbers were wrong, and in the fatal direction.
 
 **Measured end to end on the real panel** (1 cycle, 3 generations, population 60, raw IC,
 2 workers — the pool this laptop's free memory allowed):
@@ -574,6 +577,57 @@ guarantee, so it is the one that exists.
 ShellCheck and Hadolint now run in CI. Both cover release surfaces no Python test reaches,
 and both have already shipped defects here — a stop command naming a container that never
 existed, and a hash check that could not verify anything.
+
+## 2026-08-17 the benchmark could not have survived its own last row
+
+The sweep the runbook prescribed — `WORKERS="1 2 4 8 16 32 64"` — **would have been
+`OOMKilled` on the 64-worker row of any box we were realistically going to rent**, after
+every cheaper row had already been paid for. Three things combined, and none of them was
+CI, which was the thing being waited on:
+
+`measure` passes `processes=workers` straight into `ParallelEvaluator`, deliberately
+bypassing `default_processes`, because a benchmark that silently narrowed the pool would
+report a number for a width it never ran. The consequence was that **nothing checked memory
+at all**. At 0.54 GiB per context and `TRANSIENT_FACTOR = 6.5` a 64-worker row projects
+~225 GiB; this file already recorded a 256 GiB box as memory-bound at 43.
+
+`MemoryReport.fits_in` existed for exactly this question, was tested, and **had no
+caller** — the **sixth** instance of this repository's signature failure. It also could not
+have been the guard even if called: it judges a row *after* the row has run.
+
+And `deploy/runbook.md` still argued for the sizing that fails — `TRANSIENT_FACTOR = 1.8`,
+"budget ~1 GiB per worker", "32 workers need ~31 GiB" — wrong by more than 3x in the fatal
+direction, in the document an operator reads at the console.
+
+**The fix, and its caller.** `affordable_processes` splits the memory limit out of
+`default_processes`, which now applies the core cap on top of it, so there is one formula
+rather than two that can drift: a campaign must respect both limits, a benchmark
+legitimately probes past cores but never past RAM. `deploy/benchmark.py` refuses a width it
+cannot hold, naming the ceiling in the operator's units; `--ceiling` reports that width
+without running anything, and `benchmark.sh` reads it once before the sweep and skips the
+rows above it. `--force`/`FORCE=1` overrides, because 6.5 moves with feature count, panel
+length and objective, and a guard that cannot be overridden would freeze the constant this
+tool exists to replace with a measurement. Exit status 3 distinguishes "too wide for this
+box", which is information, from "broken", which stops the sweep.
+
+`context_bytes` moved from `research/runner.py` to `search/parallel.py`, beside the sizing
+functions that consume it — reaching it otherwise meant importing the whole campaign runner
+into a measurement tool.
+
+**Measured, not asserted.** The benchmark was run end to end against `2026-08-17` for the
+first time: 2 workers, 20 candidates, 30.4 s, efficiency 0.94, corpus `7776243f5f06bf87`,
+aggregate peak 3.61 GiB, **worst worker 3.13 GiB** against a 0.54 GiB context — a factor of
+5.8, so the 6.5 constant holds and is still the conservative direction. A full sweep was
+then run through the shell script: identical corpus hash at every width, the width above
+the ceiling skipped and named, the sweep completing rather than aborting, and `FORCE=1`
+confirmed to run a refused width (116 workers above a 115 ceiling).
+
+The one CI failure that prompted all of this was itself a test defect, not a code defect:
+`test_a_tighter_limit_gives_a_smaller_pool` left the core arm of `min(cores, affordable)`
+free, so on a two-core runner both branches clamped to one worker and it failed `1 < 1`
+while the code was correct. It passed locally only because this machine has enough cores
+for memory to be the binding constraint — a test whose verdict depended on the hardware it
+ran on.
 
 ## Current verification status
 

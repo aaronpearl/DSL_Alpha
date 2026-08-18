@@ -677,6 +677,45 @@ def test_cgroup_reader_returns_none_off_a_container():
     assert value is None or value >= 0
 
 
+def test_the_two_pool_limits_share_one_formula(monkeypatch):
+    """`default_processes` is the memory limit capped by cores, not a second formula.
+
+    Split apart so `deploy/benchmark.py` can reach the memory limit *without* the core cap:
+    a benchmark that deliberately probes past the core count is a legitimate measurement,
+    while probing past RAM is an `OOMKilled` on a machine billing by the hour. Two copies
+    of the arithmetic would drift, and the one that drifted would be the one nobody runs.
+    """
+    import search.parallel as parallel
+
+    context = int(0.58 * 1024**3)
+    monkeypatch.setattr(parallel.os, "cpu_count", lambda: 1024)
+    monkeypatch.setattr(parallel, "available_memory_bytes", lambda: 64 * 1024**3)
+
+    assert parallel.default_processes(context) == parallel.affordable_processes(context)
+
+
+def test_the_core_cap_still_binds_when_it_is_the_smaller(monkeypatch):
+    """A campaign must respect both limits; only the benchmark wants one of them."""
+    import search.parallel as parallel
+
+    context = int(0.58 * 1024**3)
+    monkeypatch.setattr(parallel.os, "cpu_count", lambda: 3)
+    monkeypatch.setattr(parallel, "available_memory_bytes", lambda: 64 * 1024**3)
+
+    affordable = parallel.affordable_processes(context)
+    assert affordable is not None and affordable > 2
+    assert parallel.default_processes(context) == 2, "cores minus one, since memory is roomy"
+
+
+def test_an_unknowable_memory_limit_is_none_not_zero(monkeypatch):
+    """None means "the machine will not say". Zero would mean "nothing fits"."""
+    import search.parallel as parallel
+
+    monkeypatch.setattr(parallel, "available_memory_bytes", lambda: None)
+    assert parallel.affordable_processes(int(0.58 * 1024**3)) is None
+    assert parallel.affordable_processes(None) is None
+
+
 def test_a_tighter_limit_gives_a_smaller_pool(monkeypatch):
     """The property that matters: the limit must actually move the worker count.
 

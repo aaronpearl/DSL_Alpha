@@ -11,15 +11,21 @@ docker compose build
 docker compose --profile research run --rm research research doctor
 ```
 
-## First command on any host, before anything else
+## First commands on any host, before anything else
 
 ```bash
 lscpu | grep -E 'Model name|^CPU\(s\)|Thread\(s\) per core'
+free -g
 ```
 
 **A vCPU is not a core.** If `Thread(s) per core` reads 2, the advertised count is threads
 and the physical core count is half of it — every sizing number here halves with it. This
 is measured on arrival, never assumed from the product page.
+
+**And RAM, not cores, is what actually limits this workload.** Product listings lead with
+the core count; the figure that decides how wide the pool can run is the memory, and on a
+dual-EPYC box the two disagree sharply. `benchmark.sh` prints both and then prints the
+worker ceiling it derives from them, so this does not have to be done by hand.
 
 ## Rent, benchmark, then decide
 
@@ -29,13 +35,22 @@ observed on rented hardware.** Replace both before authorising a campaign:
 
 ```bash
 ./deploy/prepare.sh
-BUDGET_PER_WORKER=200 RATE=<your hourly rate> WORKERS="1 2 4 8 16 32" ./deploy/benchmark.sh
+MODE=fixed CORPUS=200 RATE=<your hourly rate> WORKERS="1 2 4 8 16 32 64" ./deploy/benchmark.sh
 ```
 
-The budget is *per worker*, so every row costs about the same wall time —
-`BUDGET_PER_WORKER x t_c` seconds regardless of width. A fixed total made the one-worker
-row take hours, which is why the earlier sweep could not have finished inside the hour
-this procedure is named for.
+`MODE=fixed` scores an identical, hash-verified corpus at every width, which is what a
+scaling curve requires: the rows then differ solely in width. **Every row must print the
+same corpus hash**; a differing hash means the rows scored different work and no speedup
+can be read from them.
+
+The ladder does not need capping by hand. The script asks the machine for its worker
+ceiling before spending anything and skips the widths above it, naming them. Widths above
+the ceiling are not a smaller number — they are an `OOMKilled` with no traceback, on the
+last and most expensive row, after everything below it has already been paid for.
+
+`MODE=capacity` with `BUDGET_PER_WORKER` remains for the different question of
+candidates-per-hour, where every row costs about the same wall time regardless of width
+and corpus identity is not asserted.
 
 Read three columns together: **`$/10k cand`** is the comparison unit across instance
 types, **`efficiency`** is the share of the pool that was busy, and **`peak GiB`** sizes
@@ -58,16 +73,35 @@ usually the most expensive way to buy the work.
 
 ## What to rent
 
-Measured on the `2026-08-15` panel, and the two numbers that decide the shape:
+The two numbers that decide the shape:
 
-- **2.32 s per candidate**, single core, raw IC. The factor-orthogonal default costs more.
-- **0.54 GiB per loaded context**, and `TRANSIENT_FACTOR = 1.8` on top, so budget
-  **~1 GiB per worker**.
+- **2.32 s per candidate**, single core, raw IC, on the `2026-08-15` panel. The
+  factor-orthogonal default costs more. *Not yet re-measured on `2026-08-17`, which is what
+  `latest_snapshot()` now loads — the benchmark's first row replaces this figure.*
+- **0.54 GiB per loaded context**, and `TRANSIENT_FACTOR = 6.5` on top, so budget
+  **~3.5 GiB per worker**.
 
-That gives a hard rule: **RAM, not cores, sets the worker count.** 32 workers need ~31
-GiB, 96 need ~93 GiB, 192 need ~187 GiB. `default_processes` sizes the pool against free
-memory, so a 192-core box with 128 GiB quietly runs ~120 workers and the rest of the
-cores are decorative.
+That factor was 1.8 until `deploy/memory.py` sampled a **3.52 GiB worst worker against a
+0.54 GiB context**. The old value, and the "~1 GiB per worker" rule this section used to
+state, were wrong by more than 3x **in the direction that kills the run** — a campaign
+limited to 3 GiB sized one worker, projected 1.6 GiB, and was `OOMKilled` anyway.
+
+So: **RAM, not cores, sets the worker count**, and it binds far earlier than the old
+numbers implied.
+
+| machine | workers memory allows | what the 1.8 factor claimed |
+|---|---:|---:|
+| 256 GiB / 64 cores | **43** | 157 |
+| 128 GiB / 64 cores | **21** | 78 |
+| 96 GiB / 48 cores | **16** | 58 |
+
+A 64-core box is **memory-bound at roughly 43 workers**, not core-bound at 64. Buying cores
+without the RAM to feed them buys decoration.
+
+6.5 is what has been measured here, not a universal constant — it moves with feature count,
+panel length and objective. `benchmark.sh` reports aggregate and per-worker peaks directly,
+so **size the next machine from a measured row rather than from this number**, and re-run
+skipped widths with `FORCE=1` if the measured `workerGiB` comes in well under it.
 
 Take dedicated vCPU, never shared or burstable: a campaign holds every core at 100% for
 hours, which is exactly what shared plans throttle.

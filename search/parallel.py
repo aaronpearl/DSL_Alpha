@@ -144,6 +144,39 @@ def available_memory_bytes() -> int | None:
         return total_memory_bytes()
 
 
+def context_bytes(ctx: Context) -> int:
+    """Roughly how much memory one loaded context occupies.
+
+    Measured rather than assumed, because it grew fivefold when the feature set did.
+
+    Lives here rather than in `research/runner.py`, where it was, because it is the input
+    to the sizing functions below and `deploy/benchmark.py` needs it too — importing the
+    whole campaign runner to reach a one-line sum would drag the orchestration layer into
+    a measurement tool.
+    """
+    return int(sum(panel.memory_usage(deep=True).sum() for panel in ctx.panels.values()))
+
+
+def affordable_processes(context_bytes: int | None = None) -> int | None:
+    """How many workers memory alone allows, ignoring the core count.
+
+    Split out of `default_processes` because the two callers want different things and
+    silently taking the minimum served only one of them. A campaign must not exceed either
+    limit, so it takes the minimum. A *benchmark* deliberately probes past the core count —
+    that is a legitimate measurement of a machine — but probing past RAM is not a
+    measurement, it is an `OOMKilled` with no traceback and a rented hour already spent.
+
+    Returns None when the machine will not say what it has, which is not the same as zero:
+    the caller must decide whether to proceed unguarded rather than be told "none fit".
+    """
+    available = available_memory_bytes()
+    if not context_bytes or not available:
+        return None
+    # The parent holds a context too, and it is already resident.
+    spare = available * MEMORY_BUDGET - context_bytes
+    return max(1, int(spare // (context_bytes * TRANSIENT_FACTOR)))
+
+
 def default_processes(context_bytes: int | None = None) -> int:
     """How many workers to run, given that each holds its own copy of the panel.
 
@@ -156,13 +189,9 @@ def default_processes(context_bytes: int | None = None) -> int:
     performance gracefully: the machine swaps and then dies.
     """
     cores = max(1, (os.cpu_count() or 2) - 1)
-    available = available_memory_bytes()
-    if not context_bytes or not available:
+    affordable = affordable_processes(context_bytes)
+    if affordable is None:
         return cores
-
-    # The parent holds a context too, and it is already resident.
-    spare = available * MEMORY_BUDGET - context_bytes
-    affordable = int(spare // (context_bytes * TRANSIENT_FACTOR))
     return max(1, min(cores, affordable))
 
 

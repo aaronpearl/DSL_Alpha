@@ -411,14 +411,6 @@ def library_fingerprints(
     return prints
 
 
-def context_bytes(ctx: Context) -> int:
-    """Roughly how much memory one loaded context occupies.
-
-    Measured rather than assumed, because it grew fivefold when the feature set did.
-    """
-    return int(sum(panel.memory_usage(deep=True).sum() for panel in ctx.panels.values()))
-
-
 def load_factor_matrix(index: pd.DatetimeIndex) -> np.ndarray | None:
     """Fama-French factor returns aligned to the training dates, or None if unavailable.
 
@@ -541,6 +533,13 @@ def run_loop(
             f"  resuming at cycle {state.cycle}",
         )
 
+    from search.parallel import (
+        ParallelEvaluator,
+        context_bytes,
+        default_processes,
+        memory_plan,
+    )
+
     # Each worker holds its own copy of the panel, so the pool's memory is
     # (workers x context). The context grew fivefold when the feature set did.
     per_worker = context_bytes(full)
@@ -557,8 +556,6 @@ def run_loop(
         fitness_kwargs["factors"] = factors
         if verbose:
             log.info(f"scoring residual of {factors.shape[1]} risk factors")
-
-    from search.parallel import ParallelEvaluator, default_processes, memory_plan
 
     evaluator_cm = ParallelEvaluator(
         snapshot,

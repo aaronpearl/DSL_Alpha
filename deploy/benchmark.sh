@@ -32,27 +32,59 @@ if command -v lscpu >/dev/null 2>&1; then
     # A "vCPU" is not always a core. Two threads per core halves every sizing number.
     lscpu | grep -E 'Model name|Thread\(s\) per core|Core\(s\) per socket' || true
 fi
+# RAM, not cores, sets the worker count on this workload, and no product page states it
+# reliably. Printed next to the core count so the two are read together.
+if command -v free >/dev/null 2>&1; then
+    free -g | grep -E '^Mem:' || true
+fi
 if [ -n "$RAW_IC" ]; then
     echo "objective: RAW IC (diagnostic; production scores the factor residual)"
 fi
 echo "mode: ${MODE}   rate: \$${RATE}/hour"
+
+# Ask the machine how wide it can go *before* spending anything, and say so. Nothing used
+# to check this: a row is run at exactly the width asked for, so a ladder ending in 64 on a
+# box that can hold 43 was OOM-killed on its last and most expensive row, after every
+# cheaper row had already been paid for. FORCE=1 runs the full ladder anyway, which is how
+# the per-worker estimate gets corrected by measurement rather than assumed forever.
+common=()
+[ -n "${SNAPSHOT:-}" ] && common+=(--snapshot "$SNAPSHOT")
+[ -n "$RAW_IC" ] && common+=(--raw-ic)
+
+ceiling=$("$PYTHON" -m deploy.benchmark --ceiling "${common[@]}")
+echo "memory ceiling: ${ceiling} workers for this snapshot on this machine"
 echo
 
 printf "%-8s %-8s %-9s %-10s %-10s %-10s %-11s %-18s %-11s\n" \
     "workers" "trials" "seconds" "cand/sec" "poolGiB" "workerGiB" "efficiency" "corpus" "\$/10k"
 
 for w in $WORKERS; do
-    args=(--workers "$w" --mode "$MODE" --rate "$RATE")
+    if [ -z "${FORCE:-}" ] && [ "$ceiling" != "unknown" ] && [ "$w" -gt "$ceiling" ]; then
+        printf '%-8s %s\n' "$w" "skipped: above the ${ceiling}-worker memory ceiling (FORCE=1 to run it)"
+        continue
+    fi
+    args=(--workers "$w" --mode "$MODE" --rate "$RATE" "${common[@]}")
+    [ -n "${FORCE:-}" ] && args+=(--force)
     if [ "$MODE" = "fixed" ]; then
         args+=(--corpus "$CORPUS")
     else
         args+=(--budget-per-worker "$BUDGET_PER_WORKER")
     fi
-    [ -n "$RAW_IC" ] && args+=(--raw-ic)
 
-    "$PYTHON" -m deploy.benchmark "${args[@]}" \
-    | awk -F'\t' '{printf "%-8s %-8s %-9s %-10s %-10s %-10s %-11s %-18s %-11s\n", \
-                   $1,$2,$3,$4,$5,$6,$7,$8,$9}'
+    # Captured rather than piped so a refusal can be told from a crash. Exit 3 means the
+    # row does not fit — worth reporting and carrying on, since the rows below it are
+    # still a scaling curve. Anything else is a real failure and stops the sweep.
+    status=0
+    row=$("$PYTHON" -m deploy.benchmark "${args[@]}") || status=$?
+    if [ "$status" = 0 ]; then
+        printf '%s\n' "$row" \
+        | awk -F'\t' '{printf "%-8s %-8s %-9s %-10s %-10s %-10s %-11s %-18s %-11s\n", \
+                       $1,$2,$3,$4,$5,$6,$7,$8,$9}'
+    elif [ "$status" = 3 ]; then
+        printf '%-8s %s\n' "$w" "refused: does not fit in memory (reason above)"
+    else
+        exit "$status"
+    fi
 done
 
 cat <<'MESSAGE'
@@ -71,6 +103,11 @@ Read four columns together:
 
 In fixed mode every row must show the SAME corpus hash. A differing hash means the rows
 scored different work and no speedup can be read from them.
+
+Widths above the memory ceiling are skipped rather than attempted, because attempting one
+costs the row and everything queued behind it. If workerGiB comes in well under the
+estimate the ceiling was computed from, re-run those widths with FORCE=1 — the ceiling is
+a projection from a measured constant, and this is the tool that corrects it.
 
 Choose the worker count at the efficiency knee, not the advertised vCPU count, and record
 the winning row in docs/STATE.md before authorising a campaign at scale.
