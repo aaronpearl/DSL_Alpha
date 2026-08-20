@@ -57,7 +57,7 @@ observed on rented hardware.** Replace both before authorising a campaign:
 ```bash
 docker compose build
 ./deploy/prepare.sh
-DSL_ALPHA_MEMORY_LIMIT=<most of RAM, e.g. 200G> docker compose --profile benchmark run --rm \
+DSL_ALPHA_MEMORY_LIMIT=<90% of the `total` from `free -g`> docker compose --profile benchmark run --rm \
     -e MODE=fixed -e CORPUS=200 -e RATE=<your hourly rate> \
     -e WORKERS="1 2 4 8 16 32 64" benchmark
 ```
@@ -68,9 +68,16 @@ and if it somehow did, it would measure a different configuration than the one b
 different interpreter, unpinned library versions, and no BLAS thread pinning. A cost model
 measured somewhere other than where the work happens is not a cost model.
 
-**Raise `DSL_ALPHA_MEMORY_LIMIT` first.** The sweep asks the *cgroup* how much it may use,
-so the container's limit decides the worker ceiling — not the machine's RAM. Left at the
-6 GiB default, a 256 GiB box would skip every row above the first.
+**Set `DSL_ALPHA_MEMORY_LIMIT` from `free -g`, not from what you bought.** The rule is
+**90% of the `total` column** — 90 rather than 80 because nothing else runs there; the
+benchmark service has no database dependency, so PostgreSQL never starts. The sweep asks the
+*cgroup* how much it may use, so this value and not the machine's RAM decides the worker
+ceiling. Left at the 6 GiB default, a large box skips every row above the first.
+
+Take the number from the machine because the machine is what is true. A box ordered as
+512 GB arrived reporting `Mem: 251` — a limit computed from the order form would have set a
+cgroup ceiling at nearly twice physical RAM, and the guard cannot protect a run when the
+figure it reads is itself wrong.
 
 `MODE=fixed` scores an identical, hash-verified corpus at every width, which is what a
 scaling curve requires: the rows then differ solely in width. **Every row must print the
@@ -176,15 +183,39 @@ tested is the tree that runs.
 
 ```bash
 ssh server 'mkdir -p /srv/dsl-alpha'
-rsync -a --info=progress2 --exclude .venv --exclude data/cache --exclude .git \
+
+# Code and reference data. `--exclude=data/cache` keeps the vendor history out; the three
+# credential excludes are the point of pushing a tree rather than cloning one.
+rsync -a --progress \
+    --exclude=.venv --exclude=.git --exclude=data/cache \
+    --exclude=secrets --exclude=.env --exclude=logs \
     ./ server:/srv/dsl-alpha/
-rsync -a --info=progress2 data/cache/panels/  server:/srv/dsl-alpha/data/cache/panels/
-rsync -a data/cache/ff_factors.parquet        server:/srv/dsl-alpha/data/cache/
-rsync -a data/reference/                      server:/srv/dsl-alpha/data/reference/
+
+# rsync does not create intermediate directories, and `data/cache` was just excluded.
+ssh server 'mkdir -p /srv/dsl-alpha/data/cache/panels'
+
+# Only the snapshot that will actually be loaded.
+rsync -a --progress data/cache/panels/2026-08-17/ \
+    server:/srv/dsl-alpha/data/cache/panels/2026-08-17/
+rsync -a data/cache/ff_factors.parquet server:/srv/dsl-alpha/data/cache/
 
 ssh server 'cd /srv/dsl-alpha && ./deploy/prepare.sh'
 ssh server 'cd /srv/dsl-alpha && docker compose --profile research run --rm research research doctor'
 ```
+
+**`--progress`, not `--info=progress2`.** macOS ships openrsync ("rsync version 2.6.9
+compatible") and rejects the GNU flag outright, so the documented command failed on the
+first line on the machine most likely to be running it.
+
+**The credential excludes are not optional.** `rsync -a ./` does not consult `.gitignore`,
+so without them this uploads `.env` — which holds a live `TIINGO_API_KEY` — along with
+`secrets/postgres_password` and `secrets/dashboard_password`, to a host whose whole purpose
+is being destroyed. The paragraph above promised no credentials on that machine; the command
+sent three. The box needs none of them: the benchmark reads panels from disk, never calls
+Tiingo, and never opens the database, and `prepare.sh` generates its own passwords there.
+
+`data/reference/` needs no separate command — it is not excluded, so the first transfer
+carries it.
 
 Never copy `.venv` — it is hundreds of megabytes of host-architecture binaries that will
 not run on the target anyway. The container builds its own.

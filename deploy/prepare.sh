@@ -79,15 +79,31 @@ fi
 
 mkdir -p logs secrets data/state
 
-if [ ! -f secrets/postgres_password ]; then
-    # Generated rather than chosen: a password nobody typed is one nobody reuses, and it
-    # never passes through a shell history.
-    command -v openssl >/dev/null 2>&1 || fail "openssl is required to generate the password"
-    openssl rand -hex 24 > secrets/postgres_password
-    chmod 600 secrets/postgres_password
-    echo "created secrets/postgres_password"
-elif [ ! -s secrets/postgres_password ]; then
-    fail "secrets/postgres_password exists but is empty; delete it and rerun"
-fi
+# Every secret `compose.yaml` declares, not just the obvious one.
+#
+# This created `postgres_password` alone while Compose declared two, so on a fresh host the
+# research service died on `invalid mount config for type "bind": bind source path does not
+# exist: secrets/dashboard_password` — and the benchmark, which composes from the same
+# service, would have died identically. It passed everywhere it was tried because the
+# development machine already had the second file from an earlier session: the one place it
+# could fail was the rented box, at the first command that mattered.
+#
+# `tests/test_deployment.py` checks this list against `compose.yaml`, so adding a third
+# secret there without adding it here fails the suite rather than the server.
+SECRETS="postgres_password dashboard_password"
 
-echo "ready: logs/, data/state/, secrets/postgres_password, and every bound input is present"
+for name in $SECRETS; do
+    path="secrets/$name"
+    if [ ! -f "$path" ]; then
+        # Generated rather than chosen: a password nobody typed is one nobody reuses, and it
+        # never passes through a shell history.
+        command -v openssl >/dev/null 2>&1 || fail "openssl is required to generate $name"
+        openssl rand -hex 24 > "$path"
+        chmod 600 "$path"
+        echo "created $path"
+    elif [ ! -s "$path" ]; then
+        fail "$path exists but is empty; delete it and rerun"
+    fi
+done
+
+echo "ready: logs/, data/state/, ${SECRETS// /, }, and every bound input is present"

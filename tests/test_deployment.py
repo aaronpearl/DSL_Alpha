@@ -600,3 +600,40 @@ def test_the_runbook_raises_the_memory_limit_for_the_campaign():
     text = RUNBOOK.read_text()
     campaign = text.split("## Run", 1)[1]
     assert "DSL_ALPHA_MEMORY_LIMIT" in campaign
+
+
+PREPARE = ROOT / "deploy" / "prepare.sh"
+
+
+def test_prepare_generates_every_secret_compose_declares(compose):
+    """A declared secret nothing creates is a stack that cannot start.
+
+    `prepare.sh` generated `postgres_password` while `compose.yaml` declared two, so a fresh
+    host died on `bind source path does not exist: secrets/dashboard_password` — and the
+    benchmark, composed from the same service definition, would have died identically. It
+    passed every local run because the development machine already had the second file from
+    an earlier session. The rented box was the first place it could fail, at the first
+    command that mattered.
+
+    Derived from `compose.yaml` rather than written down, so a third secret added there
+    fails this test instead of the server.
+    """
+    import re
+
+    declared = set(compose["secrets"])
+    match = re.search(r'^SECRETS="([^"]+)"', PREPARE.read_text(), re.MULTILINE)
+    assert match, "prepare.sh must declare the secrets it generates in a SECRETS list"
+    generated = set(match.group(1).split())
+
+    assert declared == generated, (
+        f"compose declares {sorted(declared)} but prepare.sh generates {sorted(generated)}; "
+        f"missing: {sorted(declared - generated)}"
+    )
+
+
+def test_every_declared_secret_points_at_the_directory_prepare_creates(compose):
+    """The two halves must agree on the path as well as the name."""
+    for name, spec in compose["secrets"].items():
+        assert spec["file"] == f"./secrets/{name}", (
+            f"{name} points at {spec['file']}, which prepare.sh does not create"
+        )
