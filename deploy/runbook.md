@@ -57,10 +57,27 @@ observed on rented hardware.** Replace both before authorising a campaign:
 ```bash
 docker compose build
 ./deploy/prepare.sh
-DSL_ALPHA_MEMORY_LIMIT=<90% of the `total` from `free -g`> docker compose --profile benchmark run --rm \
+
+nohup env DSL_ALPHA_MEMORY_LIMIT=<90% of the `total` from `free -g`> \
+  docker compose --profile benchmark run --rm \
     -e MODE=fixed -e CORPUS=200 -e RATE=<your hourly rate> \
-    -e WORKERS="1 2 4 8 16 32 64" benchmark
+    -e WORKERS="1 2 4 8 16 32" benchmark >/dev/null 2>&1 &
+
+tail -f logs/benchmark-*.log      # Ctrl-C stops watching, not the run
 ```
+
+**Detached, because an hour is longer than an SSH session.** `docker compose run` attaches to
+your terminal and takes the container down with it — a dropped connection or a closed laptop
+kills the sweep partway through the most expensive row. `nohup ... &` survives it, and you can
+reattach with `tail -f` as often as you like.
+
+**No `tee`, no `>`.** The script writes its own timestamped results file under `logs/` and
+refuses to overwrite an existing one. Persistence used to be the operator's job, and a
+completed sweep was once destroyed by a later redirect at the same path before anyone read it.
+
+**A finished container disappears exactly like a killed one.** `--rm` removes both, so
+`docker ps` cannot tell you which happened — read the log instead. If it ends with the
+"Choose the worker count at the efficiency knee" block, the sweep completed.
 
 **In the container, not on the host**, and this is not a preference. A host run could not
 work on a fresh server — nothing outside the image installs Python or the dependency set —

@@ -670,3 +670,47 @@ def test_prepare_only_chowns_when_it_can():
     """
     text = PREPARE.read_text()
     assert '[ "$(id -u)" = 0 ]' in text, "the chown must be guarded on running as root"
+
+
+# --- the results are the product, and must survive ---------------------------
+
+
+def test_the_benchmark_persists_its_own_results():
+    """An hour of paid compute produces one artefact; the script used to print it and stop.
+
+    Persistence was the operator's job — `| tee` — so it survived only until someone pointed
+    a `>` at the same path. That happened: a completed sweep on a rented box was truncated by
+    a restart command before anyone read it, and the hour was spent twice. `logs/` is a
+    mounted volume, so it outlives the `--rm` container that wrote it.
+    """
+    text = BENCHMARK.read_text()
+    assert "RESULTS=" in text, "the script must name a results file itself"
+    assert "logs/benchmark-" in text, "results belong on the mounted volume, not in scrollback"
+    assert "date -u" in text, "timestamped, so a re-run cannot collide with an earlier one"
+
+
+def test_the_benchmark_refuses_to_overwrite_results():
+    """Snapshots are immutable because they are evidence. So is a benchmark row.
+
+    Every later cost decision cites these numbers, and `save_panels` already refuses to
+    overwrite for exactly this reason.
+    """
+    text = BENCHMARK.read_text()
+    assert 'if [ -e "$RESULTS" ]' in text
+    assert "immutable" in text
+
+
+def test_the_benchmark_counts_cores_that_exist():
+    """GNU `nproc` honours OMP_NUM_THREADS, which this same file exports as 1.
+
+    A bare `nproc` therefore reported "logical CPUs: 1" on a 128-thread machine, in the
+    permanent record of a 64-core scaling curve — and defeated the vCPU-versus-core
+    comparison the surrounding lines exist to make. Measured: with OMP_NUM_THREADS=1,
+    `nproc` returns 1 while `nproc --all` returns the true count.
+    """
+    text = BENCHMARK.read_text()
+    assert "nproc --all" in text
+    assert "export OMP_NUM_THREADS=1" in text, (
+        "the assertion above is only meaningful because this file sets the variable "
+        "that a bare nproc would obey"
+    )

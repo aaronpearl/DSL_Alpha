@@ -43,7 +43,34 @@ PYTHON="${PYTHON:-python}"
 # benchmark on the cheaper objective under-prices the campaign it exists to size.
 RAW_IC="${RAW_IC:-}"
 
-cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
+# Persist the results here, rather than leaving it to whoever runs this.
+#
+# An hour of paid compute produces exactly one artefact, and this script used to print it to
+# stdout and nothing else — so it survived only if the operator remembered `| tee`, and only
+# until someone pointed a `>` at the same path. That is what happened: a completed sweep was
+# truncated by a restart command before anyone had read it, and an hour was spent twice.
+#
+# `logs/` is a mounted volume, so it outlives the `--rm` container. Timestamped so a re-run
+# cannot collide with an earlier one, and an existing file is refused rather than appended to
+# or overwritten — snapshots in this project are immutable because they are evidence, and a
+# benchmark row is evidence every later cost decision cites.
+mkdir -p logs
+RESULTS="${RESULTS:-logs/benchmark-$(date -u +%Y%m%dT%H%M%SZ).log}"
+if [ -e "$RESULTS" ]; then
+    echo "benchmark: $RESULTS already exists; results are immutable. Set RESULTS= to another path." >&2
+    exit 1
+fi
+# `tee` rather than a plain redirect: the operator watching the run still sees every row as
+# it lands, which is the whole reason anyone sits with it.
+exec > >(tee -a "$RESULTS") 2>&1
+echo "results: $RESULTS"
+
+# `--all`, because GNU nproc honours OMP_NUM_THREADS — which this script exports as 1 a few
+# lines above for the BLAS pinning. A bare `nproc` therefore reported "logical CPUs: 1" on a
+# 128-thread machine, in the permanent record of a 64-core scaling curve, and defeated the
+# vCPU-versus-core comparison the next few lines exist to make. Measured: with
+# OMP_NUM_THREADS=1, `nproc` returns 1 and `nproc --all` returns the true count.
+cores=$(nproc --all 2>/dev/null || sysctl -n hw.ncpu)
 echo "host: $(uname -srm)  logical CPUs: ${cores}"
 if command -v lscpu >/dev/null 2>&1; then
     # A "vCPU" is not always a core. Two threads per core halves every sizing number.
