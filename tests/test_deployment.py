@@ -637,3 +637,36 @@ def test_every_declared_secret_points_at_the_directory_prepare_creates(compose):
         assert spec["file"] == f"./secrets/{name}", (
             f"{name} points at {spec['file']}, which prepare.sh does not create"
         )
+
+
+def test_prepare_hands_secrets_to_the_uid_the_image_runs_as():
+    """A 0600 root-owned secret is unreadable by the process that must read it.
+
+    Compose bind-mounts these files into `/run/secrets/` with host ownership intact, so on a
+    real Linux host `doctor` reported `cannot read DSL_ALPHA_PASSWORD_FILE ... Permission
+    denied` while the identical stack was healthy on macOS, where the bind-mount layer
+    translates ownership and hides it.
+
+    The UID is derived from the Dockerfile rather than written down twice: a constant that
+    silently disagrees with the image is the same defect one layer along.
+    """
+    import re
+
+    image_uid = re.search(r"useradd[^\n]*--uid (\d+)", DOCKERFILE.read_text())
+    script_uid = re.search(r"^CONTAINER_UID=(\d+)", PREPARE.read_text(), re.MULTILINE)
+
+    assert image_uid, "the Dockerfile must pin the UID it runs as"
+    assert script_uid, "prepare.sh must declare the UID it hands secrets to"
+    assert image_uid.group(1) == script_uid.group(1), (
+        f"image runs as {image_uid.group(1)} but prepare.sh chowns to {script_uid.group(1)}"
+    )
+
+
+def test_prepare_only_chowns_when_it_can():
+    """Local development runs as an ordinary user, where chown to another UID fails.
+
+    Guarding on `id -u` keeps the script usable on the machine where the bind-mount layer
+    makes the chown unnecessary anyway.
+    """
+    text = PREPARE.read_text()
+    assert '[ "$(id -u)" = 0 ]' in text, "the chown must be guarded on running as root"

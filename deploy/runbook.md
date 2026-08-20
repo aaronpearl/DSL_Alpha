@@ -229,8 +229,12 @@ carries it.
 Never copy `.venv` — it is hundreds of megabytes of host-architecture binaries that will
 not run on the target anyway. The container builds its own.
 
-`prepare.sh` creates `logs/`, generates `secrets/postgres_password`, and **fails loudly if
-an immutable input is missing** rather than letting Docker create a directory where a file
+A `database` verdict of `unsafe` does **not** block the benchmark — the sweep never opens a
+connection and the `benchmark` service has no database dependency — but clear it before any
+campaign.
+
+`prepare.sh` creates `logs/`, generates every secret `compose.yaml` declares, hands them to
+the UID the image runs as, and **fails loudly if an immutable input is missing** rather than letting Docker create a directory where a file
 belongs. `doctor` reporting the snapshot as found is the check that proves the whole path
 works; run it before anything expensive.
 

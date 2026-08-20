@@ -105,6 +105,17 @@ mkdir -p logs secrets data/state
 # secret there without adding it here fails the suite rather than the server.
 SECRETS="postgres_password dashboard_password"
 
+# The UID the image runs as (`Dockerfile`: useradd --uid 10001 dslalpha). Compose bind-mounts
+# these files into /run/secrets/ with their host ownership intact, so a 0600 root-owned
+# secret is unreadable by the process that needs it — `doctor` reported exactly that on a
+# rented box: `cannot read DSL_ALPHA_PASSWORD_FILE ... Permission denied`, while the same
+# stack was healthy on macOS, where bind mounts translate ownership and hide it.
+#
+# Changing the owner rather than widening the mode: the credential stays readable by one
+# account instead of by everyone on the host. `tests/test_deployment.py` checks this constant
+# against the Dockerfile so the two cannot drift apart.
+CONTAINER_UID=10001
+
 for name in $SECRETS; do
     path="secrets/$name"
     if [ ! -f "$path" ]; then
@@ -114,7 +125,15 @@ for name in $SECRETS; do
         openssl rand -hex 24 > "$path"
         chmod 600 "$path"
         echo "created $path"
-    elif [ ! -s "$path" ]; then
+    fi
+    # Every run, not only on creation: a secret copied in by hand or restored from a backup
+    # has whatever ownership it arrived with.
+    if [ "$(id -u)" = 0 ]; then
+        # Only as root. Local development runs as an ordinary user on macOS, where chown to
+        # another UID fails and the bind-mount layer makes it unnecessary.
+        chown "$CONTAINER_UID:$CONTAINER_UID" "$path"
+    fi
+    if [ ! -s "$path" ]; then
         fail "$path exists but is empty; delete it and rerun"
     fi
 done
