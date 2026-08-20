@@ -3,6 +3,7 @@
 from data.panels_io import latest_snapshot, load_context
 
 from .doctor import DoctorCheck, Readiness, doctor_exit_code, format_report, run_checks
+from .registry import ExperimentDefinition, RunRecord
 from .runner import (
     CheckpointError,
     FactorModeError,
@@ -14,8 +15,14 @@ from .runner import (
     run_loop,
     save_checkpoint,
 )
+from .telemetry import EventSink, EventType, Severity
 
 __all__ = [
+    "EventSink",
+    "EventType",
+    "Severity",
+    "ExperimentDefinition",
+    "RunRecord",
     "DoctorCheck",
     "Readiness",
     "LoopConfig",

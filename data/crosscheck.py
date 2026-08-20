@@ -1,9 +1,10 @@
 """Checking our prices against somebody else's.
 
-`outlier_mask` catches a bad print only when it *reverses* the next day, which is the
-right rule for keeping genuine crash and takeover days in the panel — and it means a
-sustained error passes silently. A price that is simply wrong from a given date onward,
-a mis-applied split, a stale series that never recovers: none of those reverse.
+`outlier_mask` may only use same-day evidence, so it catches a close outside its own
+bar and nothing subtler — a reversal is tomorrow's information and acting on it would be
+lookahead. `reversal_candidates` records that evidence for review instead of applying it.
+Neither notices a *sustained* error: a price simply wrong from a given date onward, a
+mis-applied split, a stale series that never recovers.
 
 Rank IC lives in the tails, so a handful of bad prints can dominate it. A second source
 is the only way to notice.

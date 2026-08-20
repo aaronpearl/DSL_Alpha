@@ -24,6 +24,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from math import nan
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -32,11 +34,34 @@ import pandas as pd
 from backtesting.returns import forward_returns
 from dsl import Context, Expr, canonical, expr_hash
 
+from . import grammar as productive_grammar
 from .fitness import Fitness, FitnessCache, evaluate_fitness, similarity
-from .generate import initial_population, random_alpha
+from .generate import initial_population as retry_initial_population
+from .generate import random_alpha as retry_random_alpha
 from .operators import crossover, mutate
 from .parallel import MEMORY_FLOOR, memory_is_critical
 from .simplify import skeleton
+
+#: Which grammar builds new expressions. "productive" samples only productions that can
+#: terminate, so realised operator frequency follows a declared prior instead of falling
+#: out of retry statistics — measured deviation from uniform 0.150 against 0.345, with
+#: boolean connectives at 2.22% of nodes against 0.30%. "retry" is the previous
+#: behaviour, kept so old campaigns stay reproducible and so the change is a comparison
+#: rather than a replacement.
+#: Typed so callers get a checked signature rather than `Any`. Without the annotation the
+#: tuple's members are unknown, so `build_alpha(rng, max_depth=...)` type-checks as calling
+#: a function of unknown type — in three separate modules — and a signature change here
+#: would be caught by none of them.
+GrammarPair = tuple[
+    Callable[..., Expr],
+    Callable[..., list[Expr]],
+]
+
+GRAMMARS: dict[str, GrammarPair] = {
+    "productive": (productive_grammar.random_alpha, productive_grammar.initial_population),
+    "retry": (retry_random_alpha, retry_initial_population),
+}
+DEFAULT_GRAMMAR = "productive"
 
 #: train, validation, holdout. The middle segment exists to absorb threshold tuning.
 #: Dates dropped from the end of each segment so a forward label cannot straddle the
@@ -46,17 +71,42 @@ DEFAULT_PURGE = 5
 DEFAULT_SPLIT = (0.6, 0.2)
 
 
-def slice_context(ctx: Context, lo: int, hi: int) -> Context:
+def slice_context(ctx: Context, lo: int, hi: int, warmup: int | None = None) -> Context:
+    """Rows `[lo, hi)` to score, preceded by `warmup` rows of history to prime operators.
+
+    `warmup=None` takes **all** available history before `lo`. That makes segment
+    evaluation identical to continuous evaluation by construction, rather than identical
+    to within whatever tolerance a chosen prefix length happens to buy — which for a
+    recursive filter is a decaying error with no clean cutoff. Pass an integer to bound
+    the prefix when memory matters more than exactness.
+
+    Measured on the pinned 5685 x 823 x 30 snapshot, the prefix costs:
+
+    | segment    | scored | panels before | panels now |
+    |------------|-------:|--------------:|-----------:|
+    | train      |   3406 |        348 MB |     348 MB |
+    | validation |   1132 |        116 MB |     465 MB |
+    | holdout    |   1137 |        117 MB |     582 MB |
+
+    The search is unaffected — the first segment has no history to carry, so `train` is
+    byte-for-byte what it was. The cost lands on validation and holdout, which are used
+    one at a time by an offline command rather than held together in a worker pool.
+    """
+    start = 0 if warmup is None else max(0, lo - warmup)
     return Context(
-        panels={k: v.iloc[lo:hi] for k, v in ctx.panels.items()},
-        market={k: v.iloc[lo:hi] for k, v in ctx.market.items()},
-        sectors=ctx.sectors.iloc[lo:hi],
+        panels={k: v.iloc[start:hi] for k, v in ctx.panels.items()},
+        market={k: v.iloc[start:hi] for k, v in ctx.market.items()},
+        sectors=ctx.sectors.iloc[start:hi],
         min_names_per_sector=ctx.min_names_per_sector,
+        warmup=lo - start,
     )
 
 
 def split_context(
-    ctx: Context, *fractions: float, purge: int = DEFAULT_PURGE
+    ctx: Context,
+    *fractions: float,
+    purge: int = DEFAULT_PURGE,
+    warmup: int | None = None,
 ) -> tuple[Context, ...]:
     """Cut the panel into consecutive date segments, purged at the seams.
 
@@ -93,7 +143,11 @@ def split_context(
     purged = [(lo, hi - purge) for lo, hi in bounds[:-1]] + [bounds[-1]]
     if any(hi <= lo for lo, hi in purged):
         raise ValueError(f"purge of {purge} dates leaves a segment empty")
-    return tuple(slice_context(ctx, lo, hi) for lo, hi in purged)
+    # Every segment after the first carries the history before it as a warm-up prefix.
+    # That is not leakage in the other direction: features computed from earlier dates
+    # are exactly what a live process would hold on the segment's first day. The purge
+    # above still protects the labels, which are what actually run forward.
+    return tuple(slice_context(ctx, lo, hi, warmup=warmup) for lo, hi in purged)
 
 
 @dataclass
@@ -124,6 +178,11 @@ class EvolutionResult:
     next_generation: int = 0
     best_so_far: float = float("-inf")
     stagnant_for: int = 0
+    #: Seconds spent scoring the starting population, before generation zero. Kept apart
+    #: from the per-generation timings because it is a one-off whose size depends on how
+    #: much of the seed set the cache already held — folding it into the first generation
+    #: would make that generation look permanently slower than the ones after it.
+    setup_seconds: float = 0.0
 
     @property
     def converged(self) -> bool:
@@ -385,9 +444,10 @@ def evolve(
     generations: int = 20,
     population_size: int = 2000,
     horizon: int = 5,
-    elite: int = 16,
-    crossover_rate: float = 0.6,
-    mutation_rate: float = 0.45,
+    elite: int | None = None,
+    elite_fraction: float = 0.02,
+    crossover_rate: float = 0.50,
+    mutation_rate: float = 0.30,
     tournament_k: int = 3,
     seed: int = 0,
     max_depth: int = 4,
@@ -409,6 +469,7 @@ def evolve(
     initial_hall: list[Expr] | None = None,
     patience: int | None = None,
     min_diversity: float = 0.05,
+    grammar: str = DEFAULT_GRAMMAR,
 ) -> EvolutionResult:
     """Search expression space for alphas, scoring only on `ctx`.
 
@@ -448,8 +509,15 @@ def evolve(
     def score(expr: Expr) -> Fitness:
         return cache.get(expr, lambda e: evaluate_fitness(e, ctx, fwd, **kwargs))
 
+    #: What the last `score_batch` cost. A generation's wall time is uninterpretable
+    #: without it: a batch that was 90% cache hits is fast because of the cache, not
+    #: because the machine is quick, and reading the first as the second is how a
+    #: benchmark comes to predict a campaign it has nothing in common with.
+    batch: dict[str, float] = {"seconds": 0.0, "scored": 0.0, "cached": 0.0, "efficiency": nan}
+
     def score_batch(exprs: list[Expr]) -> list[Individual]:
         """Score a generation, using the cache first and the evaluator for the rest."""
+        started = perf_counter()
         pending, known = [], {}
         for expr in exprs:
             key = canonical(expr)
@@ -458,22 +526,50 @@ def evolve(
                 pending.append(expr)
             else:
                 known[key] = cached
+        batch["scored"] = float(len(pending))
+        batch["cached"] = float(len(exprs) - len(pending))
+        batch["efficiency"] = nan
         if pending:
             if evaluator is not None:
                 fresh = evaluator.score(pending)
                 for key, fitness in fresh.items():
                     cache.put(key, fitness)
                 known.update(fresh)
+                measure = getattr(evaluator, "efficiency", None)
+                if callable(measure):
+                    batch["efficiency"] = float(measure(perf_counter() - started))
             else:
                 for expr in pending:
                     known[canonical(expr)] = score(expr)
+        batch["seconds"] = perf_counter() - started
         return [Individual(e, known[canonical(e)]) for e in exprs]
 
     seeded = list(seed_population or [])
+    if not 0.0 <= crossover_rate <= 1.0 or not 0.0 <= mutation_rate <= 1.0:
+        raise ValueError(f"rates must lie in [0, 1], got {crossover_rate}, {mutation_rate}")
+    if crossover_rate + mutation_rate > 1.0:
+        # The old defaults were 0.6 and 0.45. Summing to 1.05, the `else` branch that
+        # produces random immigrants was **unreachable** — the search advertised a fresh
+        # blood rate it never applied, except in the one adaptive path where mutation was
+        # scaled to 0.75x and 6.2% leaked through. Rates are a distribution now, and one
+        # that does not sum to at most one is a configuration error rather than a
+        # silently truncated draw.
+        raise ValueError(
+            f"crossover_rate + mutation_rate must not exceed 1, got "
+            f"{crossover_rate} + {mutation_rate} = {crossover_rate + mutation_rate}; "
+            "the remainder is the random-immigrant share"
+        )
+    if not 0.0 < elite_fraction <= 0.5:
+        raise ValueError(f"elite_fraction must lie in (0, 0.5], got {elite_fraction}")
+    if grammar not in GRAMMARS:
+        raise ValueError(f"unknown grammar {grammar!r}; known: {sorted(GRAMMARS)}")
+    build_alpha, build_population = GRAMMARS[grammar]
+
     starting = seeded[:population_size]
     if len(starting) < population_size:
-        starting += [e for e in initial_population(rng, population_size - len(starting), max_depth)]
+        starting += [e for e in build_population(rng, population_size - len(starting), max_depth)]
     population = score_batch(starting)
+    setup_seconds = batch["seconds"]
     hall: dict[str, Individual] = {}
     for individual in score_batch(list(initial_hall or [])):
         if individual.fitness.viable:
@@ -485,6 +581,7 @@ def evolve(
     generation = start_generation - 1
 
     for generation in range(start_generation, generations):
+        generation_started = perf_counter()
         population.sort(key=lambda ind: ind.value, reverse=True)
         for ind in population[:keep_best]:
             if ind.fitness.viable:
@@ -505,10 +602,17 @@ def evolve(
         # Mutate harder when the population starts converging on one idea and back off
         # when it is already spread out. Cheaper than a full restart, which throws away
         # a working population that may still have unexplored branches in it.
+        # Adaptation moves mutation *within* the budget the immigrant share leaves, so
+        # the three branches keep summing to at most one. Clamping to 1 - crossover_rate
+        # instead, as this used to, silently ate the immigrant share whenever diversity
+        # was low — exactly when fresh blood is most wanted.
+        immigrant_floor = 1.0 - crossover_rate - mutation_rate
         effective_mutation = mutation_rate
         if np.isfinite(diversity):
             if diversity < LOW_DIVERSITY:
-                effective_mutation = min(1.0 - crossover_rate, mutation_rate * 1.5)
+                effective_mutation = min(
+                    1.0 - crossover_rate - immigrant_floor, mutation_rate * 1.5
+                )
             elif diversity > HIGH_DIVERSITY:
                 effective_mutation = mutation_rate * 0.75
         rows.append(
@@ -552,7 +656,12 @@ def evolve(
         # Elites must leave room for offspring. A default tuned for a large population
         # (40 of 2000) would otherwise consume a small one entirely, and a generation
         # made only of survivors evolves nothing.
-        n_elite = max(1, min(elite, population_size // 4))
+        # A fraction, not an absolute count. `elite=16` meant 8% of a 200-population and
+        # 0.8% of a 2,000 one, so selection pressure changed silently with population
+        # size — and the absolute default was paired with a population the loop never
+        # used. `elite` is still accepted as an explicit override for old callers.
+        wanted = elite if elite is not None else max(1, round(population_size * elite_fraction))
+        n_elite = max(1, min(wanted, population_size // 4))
         # crowding_penalty == 0 disables diversity pressure everywhere, elites included,
         # so the two cannot silently disagree about whether it is switched on.
         threshold = adaptive_similarity(population)
@@ -573,9 +682,36 @@ def evolve(
             elif draw < crossover_rate + effective_mutation:
                 child = mutate(tournament(population, rng, tournament_k, selection).expr, rng)
             else:
-                child = random_alpha(rng, max_depth=max_depth)
+                child = build_alpha(rng, max_depth=max_depth)
             offspring_exprs.append(child)
         population = elites + score_batch(offspring_exprs)
+
+        # The row for this generation was appended above, before the stopping checks;
+        # fill in what it cost now that the work is done. A generation that broke out
+        # early keeps a row with no timing on it, which is the truthful record: it never
+        # bred, so it has no cost to report. Writing zero there would make the median
+        # seconds-per-generation quietly wrong in the direction of optimism.
+        finished = perf_counter() - generation_started
+        rows[-1].update(
+            {
+                "seconds": finished,
+                "score_seconds": batch["seconds"],
+                "breed_seconds": max(finished - batch["seconds"], 0.0),
+                "scored": int(batch["scored"]),
+                "cached": int(batch["cached"]),
+                "efficiency": batch["efficiency"],
+            }
+        )
+        if verbose:
+            rate = batch["scored"] / batch["seconds"] if batch["seconds"] > 0 else nan
+            efficiency = (
+                f"  eff {batch['efficiency']:.2f}" if np.isfinite(batch["efficiency"]) else ""
+            )
+            print(
+                f"          {finished:6.1f}s  ({batch['seconds']:.1f}s scoring, "
+                f"{int(batch['scored'])} new, {rate:.1f}/s{efficiency})",
+                flush=True,
+            )
 
         if on_generation is not None:
             on_generation(
@@ -589,6 +725,7 @@ def evolve(
                     next_generation=generation + 1,
                     best_so_far=best_so_far,
                     stagnant_for=stagnant_for,
+                    setup_seconds=setup_seconds,
                 ),
                 [individual.expr for individual in population],
             )
@@ -609,6 +746,7 @@ def evolve(
         next_generation=generation + 1,
         best_so_far=best_so_far,
         stagnant_for=stagnant_for,
+        setup_seconds=setup_seconds,
     )
 
 
@@ -624,6 +762,7 @@ def _result(
     next_generation: int = 0,
     best_so_far: float = float("-inf"),
     stagnant_for: int = 0,
+    setup_seconds: float = 0.0,
 ) -> EvolutionResult:
     return EvolutionResult(
         best=sorted(hall.values(), key=lambda ind: ind.value, reverse=True),
@@ -638,4 +777,5 @@ def _result(
         next_generation=next_generation,
         best_so_far=best_so_far,
         stagnant_for=stagnant_for,
+        setup_seconds=setup_seconds,
     )

@@ -137,9 +137,18 @@ def shrink_correlation(corr: pd.DataFrame, n_obs: int) -> pd.DataFrame:
     error runs the wrong way for us: it inflates the charged trial count and makes the
     multiple-testing gate harsher than the evidence warrants.
 
-    Ledoit-Wolf linear shrinkage with the standard constant-correlation-free target:
-    intensity grows with the alpha-count-to-observation ratio, so this is a no-op when
-    observations are plentiful.
+    **This is not Ledoit-Wolf**, whatever an earlier version of this docstring claimed.
+    Ledoit and Wolf derive the shrinkage intensity that minimises expected squared error,
+    estimating it from the dispersion of the sample entries. What follows is a heuristic:
+    intensity is the alpha-count-to-observation ratio, chosen because it has the right
+    shape — zero when observations are plentiful, one when they are not — and no
+    optimality claim attaches to it.
+
+    The distinction is not pedantic. The real estimator adapts to how noisy *this*
+    correlation matrix is; a fixed ratio does not, so the shrinkage here can be far too
+    strong or too weak without anything signalling which. Treat the resulting
+    `effective_rank` as indicative, and see the renovation plan for replacing this with
+    an estimator computed from an observation matrix.
     """
     n = corr.shape[0]
     if n < 2 or n_obs < 2:

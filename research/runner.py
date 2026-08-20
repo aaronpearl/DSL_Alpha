@@ -42,6 +42,8 @@ from search.evolve import EvolutionResult, split_context
 from search.fitness import FITNESS_VERSION, Fitness
 from search.seeds import seed_expressions
 
+from .telemetry import EventSink, EventType, Severity
+
 if TYPE_CHECKING:
     from library.store import Connection
 
@@ -113,6 +115,19 @@ class LoopConfig:
     #: Start a seeded cycle from the hand-written catalogue when the library has nothing
     #: to offer, rather than falling back to a blind random population.
     use_seed_catalogue: bool = True
+    #: Reproduction. These six had no caller: their `evolve` defaults were live in every
+    #: production run while appearing tunable, and `--help` did not mention them.
+    #: crossover + mutation must not exceed 1; the remainder is the random-immigrant
+    #: share, which at the old 0.6/0.45 defaults was mathematically unreachable.
+    crossover_rate: float = 0.50
+    mutation_rate: float = 0.30
+    #: A fraction of the population, not an absolute count: `elite=16` was 8% of 200 and
+    #: 0.8% of 2,000, so selection pressure moved silently with population size.
+    elite_fraction: float = 0.02
+    tournament_k: int = 3
+    #: "productive" samples only productions that can terminate; "retry" is the previous
+    #: behaviour, kept so old campaigns reproduce.
+    grammar: str = "productive"
     #: Persistence is architectural, so failure is fatal unless an explicitly
     #: non-persistent diagnostic run was requested.
     persist_results: bool = True
@@ -429,6 +444,33 @@ def _factor_data_hash(factors: np.ndarray | None) -> str | None:
     return hashlib.sha256(np.ascontiguousarray(factors).tobytes()).hexdigest()
 
 
+def _plain(value: Any) -> Any:
+    """A numpy scalar as something `json.dumps` will accept, and NaN as None.
+
+    Telemetry serialises with `default=str`, so a `np.float64` NaN would reach the log as
+    the string "nan" — which a reader then has to know to treat as missing. `None` says
+    "not measured" in a form every consumer already understands.
+    """
+    if value is None:
+        return None
+    number = getattr(value, "item", lambda: value)()
+    if isinstance(number, float) and not np.isfinite(number):
+        return None
+    return number
+
+
+def _generation_seconds(result: EvolutionResult) -> list[float | None]:
+    """Per-generation wall times, `None` where a generation never completed.
+
+    A generation that broke out on stagnation or memory has a history row and no timing,
+    and it must stay that way: substituting zero would drag the median down and make the
+    campaign look faster than it ran.
+    """
+    if result.history.empty or "seconds" not in result.history:
+        return []
+    return [_plain(value) for value in result.history["seconds"]]
+
+
 def _code_version() -> str:
     configured = os.environ.get("DSL_ALPHA_CODE_VERSION")
     if configured:
@@ -454,8 +496,16 @@ def run_loop(
     dsn: str | None = None,
     verbose: bool = True,
     checkpoint_dir: Path = CHECKPOINT_DIR,
+    sink: EventSink | None = None,
 ) -> LoopState:
-    """Search repeatedly, checkpointing and persisting as it goes."""
+    """Search repeatedly, checkpointing and persisting as it goes.
+
+    `sink` is where the campaign narrates itself. It is an argument rather than a
+    `LoopConfig` field on purpose: `checkpoint_metadata` hashes the config, so a
+    telemetry setting living there would invalidate every existing checkpoint the first
+    time somebody changed a log path. Where the events go cannot be allowed to alter
+    which run is resumable.
+    """
     config = config or LoopConfig()
     snapshot = snapshot or latest_snapshot()
     full = load_context(snapshot)
@@ -523,8 +573,22 @@ def run_loop(
         log.info(memory_plan(per_worker, chosen))
 
     started = time.time()
+    if sink is not None:
+        sink.emit(
+            EventType.CAMPAIGN_STARTED,
+            name,
+            snapshot=snapshot.name,
+            cycles=config.cycles,
+            population=config.population_size,
+            processes=config.processes or default_processes(per_worker),
+            resuming_at=state.cycle,
+        )
     with evaluator_cm as evaluator:
         while state.cycle < config.cycles:
+            # perf_counter, not time(): a wall clock corrected by NTP mid-cycle can hand
+            # back a negative duration, and a negative duration in a cost projection is
+            # worse than no measurement at all.
+            cycle_started = time.perf_counter()
             # Most cycles start blind. A seeded minority refines what blind search finds.
             cycle_rng = np.random.default_rng(config.seed + state.cycle * 1_000_003)
             explore = cycle_rng.random() < config.random_cycle_fraction
@@ -549,6 +613,14 @@ def run_loop(
             if verbose:
                 mode = "fresh random" if explore else f"seeded ({len(seeds)})"
                 log.info(f"\ncycle {state.cycle + 1}/{config.cycles}  start: {mode}")
+            if sink is not None:
+                sink.emit(
+                    EventType.CYCLE_STARTED,
+                    name,
+                    cycle=state.cycle + 1,
+                    mode="explore" if explore else "seeded",
+                    seeds=len(seeds),
+                )
             prior = library_fingerprints(conn, train, config.crowding_prior_size)
             if verbose and prior:
                 log.info(f"  crowding against {len(prior)} library alphas")
@@ -564,6 +636,31 @@ def run_loop(
                 state.evolution_best_so_far = partial.best_so_far
                 state.evolution_stagnant_for = partial.stagnant_for
                 state.evolution_hall = [canonical(item.expr) for item in partial.best]
+                if sink is not None and not partial.history.empty:
+                    # The row this callback fires on is the generation that just
+                    # finished, so its timings are already filled in. Emitting from here
+                    # rather than from inside `evolve` keeps the search layer free of any
+                    # opinion about where events go.
+                    last = partial.history.iloc[-1]
+                    sink.emit(
+                        EventType.GENERATION_COMPLETED,
+                        name,
+                        cycle=state.cycle + 1,
+                        generation=int(partial.history.index[-1]),
+                        **{
+                            key: _plain(last.get(key))
+                            for key in (
+                                "seconds",
+                                "score_seconds",
+                                "breed_seconds",
+                                "scored",
+                                "cached",
+                                "efficiency",
+                                "best",
+                                "diversity",
+                            )
+                        },
+                    )
                 save_checkpoint(
                     name,
                     state,
@@ -582,6 +679,13 @@ def run_loop(
                 max_depth=config.max_depth,
                 keep_best=config.keep_best,
                 crowding_penalty=config.crowding_penalty,
+                # Six parameters that previously had no caller: their `evolve` defaults
+                # were live in every production run while appearing tunable.
+                crossover_rate=config.crossover_rate,
+                mutation_rate=config.mutation_rate,
+                elite_fraction=config.elite_fraction,
+                tournament_k=config.tournament_k,
+                grammar=config.grammar,
                 evaluator=evaluator,
                 seed_population=seeds,
                 verbose=verbose,
@@ -600,6 +704,7 @@ def run_loop(
             )
             restored_cache = result.cache
             result.trials = result.cache_size - state.cycle_start_cache_size
+            cycle_seconds = time.perf_counter() - cycle_started
 
             state.cycle += 1
             state.total_trials = result.cache_size
@@ -617,6 +722,10 @@ def run_loop(
             if cycle_best is not None and improved:
                 state.best_value = cycle_best.value
                 state.best_expression = canonical(cycle_best.expr)
+            # `elapsed` is cumulative across the campaign and `seconds` is this cycle
+            # alone. Recording only the first made per-cycle cost a subtraction the
+            # reader had to perform, and a resumed run breaks that subtraction outright:
+            # the clock restarts while the cumulative figure does not.
             state.history.append(
                 {
                     "cycle": state.cycle,
@@ -625,8 +734,38 @@ def run_loop(
                     "stopped": result.stopped_because,
                     "generations": result.generations_run,
                     "elapsed": round(state.elapsed_seconds),
+                    "seconds": round(cycle_seconds, 3),
+                    "seconds_per_generation": round(
+                        cycle_seconds / max(result.generations_run, 1), 3
+                    ),
+                    "seconds_per_candidate": (
+                        round(cycle_seconds / result.trials, 4) if result.trials else None
+                    ),
                 }
             )
+            if sink is not None:
+                sink.emit(
+                    EventType.CYCLE_COMPLETED,
+                    name,
+                    cycle=state.cycle,
+                    seconds=round(cycle_seconds, 3),
+                    generations=result.generations_run,
+                    trials=result.trials,
+                    stopped=result.stopped_because,
+                    best=_plain(state.best_value),
+                    generation_seconds=_generation_seconds(result),
+                )
+                if result.stopped_because == "memory":
+                    # The one stop reason that is about the machine rather than the
+                    # search, and the one worth seeing from outside on a rented box:
+                    # it means the pool was sized for more memory than the host had.
+                    sink.emit(
+                        EventType.MEMORY_WARNING,
+                        name,
+                        severity=Severity.WARNING,
+                        cycle=state.cycle,
+                        generations_completed=result.generations_run,
+                    )
 
             if result.converged and config.restart_on_convergence:
                 # Discard the working population, keep the hall of fame. A converged
@@ -660,14 +799,19 @@ def run_loop(
                     full,
                     cycle_seed=config.seed + state.cycle - 1,
                     factors=factors,
+                    wall_seconds=cycle_seconds,
                 )
 
             if verbose:
                 families = Counter(canonical(i.expr).split("(")[0] for i in result.best[:40])
                 spread = ", ".join(f"{family} {count}" for family, count in families.most_common(4))
+                per_candidate = cycle_seconds / result.trials if result.trials else float("nan")
                 log.info(
                     f"cycle {state.cycle}/{config.cycles} done  "
                     f"tried {result.trials} ({state.total_trials} total)  "
+                    f"took {cycle_seconds / 60:.1f}m "
+                    f"({cycle_seconds / max(result.generations_run, 1):.1f}s/gen, "
+                    f"{per_candidate:.2f}s/candidate)  "
                     f"elapsed {state.elapsed_seconds / 60:.0f}m",
                 )
                 if cycle_best is not None:
@@ -682,6 +826,21 @@ def run_loop(
                 log.info(
                     f"  best ever  : {state.best_value:+.4f}  {state.best_expression}{marker}",
                 )
+    if sink is not None:
+        sink.emit(
+            EventType.CAMPAIGN_COMPLETED,
+            name,
+            cycles=state.cycle,
+            trials=state.total_trials,
+            elapsed_seconds=round(state.elapsed_seconds, 1),
+            best=_plain(state.best_value),
+            best_expression=state.best_expression,
+        )
+        if sink.errors:
+            # Telemetry failures are swallowed where they happen so they cannot reach the
+            # search loop. Saying nothing at all about them would make an empty event log
+            # indistinguishable from a quiet campaign.
+            log.warning(f"telemetry dropped {len(sink.errors)} events: {sink.errors[-1]}")
     return state
 
 
@@ -695,6 +854,7 @@ def _persist(
     *,
     cycle_seed: int,
     factors: np.ndarray | None,
+    wall_seconds: float | None = None,
 ) -> None:
     from library import record_search_run, record_snapshot
 
@@ -728,6 +888,8 @@ def _persist(
             code_version=_code_version(),
             fitness_version=FITNESS_VERSION,
             status="interrupted" if result.stopped_because == "memory" else "complete",
+            wall_seconds=wall_seconds,
+            generation_seconds=_generation_seconds(result),
         )
     except Exception as exc:
         conn.rollback()

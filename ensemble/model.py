@@ -26,7 +26,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from dsl import Context
 from dsl.operators import normalize_sector_neutral
 
-from .cv import purged_time_series_splits
+from .cv import forward_splits, purged_time_series_splits
 from .features import DesignMatrix, build_design, predictions_to_panel
 
 #: Sessions held out after a fold's label window as well as before it. Five matched the
@@ -138,7 +138,11 @@ def default_model(seed: int = 0, backend: str = "sklearn", **kwargs: Any) -> Any
 
 
 def spearman(a: np.ndarray, b: np.ndarray) -> float:
-    """Rank correlation, the metric that matches how the forecast is used."""
+    """Rank correlation over a flat vector.
+
+    **Not the ensemble's fold score** — see `daily_ic`. Kept for the places where a
+    single pooled correlation really is the question.
+    """
     if len(a) < 3:
         return float("nan")
     ar = pd.Series(a).rank().to_numpy()
@@ -146,6 +150,53 @@ def spearman(a: np.ndarray, b: np.ndarray) -> float:
     if ar.std() == 0 or br.std() == 0:
         return float("nan")
     return float(np.corrcoef(ar, br)[0, 1])
+
+
+def daily_ic(
+    predicted: np.ndarray,
+    actual: np.ndarray,
+    dates: pd.DatetimeIndex,
+    sectors: np.ndarray | None = None,
+    min_names: int = 10,
+) -> float:
+    """Mean daily rank IC, formed within sector, weighted by group size.
+
+    The fold score used to be one Spearman correlation over every `(date, asset)` row
+    flattened together. That is a different quantity from the one the system is built
+    around, and a more flattering one: pooling dates lets a model score well by ranking
+    *days* — high-dispersion periods above quiet ones — without ordering any single
+    cross-section correctly. Nothing in a daily-rebalanced sector-neutral book can trade
+    that. It also silently weights dates by how many names they carry.
+
+    This computes the same statistic `rank_ic_within_sector` does for individual alphas,
+    so an ensemble score and an alpha score are finally comparable numbers.
+    """
+    frame = pd.DataFrame({"p": predicted, "a": actual}, index=dates)
+    if sectors is not None:
+        frame["g"] = sectors
+        keys = ["date", "g"]
+        frame.index.name = "date"
+        grouped = frame.reset_index().groupby(keys, observed=True)
+    else:
+        frame.index.name = "date"
+        grouped = frame.reset_index().groupby("date", observed=True)  # type: ignore[assignment]
+
+    rows = []
+    for _, block in grouped:
+        if len(block) < min_names:
+            continue
+        rho = spearman(block["p"].to_numpy(), block["a"].to_numpy())
+        if np.isfinite(rho):
+            rows.append((block["date"].iloc[0], rho, len(block)))
+    if not rows:
+        return float("nan")
+
+    per_group = pd.DataFrame(rows, columns=["date", "rho", "n"])
+    # Weighted within a date by group size, then every date counts once.
+    by_date = per_group.groupby("date").apply(  # type: ignore[call-overload]
+        lambda g: float(np.average(g["rho"], weights=g["n"])), include_groups=False
+    )
+    return float(by_date.mean())
 
 
 def cross_validate(
@@ -156,8 +207,15 @@ def cross_validate(
     seed: int = 0,
     model_kwargs: dict[str, Any] | None = None,
     weight_tails: bool = True,
+    forward: bool = True,
 ) -> tuple[list[float], list[int]]:
-    """Score the ensemble with purged, embargoed, contiguous folds.
+    """Score the ensemble on forward-only folds, with the daily within-sector IC.
+
+    `forward=True` trains strictly on the past. The purged K-fold alternative keeps
+    everything outside the validation block, which measured 100% future rows in the
+    earliest fold — a fair robustness statement, and not a model-selection procedure any
+    deployed system could reproduce. `forward=False` keeps it available for exactly that
+    robustness reading.
 
     Returns the fold scores and the iteration count each fold preferred. The second is
     what makes `max_iter` a fitted quantity rather than a guess — it was pinned at 300
@@ -169,7 +227,8 @@ def cross_validate(
     scores: list[float] = []
     iterations: list[int] = []
 
-    for train_pos, val_pos in purged_time_series_splits(
+    splitter = forward_splits if forward else purged_time_series_splits
+    for train_pos, val_pos in splitter(
         dates, n_splits=n_splits, label_horizon=label_horizon, embargo=embargo
     ):
         train_rows = np.flatnonzero(row_dates.isin(dates[train_pos]))
@@ -181,12 +240,35 @@ def cross_validate(
         model.fit(
             design.x.iloc[train_rows],
             y_train,
-            sample_weight=tail_weights(y_train.to_numpy()) if weight_tails else None,
+            sample_weight=_fold_weights(design, train_rows, weight_tails),
         )
         predicted = model.predict(design.x.iloc[val_rows])
-        scores.append(spearman(predicted, design.y.iloc[val_rows].to_numpy()))
+        scores.append(
+            daily_ic(
+                predicted,
+                design.y.iloc[val_rows].to_numpy(),
+                row_dates[val_rows],
+                None if design.sectors is None else design.sectors[val_rows],
+            )
+        )
         iterations.append(int(getattr(model, "n_iter_", 0)))
     return scores, iterations
+
+
+def _fold_weights(design: DesignMatrix, rows: np.ndarray, weight_tails: bool) -> np.ndarray | None:
+    """Sample weights that give every date the same total influence.
+
+    Rows from dates carrying more eligible names used to receive proportionally more
+    total loss, so the model was fitted hardest to whichever period had the widest
+    cross-section — a property of index membership, not of the signal. Normalising by
+    the per-date count removes that; the tail emphasis rides on top of it.
+    """
+    dates = design.dates[rows]
+    counts = pd.Series(1.0, index=dates).groupby(level=0).transform("sum").to_numpy()
+    per_date = 1.0 / np.where(counts > 0, counts, 1.0)
+    if not weight_tails:
+        return per_date
+    return per_date * tail_weights(design.y.iloc[rows].to_numpy())
 
 
 #: Iteration counts tried when fitting the boosting length to the data.
@@ -273,6 +355,92 @@ def permutation_importance(
     return order, pd.Series(stds).reindex(order.index)
 
 
+def _nested_forward_scores(
+    design: DesignMatrix,
+    n_splits: int,
+    horizon: int,
+    embargo: int,
+    seed: int,
+    model_kwargs: dict[str, Any] | None,
+) -> tuple[list[float], list[dict[str, float]], list[int]]:
+    """Outer forward folds; iterations chosen on inner folds of each outer train only.
+
+    Returns per-fold scores, per-fold baselines, and the iteration count each outer fold
+    selected. Nothing here lets a hyperparameter see the rows it will be scored on.
+    """
+    dates = pd.DatetimeIndex(sorted(design.dates.unique()))
+    row_dates = design.dates
+    scores: list[float] = []
+    baselines: list[dict[str, float]] = []
+    chosen: list[int] = []
+
+    for train_pos, test_pos in forward_splits(
+        dates, n_splits=n_splits, label_horizon=horizon, embargo=embargo
+    ):
+        train_rows = np.flatnonzero(row_dates.isin(dates[train_pos]))
+        test_rows = np.flatnonzero(row_dates.isin(dates[test_pos]))
+        if train_rows.size < 200 or test_rows.size < 100:
+            continue
+
+        inner = _subset(design, train_rows)
+        params = dict(model_kwargs or {})
+        if "max_iter" not in params:
+            params["max_iter"] = select_iterations(
+                inner,
+                n_splits=max(2, n_splits - 1),
+                label_horizon=horizon,
+                embargo=embargo,
+                seed=seed,
+            )
+        chosen.append(int(params["max_iter"]))
+
+        model = default_model(seed, **params)
+        model.fit(
+            design.x.iloc[train_rows],
+            design.y.iloc[train_rows],
+            sample_weight=_fold_weights(design, train_rows, True),
+        )
+        predicted = model.predict(design.x.iloc[test_rows])
+        fold_sectors = None if design.sectors is None else design.sectors[test_rows]
+        scores.append(
+            daily_ic(
+                predicted, design.y.iloc[test_rows].to_numpy(), row_dates[test_rows], fold_sectors
+            )
+        )
+        baselines.append(_baselines_on(design, test_rows, fold_sectors))
+
+    return scores, baselines, chosen
+
+
+def _subset(design: DesignMatrix, rows: np.ndarray) -> DesignMatrix:
+    """A DesignMatrix restricted to `rows`, so an inner fold cannot reach outside."""
+    return DesignMatrix(
+        x=design.x.iloc[rows],
+        y=design.y.iloc[rows],
+        dates=design.dates[rows],
+        assets=design.assets[rows],
+        feature_names=list(design.feature_names),
+        alpha_names=list(design.alpha_names),
+        sectors=None if design.sectors is None else design.sectors[rows],
+    )
+
+
+def _baselines_on(
+    design: DesignMatrix, rows: np.ndarray, sectors: np.ndarray | None
+) -> dict[str, float]:
+    """Equal-weight and best-single-alpha, on the same rows and metric as the model."""
+    y = design.y.iloc[rows].to_numpy()
+    dates = design.dates[rows]
+    alphas = design.x[design.alpha_names].iloc[rows]
+    equal = alphas.mean(axis=1, skipna=True).to_numpy()
+    singles = [abs(daily_ic(alphas[n].to_numpy(), y, dates, sectors)) for n in design.alpha_names]
+    finite = [s for s in singles if np.isfinite(s)]
+    return {
+        "equal_weighted_alphas": daily_ic(equal, y, dates, sectors),
+        "best_single_alpha": float(max(finite)) if finite else float("nan"),
+    }
+
+
 def fit_ensemble(
     signals: dict[str, pd.DataFrame],
     ctx: Context,
@@ -283,28 +451,51 @@ def fit_ensemble(
     model_kwargs: dict[str, Any] | None = None,
     compute_importances: bool = True,
 ) -> EnsembleResult:
-    """Fit the combiner on one segment, scoring it with purged folds first."""
+    """Fit the combiner on one segment, scored by nested forward-only folds.
+
+    **Nested, because selection and reporting cannot share folds.** The previous version
+    ran `select_iterations` and then `cross_validate` with identical `design`,
+    `n_splits`, `label_horizon`, `embargo` and `seed` — deterministic inputs, therefore
+    the same partition — so the boosting length was chosen on the very folds that then
+    reported how well it did. That is selection bias measured as performance.
+
+    The structure now is:
+
+        outer expanding train -> future test
+            inner folds inside the outer train -> choose iterations
+            refit on the whole outer train
+            score the untouched outer test
+
+    so the reported number comes from data no hyperparameter ever saw. Baselines are
+    computed per outer fold on the same rows, which is the only way the comparison is
+    like for like — they used to be computed in-sample on the full segment and set
+    against a cross-validated model score.
+    """
     design = build_design(signals, ctx, horizon=horizon)
     if len(design) < 500:
         raise ValueError(f"only {len(design)} usable samples; too few to fit an ensemble")
 
-    chosen = dict(model_kwargs or {})
-    if "max_iter" not in chosen:
-        chosen["max_iter"] = select_iterations(
-            design, n_splits=n_splits, label_horizon=horizon, embargo=embargo, seed=seed
-        )
-
-    scores, _ = cross_validate(
+    scores, fold_baselines, chosen_iters = _nested_forward_scores(
         design,
         n_splits=n_splits,
-        label_horizon=horizon,
+        horizon=horizon,
         embargo=embargo,
         seed=seed,
-        model_kwargs=chosen,
+        model_kwargs=model_kwargs,
     )
 
+    chosen = dict(model_kwargs or {})
+    if "max_iter" not in chosen:
+        # The final model is fitted on everything, so its length is the typical choice
+        # across the outer folds rather than a fresh selection on the whole segment.
+        chosen["max_iter"] = int(np.median(chosen_iters)) if chosen_iters else ITERATION_GRID[-1]
+
     model = default_model(seed, **chosen)
-    model.fit(design.x, design.y, sample_weight=tail_weights(design.y.to_numpy()))
+    model.fit(
+        design.x,
+        design.y,
+        sample_weight=_fold_weights(design, np.arange(len(design)), True),
+    )
 
     importances, importance_std = (
         permutation_importance(model, design, seed=seed)
@@ -320,7 +511,15 @@ def fit_ensemble(
         importance_std=importance_std,
         n_samples=len(design),
         n_iterations=int(getattr(model, "n_iter_", 0)),
-        baselines=baseline_scores(design),
+        # Averaged across the outer folds, on the same rows and the same metric as the
+        # model's own score. `baseline_scores` computed these in sample on the whole
+        # segment and set them against a cross-validated number, which flatters whichever
+        # side saw more data.
+        baselines=(
+            {key: float(np.nanmean([b[key] for b in fold_baselines])) for key in fold_baselines[0]}
+            if fold_baselines
+            else {}
+        ),
     )
 
 

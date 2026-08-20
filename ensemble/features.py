@@ -35,6 +35,9 @@ class DesignMatrix:
     #: Alpha columns only, excluding the market-context columns. Permutation importance
     #: and the equal-weight baseline both want the alphas rather than everything.
     alpha_names: list[str] = field(default_factory=list)
+    #: Sector label per row. The fold score is a *within-sector* daily IC, matching how
+    #: every individual alpha is judged, so the grouping has to travel with the rows.
+    sectors: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.y)
@@ -55,7 +58,10 @@ CONTEXT_FEATURES = (
     "market_vol20",
     "breadth",
     "sector_code",
-    "month",
+    # Cyclical rather than ordinal: as 1..12 the booster reads December and January as
+    # maximally distant when they are adjacent.
+    "month_sin",
+    "month_cos",
 )
 
 
@@ -80,7 +86,11 @@ def context_frame(ctx: Context, index: pd.DatetimeIndex) -> pd.DataFrame:
             "dispersion": shared["dispersion"].reindex(index),
             "market_vol20": shared["market_vol20"].reindex(index),
             "breadth": shared["breadth"].reindex(index),
-            "month": pd.Series(index.month, index=index, dtype=float),
+            # Cyclical, not ordinal. As an integer 1..12 a booster reads December and
+            # January as the two most distant months, when they are adjacent — so a
+            # December/January regime split costs it two thresholds instead of none.
+            "month_sin": np.sin(2.0 * np.pi * (index.month - 1) / 12.0),
+            "month_cos": np.cos(2.0 * np.pi * (index.month - 1) / 12.0),
         },
         index=index,
     )
@@ -151,9 +161,14 @@ def build_design(
         # Sector as an integer code rather than one column per sector: the booster
         # splits on it happily and the width does not grow with the taxonomy.
         sector_codes = cast(pd.Series, ctx.sectors.stack(future_stack=True)).reindex(frame.index)
-        context["sector_code"] = pd.factorize(sector_codes)[0].astype(float)
+        # Stable codes from a sorted label list, not `factorize` order. `factorize`
+        # numbers by first appearance, so the same sector gets a different integer on a
+        # different segment and a stored model's splits stop meaning what they meant.
+        labels = sorted({s for s in sector_codes.dropna().unique()})
+        lookup = {label: float(i) for i, label in enumerate(labels)}
+        context["sector_code"] = sector_codes.map(lookup).astype(float)
         frame = frame.join(context)
-        columns += list(CONTEXT_FEATURES)
+        columns += [c for c in context.columns if c in frame.columns]
 
     return DesignMatrix(
         x=frame[columns],
@@ -162,6 +177,9 @@ def build_design(
         assets=assets,
         feature_names=columns,
         alpha_names=names,
+        sectors=(
+            sector_codes.to_numpy() if with_context else None  # noqa: F821
+        ),
     )
 
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from time import perf_counter
 from typing import Any, cast
 
 import numpy as np
@@ -83,6 +84,13 @@ class Assessment:
     summary: dict[str, Any] = field(default_factory=dict)
     daily: pd.Series | None = None
     oriented: pd.Series | None = None
+
+    #: Seconds each gate spent on this candidate, in the order they ran. **Gates that
+    #: never ran are absent, not zero** — the same distinction `GateStatus.NOT_REACHED`
+    #: exists to draw. An ordering stops at the first rejection, so most gates never run
+    #: on most candidates, and recording 0.0 for them would report the expensive gates as
+    #: cheap by averaging in the candidates that never reached them.
+    seconds: dict[str, float] = field(default_factory=dict)
 
 
 Gate = Callable[[Assessment], str]
@@ -194,7 +202,9 @@ def gate_monotonicity(a: Assessment) -> str:
 
 def gate_permutation(a: Assessment) -> str:
     assert a.signal is not None and a.fwd is not None
-    result = permutation_test(a.signal, a.fwd, n_iter=a.permutations, seed=a.seed)
+    # Sectors are not optional here: without them the null describes a whole-universe
+    # statistic while gate_ic decides on the within-sector one.
+    result = permutation_test(a.signal, a.fwd, a.ctx.sectors, n_iter=a.permutations, seed=a.seed)
     a.verdict.permutation_p = result.p_value
     if result.p_value > a.thresholds.max_permutation_p:
         return "permutation test"
@@ -218,7 +228,9 @@ def gate_window_sensitivity(a: Assessment) -> str:
 
 def gate_walk_forward(a: Assessment) -> str:
     assert a.signal is not None and a.fwd is not None
-    result = walk_forward(a.signal, a.fwd, n_folds=4, sectors=a.ctx.sectors)
+    # The horizon is not optional: it sets both the purge between folds and the
+    # annualisation of oos_icir, and defaulting it to 1 silently inflated the latter.
+    result = walk_forward(a.signal, a.fwd, n_folds=4, sectors=a.ctx.sectors, horizon=a.horizon)
     a.verdict.walk_forward_agreement = result.oos_hit_rate
     a.verdict.walk_forward_decay = result.decay_ratio
     if (
@@ -283,12 +295,22 @@ STRICT_GATES: tuple[Gate, ...] = (
 
 
 def run_gates(a: Assessment, gates: tuple[Gate, ...]) -> str:
-    """Run an ordering until one fires. Returns the rejection reason, or "" if none did."""
+    """Run an ordering until one fires. Returns the rejection reason, or "" if none did.
+
+    Each gate is timed as it runs. This is how the ordering gets checked against its own
+    premise: the sequence is meant to be cheap-first, and nothing has ever measured
+    whether it is. A gate that turns out to cost more than every gate after it combined
+    is in the wrong place, and that is only visible once the seconds are recorded.
+    """
+    started = perf_counter()
     reason = prepare(a)
+    a.seconds["prepare"] = perf_counter() - started
     if reason:
         return reason
     for gate in gates:
+        started = perf_counter()
         reason = gate(a)
+        a.seconds[gate.__name__] = perf_counter() - started
         if reason:
             return reason
     return ""

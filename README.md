@@ -26,7 +26,7 @@ rather type `python`.
 
 ## Operating the system
 
-The pipeline runs in order. Steps 1–3 are one-off (repeat them to refresh data); 4–7 are
+The pipeline runs in order. Steps 1–3 are one-off (repeat them to refresh data); 4–8 are
 the research loop you'll run repeatedly.
 
 ### 1. Reference data — who was in the index, and in which sector
@@ -102,12 +102,12 @@ and the parser reads them from it, so the two cannot drift.
 The run prints its memory plan before starting, e.g. `4 workers x 0.58 GB (+1.8x
 transients) + parent = ~4.8 GB of 11.9 GB free`, and re-checks free memory between
 generations: below 1.5 GB it stops the cycle cleanly rather than swapping the machine.
-Progress also goes to `data/cache/logs/<name>.log` with timestamps and levels.
+Progress also goes to `logs/<name>.log` with timestamps and levels.
 
 A cycle ends early once it stops learning. The working population is discarded and a fresh
 one generated, while the hall of fame persists to the library — that's how the search
 leaves a local optimum without losing what it found. Runs checkpoint every generation to
-`data/cache/research/`, so interrupting one and rerunning the same `--name` resumes without
+`data/state/research/`, so interrupting one and rerunning the same `--name` resumes without
 rescoring cached candidates. RNG state, hall of fame, snapshot identity, scoring version,
 and configuration are verified before resume.
 
@@ -147,7 +147,26 @@ access; historically exposed reserves are marked compromised. Other flags: `--ho
 (default 5 days), `--permutations` (default 1000 — 200 cannot separate p=0.04 from p=0.06),
 `--quiet`.
 
-### 6. Prune — collapse alphas that restate one another
+### 6. Strategy — combine the pool and ask whether it is worth trading
+
+```bash
+.venv/bin/python -m research strategy                  # Tier 2 on the validation segment
+.venv/bin/python -m research strategy --require-hlz    # add the t > 3.0 hurdle
+```
+
+Combines every accepted alpha into one forecast, trades it net of costs, and puts the
+result through **Tier 2**: deflated Sharpe, probability of backtest overfitting via
+combinatorial purged cross-validation, and optionally the Harvey-Liu-Zhu hurdle. This is
+the question Tier 1 deliberately does not ask — *would I trade this?* — asked once, of
+the combined thing that would actually be deployed.
+
+Needs at least three accepted alphas. Below that it would be answering the per-alpha
+question the two-tier split exists to avoid, and it says so rather than guessing.
+
+Under `research` rather than `library` because this composes stages — `library` owns
+persistence, `research` owns orchestration.
+
+### 7. Prune — collapse alphas that restate one another
 
 ```bash
 .venv/bin/python -m library prune --dry-run       # see what would be superseded
@@ -162,7 +181,30 @@ does, and in-sample fitness is exactly the quantity the search inflated. Losers 
 `superseded_by`, never deleted — deleting them would shrink the recorded trial count and
 make every survivor look more significant than it is.
 
-### 7. Inspect — read the library
+### Choosing a search engine
+
+```bash
+.venv/bin/python -m research --grammar productive     # default
+.venv/bin/python -m research --grammar retry          # pre-W2 behaviour, for comparison
+.venv/bin/python -m research --crossover-rate 0.5 --mutation-rate 0.3 --elite-fraction 0.02
+```
+
+The grammar is versioned because it changes what the search can reach. `productive`
+samples only productions that can terminate, so realised operator frequency follows a
+declared prior; under `retry` it followed retry statistics, which put 9% of operator nodes
+on `ts_returns` against a 1.75% uniform share and left the boolean connectives at 0.30%.
+
+`crossover_rate + mutation_rate` must not exceed one — the remainder is the
+random-immigrant share, and at the old defaults of 0.6 and 0.45 it was mathematically
+unreachable.
+
+Typed random search is available as the control every directed method has to beat:
+
+```python
+from search import random_search  # budget counts distinct expressions, not proposals
+```
+
+### 8. Inspect — read the library
 
 ```bash
 .venv/bin/python -m library show                  # top candidates by search fitness
@@ -203,6 +245,26 @@ one. This is the canary for every future change to the data layer — if publish
 stop recovering, the problem is the data or the plumbing and no search result means
 anything.
 
+### How much of the edge is survivorship?
+
+```bash
+.venv/bin/python -m validation.survivorship
+```
+
+The universe is reconstructed backwards from a mutable Wikipedia change log, and no
+delisting returns are modelled. Both are real limitations, and this measures what they
+are worth rather than leaving them as a disclaimer. On the pinned snapshot: 57% of
+membership intervals begin at the 2004 reconstruction floor rather than a real join date,
+376 names left the index with 271 of those ceasing to trade within five sessions, and
+leavers contribute 26% of scored cells — yet removing every leaver's final month moves
+the reference alphas by only **1.8% and 0.3%**.
+
+That is why a governed point-in-time universe (Norgate Platinum, $630/yr) is deferred
+rather than bought. **Re-run this after any data change; above a 10% shift, buy it.**
+
+The limitation is also printed with every result — `BacktestResult.report()` always ends
+with a `universe:` line beside `delistings:`, so a number cannot be quoted without it.
+
 Two more checks have no CLI and are called directly, because both are slow and neither
 belongs in a run:
 
@@ -211,6 +273,26 @@ from validation.calibration import shuffled_return_null  # recompute a threshold
 from search.calibration import random_alpha_null  # the null a search actually faces
 from data.crosscheck import cross_check, sample_tickers  # our closes against Stooq's
 ```
+
+## Watching a campaign
+
+```bash
+.venv/bin/pip install -r requirements-dashboard.txt
+.venv/bin/uvicorn dashboard.app:app --host 127.0.0.1 --port 8080
+ssh -L 8080:127.0.0.1:8080 user@server      # from your laptop
+```
+
+**The dashboard is read-only and cannot be made otherwise.** There are no `POST`, `PUT`,
+`PATCH` or `DELETE` routes — a test asserts the whole route table exposes only `GET` and
+`HEAD` — and it connects with a database role that has no write privilege. Stopping it,
+restarting it or never starting it has no effect on a running campaign.
+
+That is deliberate rather than unfinished. Control would mean identity, sessions and CSRF
+for a single-user tool, and it would put the one irreversible operation this system has —
+claiming the holdout — one click away.
+
+Bind to loopback and reach it over an SSH tunnel or Tailscale. Never publish the port, and
+never publish PostgreSQL.
 
 ## Development
 
@@ -237,8 +319,8 @@ See [docs/OPERATIONS.md](docs/OPERATIONS.md) for migration, recovery, and rollba
 | `data/reference/` | Committed curated reference data — membership, sectors |
 | `data/cache/tiingo/` | Raw downloaded price history (gitignored) |
 | `data/cache/panels/<date>/` | Pinned panel snapshots the search scores against |
-| `data/cache/research/` | Run checkpoints, one per `--name` |
-| `data/cache/logs/` | Research run logs, one per `--name`, with timestamps and levels |
+| `data/state/research/` | Run checkpoints, one per `--name` |
+| `logs/` | Research run logs, one per `--name`, with timestamps and levels |
 | `data/reference/thresholds.json` | Calibrated acceptance thresholds, with the null and date each came from |
 | PostgreSQL `dsl_alpha` | Alpha library: expressions, metrics, verdicts, run history |
 

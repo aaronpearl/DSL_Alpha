@@ -1,0 +1,57 @@
+# Deny by default. Docker's build context is the whole directory, recursively, and
+# everything in it is sent to the builder and available to `COPY` — so the safe design is
+# to exclude everything and re-admit only what the image needs.
+#
+# Written after measuring: the context was 1.1 GB and contained a real 49-byte
+# `secrets/postgres_password`, a 615 MB virtualenv, 476 MB of vendor market data and
+# `.git`. With `COPY . .` every one of those would have been baked into an image layer,
+# where a secret stays readable in `docker history` and in the exported layers even if a
+# later step deletes the file.
+#
+# See https://docs.docker.com/build/concepts/context/
+*
+
+# --- re-admit exactly what the runtime needs ---------------------------------
+
+!pyproject.toml
+!requirements-runtime.lock
+!requirements-dashboard.lock
+
+# Production packages. `deploy` and `benchmarks` are release surfaces, not scratch.
+!dsl/
+!data/
+!backtesting/
+!search/
+!validation/
+!ensemble/
+!library/
+!research/
+!dashboard/
+!deploy/
+!benchmarks/
+
+# --- and re-exclude what those directories carry that must never ship --------
+
+# Panels, raw vendor history, checkpoints, telemetry. Mounted at runtime, never baked in:
+# an image containing market data is an image that cannot be shared or rebuilt cheaply,
+# and it silently pins the data to the code.
+data/cache/
+data/state/
+data/snapshots/
+
+# Bytecode, editor state and test artefacts add layers and defeat caching.
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.DS_Store
+
+# Credentials, in case any of the above ever re-admits a parent directory. Belt and
+# braces on purpose: this file is the only thing standing between a build and a secret.
+**/secrets/
+**/*.pem
+**/*.key
+**/id_ed25519*
+**/id_rsa*
+**/.env*

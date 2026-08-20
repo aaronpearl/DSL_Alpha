@@ -167,13 +167,24 @@ def test_fitness_cache_counts_distinct_candidates():
 
 
 def test_split_context_gives_the_search_no_access_to_the_holdout(dsl_context):
-    """Without this, every out-of-sample number downstream is meaningless."""
+    """Without this, every out-of-sample number downstream is meaningless.
+
+    The asymmetry is deliberate. The out-of-sample context *does* now contain
+    in-sample dates, as a masked warm-up prefix, because a live process on the first
+    holdout day would hold exactly that history. What must never happen is the
+    reverse — the search seeing a holdout date — and that is what is asserted here.
+    """
     is_ctx, oos_ctx = split_context(dsl_context, 0.7, purge=0)
-    assert len(is_ctx.index) + len(oos_ctx.index) == len(dsl_context.index)
-    assert is_ctx.index.max() < oos_ctx.index.min()
+
+    assert is_ctx.warmup == 0, "the first segment has nothing to warm up from"
+    assert len(is_ctx.score_index) + len(oos_ctx.score_index) == len(dsl_context.index)
+    assert is_ctx.index.max() < oos_ctx.score_index.min(), "the search saw a holdout date"
     for name, panel in is_ctx.panels.items():
-        assert panel.index.max() < oos_ctx.panels[name].index.min()
-    assert is_ctx.market["vix"].index.max() < oos_ctx.market["vix"].index.min()
+        assert panel.index.max() < oos_ctx.score_index.min(), name
+    assert is_ctx.market["vix"].index.max() < oos_ctx.score_index.min()
+
+    # The prefix is history, and only history.
+    assert oos_ctx.index[oos_ctx.warmup - 1] < oos_ctx.score_index.min()
 
 
 @pytest.mark.parametrize("bad", [0.0, 1.0, -0.5, 1.5])
@@ -185,12 +196,14 @@ def test_split_rejects_degenerate_fractions(dsl_context, bad):
 def test_default_split_is_three_way_and_ordered(dsl_context):
     """A single holdout is spent the moment thresholds are tuned against it."""
     train, validation, holdout = split_context(dsl_context)
-    assert train.index.max() < validation.index.min()
-    assert validation.index.max() < holdout.index.min()
-    total = len(train.index) + len(validation.index) + len(holdout.index)
+    # Ordering is a property of the scored dates; `index` overlaps by design because
+    # each later segment carries the history before it as a warm-up prefix.
+    assert train.score_index.max() < validation.score_index.min()
+    assert validation.score_index.max() < holdout.score_index.min()
+    total = sum(len(s.score_index) for s in (train, validation, holdout))
     # Two seams, each purged by the label horizon, so the segments no longer tile.
     assert total == len(dsl_context.index) - 2 * DEFAULT_PURGE
-    assert len(train.index) > len(holdout.index), "most history should go to the search"
+    assert len(train.score_index) > len(holdout.score_index), "most history to the search"
 
 
 # --- selection and the loop --------------------------------------------------
@@ -520,18 +533,34 @@ def test_the_hall_upgrades_an_entry_seen_again_with_a_better_score():
     assert len(hall) == 1 and hall["close"].value == 0.8
 
 
-def test_the_search_never_builds_a_self_nested_linear_operator():
-    """The construction rule is the enforcement; generation just retries around it."""
+def test_the_search_only_builds_the_canonical_linear_self_nest():
+    """Nested linear filters are reachable again, in exactly one spelling each.
+
+    They used to be banned outright, which removed genuine filter shapes — a mean of a
+    mean is triangular and no single window reproduces it. What the rule now prevents is
+    the *duplicate*: since linear filters commute, the two orderings are one signal, so
+    only wider-window-outside is admitted.
+    """
     import re
 
+    from dsl import OPERATORS, parse
     from search import random_alpha
 
     rng = np.random.default_rng(0)
-    linear = ("ts_slope", "ts_mean", "ts_sum", "ts_delta", "ts_delay", "ts_decay_linear")
+    linear = [n for n, s in OPERATORS.items() if s.is_linear and not s.rejects_self_nesting]
+    assert linear, "the point of this test is that some linear operators may self-nest"
+
+    seen_nested = 0
     for _ in range(500):
         text = canonical(random_alpha(rng, max_depth=4))
         for name in linear:
-            assert not re.search(rf"{name}\(\s*{name}\(", text), text
+            for match in re.finditer(rf"{name}\((\s*{name}\()", text):
+                seen_nested += 1
+                # Whatever was generated must itself be constructable — i.e. canonical.
+                assert parse(text) is not None, text
+                del match
+    # Reachability, not just legality: the search must actually produce these now.
+    assert seen_nested > 0, "nested linear filters are legal but never generated"
 
 
 # --- expressions the search should not pay to evaluate ------------------------
@@ -594,9 +623,10 @@ def test_the_search_never_builds_a_pointless_self_nest():
     from search import random_alpha
 
     names = [n for n, s in OPERATORS.items() if s.rejects_self_nesting]
-    # Six linear filters, the four exponential smoothers, six idempotent operators and
-    # two involutions. The point of the assertion is that the set is deliberate.
-    assert len(names) == 18
+    # One folding operator (ts_delay), six idempotent, one involution. Down from 18:
+    # the ten "linear" entries were rejecting distinct filter shapes on a simplification
+    # that does not hold, and `inverse` claimed an involution that fails at zero.
+    assert len(names) == 8
     rng = np.random.default_rng(0)
     for _ in range(600):
         text = canonical(random_alpha(rng, max_depth=4))
@@ -617,19 +647,23 @@ def test_the_seam_is_purged_by_the_label_horizon(dsl_context):
     horizon = 5
     train, validation, _ = split_context(dsl_context, purge=horizon)
 
-    gap = validation.index.min() - train.index.max()
+    # `score_index`, not `index`: every segment after the first now carries the history
+    # before it as a warm-up prefix, so `index` deliberately overlaps the previous
+    # segment. The purge is a statement about which dates are *scored*.
+    gap = validation.score_index.min() - train.score_index.max()
     assert gap.days >= horizon, "the label window must not straddle the seam"
 
     unpurged, _, _ = split_context(dsl_context, purge=0)
-    assert len(train.index) == len(unpurged.index) - horizon
+    assert len(train.score_index) == len(unpurged.score_index) - horizon
 
 
 def test_purging_drops_dates_from_every_segment_but_the_last(dsl_context):
     """The final segment runs to the end of the panel, where labels are NaN anyway."""
     purged = split_context(dsl_context, purge=5)
     unpurged = split_context(dsl_context, purge=0)
-    assert [len(s.index) for s in purged[:-1]] == [len(s.index) - 5 for s in unpurged[:-1]]
-    assert len(purged[-1].index) == len(unpurged[-1].index)
+    scored = [len(s.score_index) for s in purged[:-1]]
+    assert scored == [len(s.score_index) - 5 for s in unpurged[:-1]]
+    assert len(purged[-1].score_index) == len(unpurged[-1].score_index)
 
 
 def test_the_default_purge_matches_the_default_horizon():
@@ -1148,12 +1182,14 @@ def test_a_sign_flip_costs_most_of_the_edge_rather_than_all_of_it():
 def test_thin_data_does_not_earn_full_credit():
     """Returning 1.0 below sixty observations gave the largest multiplier to the alphas
     with the least evidence."""
-    from search.fitness import block_stability
+    from search.fitness import UNMEASURED_STABILITY, block_stability
 
     thin = pd.Series([0.01] * 20, index=pd.bdate_range("2020-01-01", periods=20))
     share, stable = block_stability(thin)
     assert stable
-    assert share == 1.0, "neutral, and the caller cannot distinguish it from strong"
+    # The assertion used to demand 1.0 while the test's own name said otherwise, which
+    # is how the contradiction survived: full credit for the least evidence.
+    assert share == UNMEASURED_STABILITY < 1.0
 
 
 def test_the_residual_series_is_returned_not_its_moments():

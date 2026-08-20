@@ -1,7 +1,7 @@
 """PostgreSQL-backed alpha library: expressions, metrics, provenance."""
 
 from .store import (
-    DEFAULT_DSN,
+    PASSWORD_FILE_VAR,
     LibraryError,
     SnapshotRef,
     accepted_alphas,
@@ -21,7 +21,7 @@ from .store import (
 )
 
 __all__ = [
-    "DEFAULT_DSN",
+    "PASSWORD_FILE_VAR",
     "LibraryError",
     "SnapshotRef",
     "accepted_alphas",

@@ -2,3 +2,8 @@
 -r requirements-runtime.txt
 -r requirements-optional.txt
 -r requirements-dev.txt
+# The dashboard's web dependencies belong in the development lock because mypy and the
+# test suite both check `dashboard/`. They are deliberately absent from the *runtime*
+# lock: FastAPI inside the research image is attack surface on the process that holds the
+# write credential.
+-r requirements-dashboard.txt

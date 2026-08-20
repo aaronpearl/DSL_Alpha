@@ -43,16 +43,70 @@ Connection = psycopg.Connection[DBRow]
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 MIGRATIONS_PATH = Path(__file__).parent / "migrations"
-DEFAULT_DSN = os.environ.get("DSL_ALPHA_DSN", "postgresql:///dsl_alpha")
+
+#: Environment variable naming a file whose contents are the database password.
+#:
+#: Container secrets arrive as files, not strings — and that is the safer shape: a
+#: password interpolated into `DSL_ALPHA_DSN` is visible in `docker inspect`, in the
+#: process table, in Compose's rendered config and in any log line that prints the DSN
+#: before redaction. The file is read at connection time and passed as a separate libpq
+#: parameter, so it never becomes part of a string anything else might echo.
+PASSWORD_FILE_VAR = "DSL_ALPHA_PASSWORD_FILE"
 
 
 class LibraryError(Exception):
     """The library could not be reached or written."""
 
 
-def connect(dsn: str = DEFAULT_DSN) -> Connection:
+def default_dsn() -> str:
+    """The configured DSN, resolved when asked rather than when imported.
+
+    Binding this at import made the environment variable unsettable by anything that ran
+    later — a test, a CLI flag, an entrypoint — while still *appearing* configurable. The
+    same shape hid a defect in `load_calibrations`, where the path bound as a default
+    argument meant redirecting it silently did nothing.
+    """
+    return os.environ.get("DSL_ALPHA_DSN", "postgresql:///dsl_alpha")
+
+
+def _password_from_file() -> str | None:
+    """The secret named by `DSL_ALPHA_PASSWORD_FILE`, or None when unset.
+
+    A missing or empty file is an error rather than a silent fallback to no password:
+    falling back produces an authentication failure whose message points at the database
+    instead of at the misconfigured secret, which is a long way to walk for a typo.
+    """
+    path = os.environ.get(PASSWORD_FILE_VAR)
+    if not path:
+        return None
+    secret = Path(path)
     try:
-        return cast(Connection, psycopg.connect(dsn, row_factory=dict_row, autocommit=False))
+        value = secret.read_text().strip()
+    except OSError as exc:
+        raise LibraryError(f"cannot read {PASSWORD_FILE_VAR} at {secret}: {exc.strerror}") from exc
+    if not value:
+        raise LibraryError(f"{PASSWORD_FILE_VAR} at {secret} is empty")
+    return value
+
+
+def connect(dsn: str | None = None) -> Connection:
+    """Open a connection, taking the password from a secret file when one is configured.
+
+    PostgreSQL in Compose receives its password through `POSTGRES_PASSWORD_FILE` while the
+    DSN carried none and nothing bridged the two, so `pg_isready` reported the database
+    healthy while every application connection was rejected — a health check that actively
+    concealed the fault.
+    """
+    dsn = default_dsn() if dsn is None else dsn
+    parameters: dict[str, Any] = {}
+    password = _password_from_file()
+    if password is not None:
+        parameters["password"] = password
+    try:
+        return cast(
+            Connection,
+            psycopg.connect(dsn, row_factory=dict_row, autocommit=False, **parameters),
+        )
     except psycopg.Error as exc:
         raise LibraryError(
             f"cannot connect to {_redact_dsn(dsn)}: {_redact_dsn(str(exc))}"
@@ -237,8 +291,10 @@ def record_search_run(
     code_version: str | None = None,
     fitness_version: int | None = None,
     status: str = "complete",
+    wall_seconds: float | None = None,
+    generation_seconds: list[float | None] | None = None,
 ) -> int:
-    """Persist a search run and every candidate it kept."""
+    """Persist a search run and every candidate it kept, and what it cost to find them."""
     import json
 
     if fitness_version is None:
@@ -297,9 +353,17 @@ def record_search_run(
                     f.sign_stable,
                 ),
             )
+        # Cost, recorded with the run that incurred it. Kept out of the initial INSERT
+        # because a run only knows what it cost once it is over, and the row is committed
+        # early on purpose so an interrupted process still leaves something observable.
         conn.execute(
-            "UPDATE search_run SET status = %s, finished_at = now() WHERE run_id = %s",
-            (status, run_id),
+            """
+            UPDATE search_run
+            SET status = %s, finished_at = now(),
+                wall_seconds = %s, seconds_per_generation = %s
+            WHERE run_id = %s
+            """,
+            (status, _f(wall_seconds), json.dumps(generation_seconds or []), run_id),
         )
         conn.commit()
     except Exception as exc:
@@ -392,9 +456,9 @@ def record_verdict(
              deflated_sharpe, permutation_p, alpha_tstat, factor_r2, dominant_factor,
              max_correlation, notes, window_retention, window_sign_agreement,
              walk_forward_agreement, spread_sharpe, n_trials_charged,
-             orientation, sign_agrees, walk_forward_decay, monotonicity)
+             orientation, sign_agrees, walk_forward_decay, monotonicity, eval_seconds)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id, segment) DO UPDATE SET
             accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
             n_trials = EXCLUDED.n_trials,
@@ -409,7 +473,8 @@ def record_verdict(
             n_trials_charged = EXCLUDED.n_trials_charged,
             orientation = EXCLUDED.orientation, sign_agrees = EXCLUDED.sign_agrees,
             walk_forward_decay = EXCLUDED.walk_forward_decay,
-            monotonicity = EXCLUDED.monotonicity
+            monotonicity = EXCLUDED.monotonicity,
+            eval_seconds = EXCLUDED.eval_seconds
         """,
         (
             alpha_hash,
@@ -436,6 +501,7 @@ def record_verdict(
             getattr(verdict, "sign_agrees", None),
             _f(getattr(verdict, "walk_forward_decay", None)),
             _f(getattr(verdict, "monotonicity", None)),
+            _f(getattr(verdict, "eval_seconds", None)),
         ),
     )
     if commit:

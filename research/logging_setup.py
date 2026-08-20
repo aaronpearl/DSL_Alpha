@@ -16,9 +16,7 @@ import logging
 import sys
 from pathlib import Path
 
-from data.paths import CACHE_DIR
-
-LOG_DIR = CACHE_DIR / "logs"
+from data.paths import LOG_DIR
 
 #: Console output keeps the shape a person reading a running search expects. The file
 #: gets the detail that only matters when reading it back.

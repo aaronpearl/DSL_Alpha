@@ -9,3 +9,5 @@ pip-audit>=2.9,<3
 pip-tools>=7.5,<8
 bandit>=1.8,<2
 detect-secrets>=1.5,<2
+httpx2>=2,<3  # starlette's TestClient imports it as `httpx`; test-only
+types-psutil>=7,<8

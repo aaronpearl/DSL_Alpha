@@ -1,0 +1,183 @@
+# PostgreSQL is on the Compose network only — never a published port. The research CLI and
+# the dashboard reach it by service name; nothing outside the host can.
+services:
+  postgres:
+    # Pinned by digest for the same reason the Python base is: `17-alpine` moves, and a
+    # database version change can alter planner behaviour and therefore query results.
+    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    environment:
+      POSTGRES_DB: dsl_alpha
+      POSTGRES_USER: dslalpha
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Runs *inside* this container, so it proves the server is up and nothing more. It
+      # cannot tell you whether another container can authenticate — which is exactly the
+      # failure it once concealed.
+      test: ["CMD-SHELL", "pg_isready -U dslalpha -d dsl_alpha"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    # A search that consumes the database's memory has starved the thing recording it.
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+
+  research: &research-service
+    build:
+      context: .
+      # Explicit, and load-bearing. Without it Compose builds the *last* stage in the
+      # Dockerfile — which the split into research and dashboard silently made `dashboard`,
+      # so `library migrate` ran uvicorn and failed on an unexpected argument. Only a real
+      # build finds this; no file-content assertion would have.
+      target: research
+    profiles: ["research"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      # The DSN carries no password on purpose. `DSL_ALPHA_PASSWORD_FILE` points at the
+      # mounted secret and `library.store.connect` reads it at connection time, so the
+      # credential never appears in `docker inspect`, the process table, the rendered
+      # Compose config or a log line that prints the DSN before redaction.
+      #
+      # Without this the stack was silently broken: PostgreSQL took its password from
+      # POSTGRES_PASSWORD_FILE, the DSN had none, and `pg_isready` reported healthy while
+      # every application connection was rejected.
+      DSL_ALPHA_DSN: postgresql://dslalpha@postgres/dsl_alpha
+      DSL_ALPHA_PASSWORD_FILE: /run/secrets/postgres_password
+      # Read by `library roles`, which provisions the dashboard's read-only role. The
+      # research service holds it only to *create* that role; the dashboard connects with
+      # it and has no access to the write credential above.
+      DSL_ALPHA_READER_PASSWORD_FILE: /run/secrets/dashboard_password
+    secrets: [postgres_password, dashboard_password]
+    volumes:
+      # Writable run state — checkpoints and the fitness cache — on its own volume with
+      # nothing nested inside it. It used to be a volume at `data/cache` with the
+      # read-only inputs bound *within* it; Docker created those nested mount points as
+      # root, leaving the volume root-owned, so the non-root process could not write a
+      # single checkpoint. A campaign would have run for hours and saved nothing.
+      - type: volume
+        source: state
+        target: /srv/dsl-alpha/data/state
+      # Immutable inputs, mounted read-only as a whole directory. `data/cache` holds
+      # panels, factors and raw vendor history and nothing a run writes, so the guarantee
+      # can be "none of this is writable" rather than "these particular parts are not".
+      #
+      # This used to mount `./data/snapshots`, which no code reads — `PANEL_DIR` is
+      # `data/cache/panels`. The container started cleanly, mounted a directory nobody
+      # looks in, and could not find a snapshot; a named volume over the real location
+      # then masked it with an empty one.
+      #
+      # Long syntax with `create_host_path: false` throughout: the short form silently
+      # creates a missing host directory, which turns a typo or a forgotten rsync into an
+      # empty read-only mount and a confusing failure much later.
+      - type: bind
+        source: ./data/cache
+        target: /srv/dsl-alpha/data/cache
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./data/reference
+        target: /srv/dsl-alpha/data/reference
+        read_only: true
+        bind: {create_host_path: false}
+      # Logs are a named volume, not a bind. A host directory created by `prepare.sh` under
+      # `umask 077` is owned by the host user and mode 0700, which the container's UID
+      # 10001 cannot write — a permission failure that only appears on Linux, where the
+      # bind is not translated by a virtualisation layer.
+      - type: volume
+        source: logs
+        target: /srv/dsl-alpha/logs
+    # SIGTERM must reach the process so the atomic checkpoint completes. 120s matches the
+    # runbook's stop timeout.
+    stop_grace_period: 120s
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # An explicit ceiling, so an oversized pool is a clean cgroup kill of *this* container
+    # rather than the kernel picking a victim across the whole machine. Measured without
+    # it: the campaign sized three workers against the VM's free memory while PostgreSQL
+    # grew into the same 8 GB, and came back `OOMKilled: true` with the log stopping
+    # mid-line and no traceback — the process is not asked, it is shot.
+    #
+    # `default_processes` reads this limit through the cgroup, so raising it is what
+    # widens the pool. Raise it on a larger machine — and size it from a measured
+    # benchmark row, not from a guess: one worker plus the parent was observed at
+    # **2.79 GiB** against a 0.54 GiB context, so a 3 GiB ceiling could not hold even a
+    # single-worker campaign. Budget roughly 6.5x the context per worker until a row on
+    # the target machine says otherwise.
+    deploy:
+      resources:
+        limits:
+          memory: 6G
+
+  # An official campaign runs here, not through `compose run --rm`.
+  #
+  # `run --rm` creates a container named `<project>-research-run-<random>` and deletes it
+  # on exit — so the documented `docker stop dsl-alpha-research` referred to something that
+  # never existed, there was no stable handle to send SIGTERM to, and the exit state and
+  # logs vanished with the container. A campaign you cannot stop cleanly is one that loses
+  # the generation in flight, and possibly the checkpoint that would have resumed it.
+  #
+  # Composed from a YAML anchor rather than `extends`, which merges list fields — the
+  # campaign inherited the `research` profile and would have started alongside it.
+  #
+  #   start:   docker compose --profile campaign up -d campaign
+  #   status:  docker compose --profile campaign ps
+  #   logs:    docker compose --profile campaign logs -f campaign
+  #   stop:    docker stop --time 120 dsl-alpha-campaign
+  #   resume:  docker compose --profile campaign up -d campaign
+  campaign:
+    <<: *research-service
+    container_name: dsl-alpha-campaign
+    profiles: ["campaign"]
+    # Never `unless-stopped`: a campaign that restarted itself after a crash would rescore
+    # from its last checkpoint unattended and bill for it. Restarting is a decision.
+    restart: "no"
+    command: ["research", "--events"]
+
+  dashboard:
+    build:
+      context: .
+      target: dashboard
+    profiles: ["dashboard"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      # A separate, read-only role. The dashboard must not hold the credential that can
+      # write the evidence library, and read-only by grant is a guarantee where read-only
+      # by convention is a comment.
+      DSL_ALPHA_DSN: postgresql://dslalpha_reader@postgres/dsl_alpha
+      DSL_ALPHA_PASSWORD_FILE: /run/secrets/dashboard_password
+    secrets: [dashboard_password]
+    volumes:
+      # Read-only: the dashboard reads telemetry the campaign writes and must never be
+      # able to alter it.
+      - type: volume
+        source: logs
+        target: /srv/dsl-alpha/logs
+        read_only: true
+    # Loopback only. Reaching it goes through an SSH tunnel or a private network; a
+    # dashboard on a published port is a public read interface to an unpublished result.
+    ports: ["127.0.0.1:8000:8000"]
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    init: true
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  dashboard_password:
+    file: ./secrets/dashboard_password
+
+volumes:
+  pgdata:
+  state:
+  logs:

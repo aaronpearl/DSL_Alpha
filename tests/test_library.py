@@ -453,9 +453,9 @@ def test_tests_never_point_at_the_working_library():
     Running the tests against the working library would destroy every alpha ever found —
     which is exactly what happened once before this separation existed.
     """
-    from library.store import DEFAULT_DSN
+    from library.store import default_dsn
 
-    assert TEST_DSN != DEFAULT_DSN
+    assert default_dsn() != TEST_DSN
     assert "test" in TEST_DSN
 
 

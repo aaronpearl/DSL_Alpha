@@ -6,6 +6,9 @@ from data.factors import FactorError, align_factors, fetch_factors
 from .attribution import Attribution, attribute, kalman_betas
 from .attribution_report import redundancy_attribution, summarise
 from .calibration import calibrate, shuffled_return_null
+from .ledger import GateLedger, GateOutcome, GateStatus, funnel
+from .monotone import MonotonicityReport, assess_monotonicity
+from .perturbation import PerturbationReport, assess_perturbation
 from .pipeline import LibraryResult, Thresholds, Verdict, build_library, validate
 from .redundancy import (
     PCAReport,
@@ -43,6 +46,14 @@ from .strategy import (
 __all__ = [
     "StrategyVerdict",
     "Tier2Thresholds",
+    "PerturbationReport",
+    "assess_perturbation",
+    "MonotonicityReport",
+    "assess_monotonicity",
+    "GateLedger",
+    "GateOutcome",
+    "GateStatus",
+    "funnel",
     "assess_strategy",
     "probability_of_backtest_overfitting",
     "redundancy_attribution",

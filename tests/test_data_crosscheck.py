@@ -1,8 +1,7 @@
 """Cross-source price validation.
 
-`outlier_mask` only catches a bad print that reverses, which is the right rule for
-keeping crash days — and it means a *sustained* error passes silently. A second source is
-the only way to notice.
+`outlier_mask` is restricted to same-day evidence, and neither it nor the reversal
+ledger notices a *sustained* error. A second source is the only way to notice.
 """
 
 from __future__ import annotations

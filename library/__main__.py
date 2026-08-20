@@ -9,6 +9,7 @@ python -m library prune                 collapse them
 python -m library validate              score stored alphas out of sample
 python -m library reset                 empty the library
 python -m library migrate               apply schema changes as the owner role
+python -m library roles                 create the read-only dashboard role
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ def main() -> None:
         from .reset import main as run
     elif command == "migrate":
         from .migrate import main as run
+    elif command == "roles":
+        from .roles import main as run
     else:
         print(f"unknown command {command!r}\n{__doc__}")
         return

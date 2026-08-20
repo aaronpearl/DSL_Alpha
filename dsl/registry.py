@@ -74,19 +74,31 @@ class Signature:
     lookback_offset: int = 0
     #: Reject all-scalar argument lists, which fold to a constant and carry no signal.
     require_non_scalar: bool = False
-    #: True for filters that are linear in their input. A composition of linear filters
-    #: is itself a linear filter, so nesting one directly in itself always has a simpler
-    #: equivalent — and because linear filters commute, every permutation of the nested
-    #: windows produces the *same signal* under a different canonical string. Left
-    #: unchecked that multiplies the spellings of one idea and the search mistakes each
-    #: for a discovery.
+    #: True for filters that are linear in their input, and therefore odd:
+    #: `L(-x) == -L(x)`. `search/simplify.py` uses this to hoist negations out of a
+    #: filter, which is exact.
+    #:
+    #: **It does not imply the nested form is redundant**, and using it that way was a
+    #: defect. Linearity says a composition of linear filters is linear; it does not say
+    #: which linear filter, and generally it is a different one. `ts_mean` of `ts_mean`
+    #: is a *triangular* filter — measured against every single window from 2 to 15 on
+    #: real panels, the closest was `ts_mean(x, 9)` and it still differed by 3.18.
+    #: `ts_delta(ts_delta(x, 1), 1)` is a second difference, off by 27.2. Rejecting these
+    #: removed nine distinct, reachable filter shapes from the search space to enforce a
+    #: simplification that was not one.
     is_linear: bool = False
+    #: True when the nested form provably folds to a single application with combined
+    #: parameters — `delay(delay(x, a), b) == delay(x, a + b)`. This is the narrow claim
+    #: `is_linear` was wrongly carrying. Only `ts_delay` earns it.
+    folds_when_nested: bool = False
     #: True when applying the operator twice is the same as applying it once,
     #: `f(f(x)) == f(x)`. Ranking a rank, or taking the absolute value of an absolute
     #: value, changes nothing — so a self-nested form is only a longer spelling.
     is_idempotent: bool = False
-    #: True when the operator undoes itself, `f(f(x)) == x`. A self-nested pair is not
-    #: merely redundant but a two-node way of writing the input unchanged.
+    #: True when the operator undoes itself, `f(f(x)) == x`, **on the whole domain**.
+    #: `neg` qualifies. `inverse` does not: under protected division
+    #: `inverse(inverse(0.0))` is NaN rather than 0.0, so rejecting the pair changes
+    #: semantics rather than preserving them.
     is_involution: bool = False
 
     @property
@@ -100,8 +112,12 @@ class Signature:
         Three different identities, one consequence: the nested form is always
         reachable more simply, so allowing it only multiplies the spellings of one
         signal and the search mistakes each for a discovery.
+
+        Each flag must be an identity that holds on the whole domain, including NaN and
+        the protected-division boundary. A rule justified by a near-identity silently
+        deletes expressions rather than simplifying them.
         """
-        return self.is_linear or self.is_idempotent or self.is_involution
+        return self.folds_when_nested or self.is_idempotent or self.is_involution
 
 
 def _sig(
@@ -138,7 +154,14 @@ _SIGNATURES = [
     _sig("ts_decay_linear", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_ROLLING),
     # OLS slope of x against time over the window — a trend measure.
     _sig("ts_slope", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_ROLLING),
-    _sig("ts_delay", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_SHIFTING),
+    _sig(
+        "ts_delay",
+        [TIME_SERIES],
+        ReturnRule.SAME_AS_FIRST,
+        is_linear=True,
+        folds_when_nested=True,
+        **_SHIFTING,
+    ),
     _sig("ts_returns", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, **_SHIFTING),
     # x_t - x_{t-w}; the paper's delta, CLAUDE.md's diff.
     _sig("ts_delta", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_linear=True, **_SHIFTING),
@@ -160,7 +183,9 @@ _SIGNATURES = [
     _sig("sign", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_idempotent=True),
     _sig("sqrt", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
     _sig("neg", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_involution=True),
-    _sig("inverse", [TIME_SERIES], ReturnRule.SAME_AS_FIRST, is_involution=True),
+    # Not an involution: protected division sends 0 to NaN and NaN does not come back,
+    # so `inverse(inverse(0.0))` is NaN rather than 0.0. Measured, not assumed.
+    _sig("inverse", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
     # Soft winsoriser, bounded in (-1, 1).
     _sig("tanh", [TIME_SERIES], ReturnRule.SAME_AS_FIRST),
     # sign(x) * |x|**exponent; the paper's signedpower.

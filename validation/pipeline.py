@@ -120,6 +120,11 @@ class Verdict:
     #: Quantile monotonicity, read in the direction of the IC.
     monotonicity: float = float("nan")
     n_trials_charged: float = float("nan")
+    #: Seconds this candidate spent in the gauntlet, and where they went. `gate_seconds`
+    #: holds only the gates that actually ran — an ordering stops at the first rejection,
+    #: so an absent gate means "never reached", never "took no time".
+    eval_seconds: float = float("nan")
+    gate_seconds: dict[str, float] = field(default_factory=dict)
     notes: str = ""
 
     def row(self) -> dict[str, object]:
@@ -192,6 +197,8 @@ def validate(
     reason = run_gates(assessment, gates or TIER1_GATES)
     assessment.verdict.rejected_by = reason
     assessment.verdict.accepted = not reason
+    assessment.verdict.gate_seconds = dict(assessment.seconds)
+    assessment.verdict.eval_seconds = sum(assessment.seconds.values())
     return assessment.verdict, assessment.signal
 
 
@@ -209,6 +216,33 @@ class LibraryResult:
 
     def rejection_reasons(self) -> pd.Series:
         return pd.Series([v.rejected_by for v in self.verdicts if not v.accepted]).value_counts()
+
+    def timing(self) -> pd.DataFrame:
+        """Where validation time actually went, per gate, most expensive first.
+
+        `calls` is not decoration. Gates run in a fixed order and stop at the first
+        rejection, so the late gates run on far fewer candidates than the early ones. A
+        total without a call count says nothing about whether a gate is expensive or
+        merely popular, and `seconds_per_call` is the number that decides whether the
+        cheap-first ordering is actually cheap-first.
+        """
+        totals: dict[str, float] = {}
+        calls: dict[str, int] = {}
+        for verdict in self.verdicts:
+            for gate, seconds in verdict.gate_seconds.items():
+                totals[gate] = totals.get(gate, 0.0) + seconds
+                calls[gate] = calls.get(gate, 0) + 1
+        if not totals:
+            return pd.DataFrame(columns=["seconds", "calls", "seconds_per_call", "share"])
+        frame = pd.DataFrame(
+            {
+                "seconds": pd.Series(totals),
+                "calls": pd.Series(calls),
+            }
+        )
+        frame["seconds_per_call"] = frame["seconds"] / frame["calls"]
+        frame["share"] = frame["seconds"] / frame["seconds"].sum()
+        return frame.sort_values("seconds", ascending=False)
 
 
 def build_library(

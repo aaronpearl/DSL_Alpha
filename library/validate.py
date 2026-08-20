@@ -28,7 +28,7 @@ would then reject the stronger one that restates it.
 from __future__ import annotations
 
 import argparse
-import warnings
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -42,7 +42,7 @@ from search.evolve import split_context
 from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, Verdict, build_library
 from validation.redundancy import PCAReport, effective_trials, pca_report
 
-from .progress import Progress
+from .progress import Progress, _duration
 from .store import (
     Connection,
     claim_holdout,
@@ -173,8 +173,14 @@ def validate_library(
     permutations: int = DEFAULT_PERMUTATIONS,
     factors: pd.DataFrame | None = None,
     show_progress: bool = True,
+    timing: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
-    """Score every stored alpha out of sample and record what stopped it."""
+    """Score every stored alpha out of sample and record what stopped it.
+
+    `timing`, when supplied, is filled in with how long the run took and where it went.
+    An out-parameter rather than a second return value: every caller of this function
+    wants the report, and only the command line wants the clock.
+    """
     # Idempotent, and it carries the ALTER statements that add columns to a database
     # created before those columns existed — which every working library is.
     create_schema(conn)
@@ -274,7 +280,8 @@ def validate_library(
     # One acceptance loop, shared with `build_library`. Reimplementing it here is how the
     # two paths drifted: this one passed the in-sample orientation and the empirical
     # trial dispersion, and the other did not.
-    build_library(
+    started = perf_counter()
+    result = build_library(
         parsed,
         oos,
         factors,
@@ -288,14 +295,23 @@ def validate_library(
         trial_sr_std=trial_sr_std,
         on_verdict=persist,
     )
+    elapsed = perf_counter() - started
 
     if bar:
         bar.close(f"accepted {accepted_count}")
+    if timing is not None:
+        timing.update(
+            {
+                "seconds": elapsed,
+                "candidates": len(parsed),
+                "seconds_per_candidate": elapsed / max(len(parsed), 1),
+                "gates": result.timing(),
+            }
+        )
     return pd.DataFrame(rows)
 
 
 def main() -> None:
-    warnings.filterwarnings("ignore")
     from data.panels_io import latest_snapshot, load_context
 
     parser = argparse.ArgumentParser(
@@ -317,6 +333,7 @@ def main() -> None:
     conn = connect()
     print("loading panels...", flush=True)
     path = latest_snapshot()
+    timing: dict[str, Any] = {}
     report = validate_library(
         conn,
         load_context(path),
@@ -326,6 +343,7 @@ def main() -> None:
         horizon=args.horizon,
         permutations=args.permutations,
         show_progress=not args.quiet,
+        timing=timing,
     )
 
     if report.empty:
@@ -342,6 +360,18 @@ def main() -> None:
         print(passed.drop(columns=["accepted", "rejected_by"]).to_string(index=False))
     print("\nwhere the rest stopped:")
     print(report[~report.accepted].rejected_by.value_counts().to_string())
+
+    gates = timing.get("gates")
+    if gates is not None and not gates.empty:
+        print(
+            f"\nwhere the time went: {_duration(timing['seconds'])} total, "
+            f"{timing['seconds_per_candidate']:.2f}s per candidate"
+        )
+        # Only gates that ran appear. A gate absent from this table was never reached,
+        # which is a different statement from having cost nothing.
+        shown = gates.copy()
+        shown["share"] = shown["share"].map(lambda v: f"{v:.0%}")
+        print(shown.to_string(float_format=lambda v: f"{v:.3f}"))
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 from .registry import FEATURES, OPERATORS, REDUNDANT_NESTS, WINDOW_PARAM, Signature
 from .types import ReturnRule, Type, broadcast
@@ -87,15 +88,40 @@ class Op:
                 f"{self.name} needs at least one non-scalar argument; "
                 "an all-scalar expression folds to a constant and carries no signal"
             )
-        if sig.rejects_self_nesting and any(
-            isinstance(child, Op) and child.name == self.name for child in self.children
-        ):
+        nested = [
+            child for child in self.children if isinstance(child, Op) and child.name == self.name
+        ]
+        if sig.rejects_self_nesting and nested:
             raise TypeError_(f"{self.name} {_SELF_NEST_REASON[_nesting_class(sig)]}")
+        if sig.is_linear and nested:
+            # Linear filters *commute*: ts_mean(ts_mean(x, 2), 10) and
+            # ts_mean(ts_mean(x, 10), 2) are the same signal — measured equal to 1e-13 —
+            # under two canonical strings, and the search counts each as a discovery.
+            #
+            # That is a spelling problem, and banning the form was the wrong remedy: it
+            # deleted a filter shape rather than a duplicate name. A composition of two
+            # moving averages is *triangular*, and no single window reproduces it — the
+            # closest to ts_mean(ts_mean(x, 5), 5) over windows 2..15 was ts_mean(x, 9),
+            # still off by 3.18. So the nested form stays reachable and only one
+            # ordering of the windows is admitted.
+            outer = _window_of(sig, self.params)
+            for child in nested:
+                inner = _window_of(OPERATORS[child.name], child.params)
+                if outer is not None and inner is not None and outer < inner:
+                    raise TypeError_(
+                        f"{self.name} is linear, so nesting it in itself commutes: "
+                        f"windows ({inner}, {outer}) is the same signal as "
+                        f"({outer}, {inner}). Write the wider window on the outside so "
+                        "one signal has one spelling"
+                    )
 
-        for child in self.children:
-            if isinstance(child, Op) and (self.name, child.name) in REDUNDANT_NESTS:
+        # Named apart from the `child` bound above, which the comprehension narrowed to
+        # `Op`. Reusing the name here rebinds it to the wider `Expr`, so the two loops
+        # disagreed about what a child is and the checker could not follow either.
+        for argument in self.children:
+            if isinstance(argument, Op) and (self.name, argument.name) in REDUNDANT_NESTS:
                 raise TypeError_(
-                    f"{self.name} of {child.name} re-normalises an already normalised "
+                    f"{self.name} of {argument.name} re-normalises an already normalised "
                     "series: the result is the inner form under a slightly different "
                     "window, which costs a node and buys only in-sample fit"
                 )
@@ -118,10 +144,9 @@ class Op:
 #: Why a given operator gains nothing from being nested in itself. Kept separate from
 #: the check so each identity is stated once, in the terms that make it obvious.
 _SELF_NEST_REASON = {
-    "linear": (
-        "is linear, so nesting it directly in itself is redundant: the composition is "
-        "another linear filter with a simpler form, and because linear filters commute "
-        "every ordering of the windows produces the same signal under a different name"
+    "folding": (
+        "folds when nested — delay(delay(x, a), b) equals delay(x, a + b) — so the "
+        "nested form is the same signal written with an extra node"
     ),
     "idempotent": (
         "is idempotent — f(f(x)) equals f(x) — so nesting it in itself computes exactly "
@@ -134,9 +159,17 @@ _SELF_NEST_REASON = {
 }
 
 
+def _window_of(sig: Signature, params: tuple[Any, ...]) -> int | None:
+    """The operator's window parameter, or None when it has none."""
+    for name, value in zip(sig.params, params, strict=False):
+        if name == WINDOW_PARAM:
+            return int(value)
+    return None
+
+
 def _nesting_class(sig: Signature) -> str:
-    if sig.is_linear:
-        return "linear"
+    if sig.folds_when_nested:
+        return "folding"
     return "idempotent" if sig.is_idempotent else "involution"
 
 

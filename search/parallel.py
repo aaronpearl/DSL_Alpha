@@ -1,10 +1,16 @@
 """Evaluating candidates across processes.
 
-Fitness evaluation is the whole cost of a search — roughly 1.3 seconds per candidate
-against the real panel — and it is embarrassingly parallel: every candidate is scored
-independently against the same fixed data. On an 11-core machine that is close to an
-order of magnitude more candidates per hour, which for a search is the difference
-between exploring a corner of expression space and exploring the space.
+Fitness evaluation is the whole cost of a search — **2.3 seconds per candidate** measured
+on the `2026-08-15` panel, single core, raw IC; the factor-orthogonal default costs more
+still — and it is embarrassingly parallel: every candidate is scored independently against
+the same fixed data. On an 11-core machine that is close to an order of magnitude more
+candidates per hour, which for a search is the difference between exploring a corner of
+expression space and exploring the space.
+
+The 1.3 s this docstring used to claim was measured on the six-feature panel. The feature
+set is now thirty, so every cost estimate derived from the old figure understates by
+roughly 1.8x. `score` therefore reports what each candidate actually cost rather than
+leaving the number to be assumed again.
 
 Expressions cross the process boundary as canonical text rather than as objects. The
 text is the alpha's identity anyway, it pickles trivially, and re-parsing it in the
@@ -15,6 +21,7 @@ at start-up, so the panel is never sent over the wire.
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Sequence
 from multiprocessing.pool import Pool
 from pathlib import Path
@@ -38,10 +45,20 @@ _DAILY_FORWARD: pd.DataFrame | None = None
 #: spare right now.
 MEMORY_BUDGET = 0.60
 
-#: Each worker needs more than one context. Evaluating a tree allocates an intermediate
-#: panel per node, and pandas does not return that memory to the OS promptly. Measured
-#: against steady-state RSS this multiplier is conservative.
-TRANSIENT_FACTOR = 1.8
+#: Each worker needs several contexts' worth of memory. Evaluating a tree allocates an
+#: intermediate panel per node, factor-residual scoring adds a daily forward panel and the
+#: regression arrays, and pandas does not return that memory to the OS promptly.
+#:
+#: This was 1.8 and described as "conservative". It is not: `deploy/memory.py` sampled a
+#: **3.52 GiB worst worker against a 0.54 GiB context** — a factor near 6.5. The old value
+#: was wrong in the dangerous direction, and it showed: a campaign limited to 3 GiB sized
+#: one worker, projected 1.6 GiB, and was `OOMKilled` anyway.
+#:
+#: 6.5 is what has been measured here, not a universal constant — it moves with feature
+#: count, panel length and objective. `deploy/benchmark.py` now reports aggregate and
+#: per-worker peaks directly, so **size a new machine from a measured row rather than from
+#: this number**. It exists so an unmeasured default fails safe rather than fatally.
+TRANSIENT_FACTOR = 6.5
 
 
 def total_memory_bytes() -> int | None:
@@ -52,15 +69,58 @@ def total_memory_bytes() -> int | None:
         return None
 
 
+def cgroup_available_bytes() -> int | None:
+    """Memory this container may still use, or None when it is not limited.
+
+    `/proc/meminfo` inside a container reports the **host's** memory, not the container's
+    limit. A pool sized from it on a 256 GB machine inside a 4 GB container asks for
+    sixty times what it may have and is killed by the kernel — with no Python traceback,
+    because the process is not asked, it is shot. Measured here as exactly that: the
+    campaign read 7.6 GB "available" from an 8 GB VM it shared with PostgreSQL, sized
+    three workers, and the container came back `OOMKilled: true` with the log simply
+    stopping mid-line.
+
+    Reads cgroup v2 first, then v1. `max` means unlimited, in which case the host figure
+    is the right one to use after all.
+    """
+    for limit_path, usage_path in (
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+        (
+            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+            "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+        ),
+    ):
+        try:
+            with open(limit_path) as handle:
+                raw = handle.read().strip()
+            if raw == "max":
+                return None
+            limit = int(raw)
+            # cgroup v1 reports a sentinel near 2^63 rather than a word when unlimited.
+            if limit >= 1 << 62:
+                return None
+            with open(usage_path) as handle:
+                used = int(handle.read().strip())
+        except (OSError, ValueError):
+            continue
+        return max(limit - used, 0)
+    return None
+
+
 def available_memory_bytes() -> int | None:
     """Memory that is actually free right now, not the size of the machine.
 
     Budgeting against total RAM is what made an earlier attempt at this useless: the
     machine had 19 GB and 9 GB free, and a pool sized against 19 GB swapped the moment
-    it started. Reads `MemAvailable` on Linux and `vm_stat` on macOS; falls back to
+    it started. Reads the cgroup limit first — inside a container that is the only figure
+    that binds — then `MemAvailable` on Linux and `vm_stat` on macOS; falls back to
     total, which is better than nothing but is why the caller should still be able to
     override.
     """
+    limited = cgroup_available_bytes()
+    if limited is not None:
+        return limited
+
     try:
         with open("/proc/meminfo") as handle:
             for line in handle:
@@ -139,9 +199,6 @@ def _init_worker(
 ) -> None:
     """Load the panel once per worker, then slice it to the training segment."""
     global _CONTEXT, _FORWARD, _KWARGS
-    import warnings
-
-    warnings.filterwarnings("ignore")
     from backtesting.returns import forward_returns
     from data.panels_io import load_context
 
@@ -160,16 +217,26 @@ def _init_worker(
         _DAILY_FORWARD = forward_returns(_CONTEXT.panels["close"], 1)
 
 
-def _score_one(text: str) -> tuple[str, Fitness]:
+def _score_one(text: str) -> tuple[str, Fitness, float]:
+    """Score one candidate, and report what it cost.
+
+    The third element is the seconds spent inside the worker. It is the only way to
+    separate "this machine is slow" from "the pool was idle waiting for one straggler",
+    and that distinction is what decides whether more cores would help. A failed
+    candidate is timed too — a rejection that takes four seconds still occupies a worker
+    for four seconds.
+    """
+    started = time.perf_counter()
     try:
         if _CONTEXT is None or _FORWARD is None:
             raise RuntimeError("parallel worker was not initialized")
         kwargs: dict[str, Any] = dict(_KWARGS)
         if _DAILY_FORWARD is not None:
             kwargs["daily_fwd"] = _DAILY_FORWARD
-        return text, evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **kwargs)
+        fitness = evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **kwargs)
     except Exception as exc:  # noqa: BLE001 - one bad candidate must not kill the pool
-        return text, Fitness(value=float("-inf"), rejected=type(exc).__name__)
+        fitness = Fitness(value=float("-inf"), rejected=type(exc).__name__)
+    return text, fitness, time.perf_counter() - started
 
 
 class ParallelEvaluator:
@@ -199,6 +266,10 @@ class ParallelEvaluator:
         self.processes = processes or default_processes(context_bytes)
         self.fitness_kwargs = fitness_kwargs or {}
         self._pool: Pool | None = None
+        #: Seconds each candidate of the most recent batch spent being scored. Read by
+        #: the caller immediately after `score`; kept here rather than returned so the
+        #: `dict[str, Fitness]` contract every existing caller relies on is unchanged.
+        self.last_seconds: list[float] = []
 
     def __enter__(self) -> ParallelEvaluator:
         import multiprocessing as mp
@@ -217,11 +288,54 @@ class ParallelEvaluator:
             self._pool = None
 
     def score(self, expressions: Sequence[Expr]) -> dict[str, Fitness]:
-        """Score a batch, returning fitness keyed by canonical form."""
+        """Score a batch, returning fitness keyed by canonical form.
+
+        Per-candidate cost lands in `last_seconds`, which `efficiency` below turns into
+        the one number the pool cannot otherwise report: how much of the wall time the
+        workers were actually busy for.
+        """
+        self.last_seconds = []
         if not expressions:
             return {}
         texts = [canonical(e) for e in expressions]
         if self._pool is None:  # fall back to in-process, for tests and small runs
-            return dict(_score_one(t) for t in texts)
-        # Chunking keeps the dispatch overhead well below the ~1.3s each task costs.
-        return dict(self._pool.imap_unordered(_score_one, texts, chunksize=4))
+            results = [_score_one(t) for t in texts]
+        else:
+            results = list(
+                self._pool.imap_unordered(_score_one, texts, chunksize=self.chunksize(len(texts)))
+            )
+        self.last_seconds = [seconds for _, _, seconds in results]
+        return {text: fitness for text, fitness, _ in results}
+
+    def chunksize(self, n: int) -> int:
+        """Tasks per dispatch, sized so the pool can actually be filled.
+
+        This was a hard-coded 4, which silently capped concurrency: a batch of `n`
+        candidates yields `n / 4` schedulable chunks, so a 64-candidate batch could occupy
+        **at most 16 workers** no matter how many the pool had. A 64-worker scaling row
+        measured under that rule reports the batching rule, not the machine — and reports
+        it as poor efficiency, which reads exactly like "this workload does not scale".
+
+        Aiming for roughly four chunks per worker keeps dispatch overhead negligible
+        against a candidate costing seconds, while leaving enough chunks for the scheduler
+        to even out a slow one. Never zero, and never so large that a chunk cannot be
+        handed to every worker.
+        """
+        workers = max(self.processes, 1)
+        return max(1, min(n // (4 * workers) or 1, max(1, n // workers)))
+
+    def efficiency(self, wall_seconds: float) -> float:
+        """Share of the pool's capacity the last batch actually used.
+
+        `sum(worker seconds) / (wall seconds x workers)`. One means every worker was busy
+        for the whole batch; 0.3 means two thirds of the machine was idle, which on a
+        rented 192-core box is the difference between a bargain and a waste. The usual
+        cause is a batch too small to fill the pool — a population of 400 spread over 192
+        workers gives each of them two candidates, so the slowest single candidate paces
+        the entire generation.
+
+        The build plan assumes 0.75. This is where that assumption gets checked.
+        """
+        if wall_seconds <= 0 or not self.last_seconds:
+            return float("nan")
+        return sum(self.last_seconds) / (wall_seconds * max(self.processes, 1))

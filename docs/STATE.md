@@ -1,11 +1,17 @@
 # Current State
 
-_Last updated: 2026-08-15_
+_Last updated: 2026-08-16 (discovery build, local track)_
 
 DSL_Alpha is a local Python 3.12 quantitative-research platform. It has a typed DSL,
 point-in-time market-data assembly, genetic search, statistical validation, ensemble,
-portfolio backtesting, PostgreSQL evidence library, and CLI orchestration. There is no
-frontend, HTTP API, multi-user authentication layer, or hosted deployment.
+portfolio backtesting, PostgreSQL evidence library, CLI orchestration, a container and
+benchmark kit, and a private read-only FastAPI dashboard. There is no multi-user
+authentication layer and nothing is hosted or publicly reachable.
+
+This paragraph previously said there was no frontend, HTTP API or deployment while later
+sections of this same file described all three as built. A document that contradicts
+itself within one page cannot be used to decide anything, and the contradiction survived
+because sections were appended without re-reading the summary.
 
 ## Verified architecture
 
@@ -42,6 +48,533 @@ commitments. See `BLUEPRINT.md` and `CONFORMANCE.md` for the governing contracts
   Migration, least-privilege, backup, recovery, and rollback procedures are documented in
   `OPERATIONS.md`.
 
+## 2026-08-16 Stage A — the scientific correctness firewall
+
+`docs/BLUEPRINT.md` §23 is the active build list, verified against
+the comprehensive audit and slotted below `CONFORMANCE.md`. Stage A is **complete**: all
+fourteen steps implemented, each with a test shown failing against the unfixed code, and
+each with the measurement the plan asked for.
+
+Four of the eight P0 findings were larger or differently located than the audit stated,
+and those differences were established by measurement rather than argument:
+
+- **Cold-start segments** were not producing drifted early values, they were producing
+  *nothing*: `ts_mean(close, 200)` was 100% NaN on a 155-day validation segment, so
+  long-lookback alphas failed the coverage gate regardless of merit. Segments now carry
+  all prior history as a masked warm-up prefix, making segment and continuous evaluation
+  identical by construction. Costs nothing on the search segment; validation 116 -> 465
+  MB and holdout 117 -> 582 MB, both offline and one at a time.
+- **`trade_when`** did not merely allow a position to reappear after an exit — it did so
+  after *every* exit, permanently. `exit_cond` was a one-day mask.
+- **Portfolio neutrality** broke first in `target_weights`, not in the risk transforms
+  the audit named: 0% -> 3.05% net-of-gross before any risk step, caused by the
+  cap-and-redistribute loop at the shipped `max_weight=0.02`. Now 1.6e-17 at every stage.
+- **Structural simplification** was unsound as the audit said, but its original rationale
+  was commutation rather than folding, and commutation is real (agreement to 1e-13). The
+  rule now canonicalises the spelling instead of banning the filter, so nine operator
+  families regained reachable forms.
+
+Two defects were found that neither document identified: `run_loop` had no test at all
+(five `log.info(..., flush=True)` calls reached a release and broke every run), and six
+`evolve` parameters have no caller, including an `elite` fraction running at 10% where
+its pairing with `population_size=2000` implies 2%.
+
+**Survivorship is measured, not assumed.** `validation/survivorship.py` reports it on the
+pinned snapshot: 501 of 879 membership intervals (57%) begin at the 2004 reconstruction
+floor rather than a real join date, 376 names left the index and 271 of those stopped
+trading within five sessions of removal, and leavers contribute 26% of scored cells. The
+bound that matters is the IC shift when every leaver's final month is removed: **1.8% for
+momentum_12_1 and 0.3% for reversal_1m**. That is what justifies deferring the $630/yr
+governed universe rather than buying it now; the trigger to buy is a worst relative shift
+above 10%. Every backtest report now prints a `universe:` line beside `delistings:`.
+
+The library must be reset before any run: every stored row was scored through the
+defects above. Thresholds in `data/reference/thresholds.json` are equally void — they
+were calibrated on panels containing the outlier-mask lookahead.
+
+## Discovery engine build — local track complete
+
+`docs/BLUEPRINT.md` §23 is the active build list. The
+packages that need no rented compute are done, each behind a version flag.
+
+| | What it fixes | Measured |
+|---|---|---|
+| **W2** productive grammar | realised operator frequency was an artefact of retry statistics | deviation from uniform 0.345 → 0.150; connectives 0.30% → 2.22%; `ts_returns` 9.02% → 2.24% |
+| **W3** gate ledger | a default `True` and a `None` were indistinguishable from measurements | reproduces the 124-candidate funnel: 1 reached monotonicity, not 124 failures |
+| **W4** threshold provenance | `2026-08-09` thresholds silently gating `2026-08-15` panels | fails closed across eleven context fields |
+| **W5** experiment registry | choices made after seeing results leave no trace | definition hashed before the run; edits refused |
+| **W6** corrected GP | crossover 0.6 + mutation 0.45 = 1.05, so **random immigrants were unreachable** | distribution now 0.50/0.30/0.20; elites a fraction, not a count |
+| **W7** evaluation identity | the cache answered "same formula", not "same experiment" | eight components, none with a default |
+| **W8** random search | nothing knew whether GP beats undirected sampling | first-class engine, budget in distinct expressions |
+| **W11** perturbation robustness | AlphaEval's fifth dimension was absent | zero impossible bars at 3× volatility, Gaussian and heavy-tailed |
+| **W12** monotonicity | global quantiles cut across a dimension the signal has none along | within-sector buckets, adjacent consistency, bootstrap interval |
+| **W14** deployment kit | no container, no benchmark | Dockerfile, Compose, `deploy/benchmark.sh`, runbook |
+| **W16** telemetry | the terminal was the only view of a running campaign | bounded append-only sink; failures cannot raise into the scoring loop |
+| **W17/W18** dashboard | nothing could watch a campaign remotely | read-only by grant and by route table — GET and HEAD only |
+
+Seven defects surfaced by writing the tests rather than by reading the code: a per-slot
+type union produced 158 non-panel roots per 4,000 alphas; `load_calibrations` bound its
+path as a default argument so redirecting it silently did nothing; `rank(method="first")`
+invented an ordering from column position, so a constant signal was still being bucketed;
+random immigrants were mathematically unreachable at the shipped reproduction rates; a
+bare `api_key` value reached the telemetry file while an embedded DSN was correctly
+redacted; the SSE generator could not terminate from the inside; and the 400 response for
+a rejected sort column echoed the rejected value back.
+
+**Validation is intentionally blocked.** `python -m library validate` now refuses rather
+than applying the `2026-08-09` thresholds to the `2026-08-15` snapshot. That is W4 working
+as designed; it clears when W13 recalibrates, or when an equivalence policy and its test
+are recorded.
+
+**Next needs rented compute:** W15 (one-hour benchmark, replacing all twelve unmeasured
+cost inputs) then W1 (objective/gate alignment on frozen corpora), then the W9
+random-versus-GP bake-off, then W13 recalibration.
+
+## 2026-08-16 run timing — the campaign reports its own price
+
+Nothing measured how long anything took. `LoopState.elapsed_seconds` was one cumulative
+clock for the whole run; the per-generation history recorded fitness, diversity and trial
+counts and no time at all; validation recorded which gate rejected a candidate and never
+how long any gate ran. Every cost projection in the build plan therefore rested on a
+per-candidate figure nobody could check against a run.
+
+`research/telemetry.py` had the matching hole: `EventSink` and every generation-level
+event type existed, and **nothing in `research/` ever emitted one.** The only producers
+were the tests. Both are now closed by the same change — the timings are what the sink
+carries.
+
+| | |
+|---|---|
+| per generation | `seconds`, `score_seconds`, `breed_seconds`, `scored`, `cached`, `efficiency` in `EvolutionResult.history`, checkpointed with it |
+| per pool batch | per-candidate seconds from each worker, and `ParallelEvaluator.efficiency` — the share of the pool that was busy |
+| per cycle | own duration, seconds per generation, seconds per candidate, in `LoopState.history` and in `search_run` |
+| per validation | per-gate seconds and call counts, aggregated by `LibraryResult.timing()`; per-candidate `eval_seconds` on the verdict |
+| reading it back | `python -m research timing --rate <$/hour>`, reporting median and p90 seconds per generation and **$/10k candidates** — the same unit `deploy/benchmark.sh` reports, so a prediction made before renting can be checked against the run that followed |
+
+Two measurements taken while building it, both of which move the build plan's arithmetic:
+
+- **Scoring costs 2.32 s/candidate**, single core, raw IC, on the `2026-08-15` panel — not
+  the 1.3 s every cost estimate assumes. The old figure was measured on the six-feature
+  panel; the feature set is now thirty. Every dollar projection downstream is optimistic
+  by at least 1.8x, more under the factor-orthogonal default.
+- **A loaded context is 0.54 GiB** (0.32 GiB for the train slice), so with
+  `TRANSIENT_FACTOR = 1.8` a worker needs roughly 1 GiB. RAM, not cores, sets the worker
+  count: 96 workers need ~93 GiB and 192 need ~187 GiB, and `default_processes` will
+  silently run a narrower pool on a box that cannot feed them.
+
+**Measured end to end on the real panel** (1 cycle, 3 generations, population 60, raw IC,
+2 workers — the pool this laptop's free memory allowed):
+
+```
+seconds per generation: median 63.3   p90 63.5
+time inside scoring   : 100%          pool efficiency 0.95
+seconds per candidate : 1.49 wall  (~2.8 core-seconds)
+```
+
+Three things that changes. **Breeding is free** — selection, crossover and the diversity
+computation are a rounding error against scoring, so the serial fraction is not what
+limits a wide machine; batch size relative to worker count is. **The pool saturates
+easily at two workers** (0.92–1.00), which says nothing yet about 96 — that measurement
+needs the box. And the unit to plan with is **~7.8 core-hours per 10,000 candidates**,
+which prices any instance directly: divide the hourly rate by the core count and multiply.
+
+Two invariants, each with a test: **timing cannot change a result** — same seed, identical
+best expression, identical fitness — and **timing cannot block a run**, so a sink whose
+every write fails still completes the campaign. Telemetry is an argument to `run_loop`
+rather than a `LoopConfig` field, because the config is hashed into checkpoint
+compatibility and a log path must not decide which runs are resumable.
+
+**A gate that never ran is absent from the timing record, not zero.** The same
+distinction `GateStatus.NOT_REACHED` exists to draw: orderings stop at the first
+rejection, so most gates never run on most candidates, and charging them zero would
+report the pipeline's most expensive gates as its cheapest.
+
+## 2026-08-16 the deployment kit did not work
+
+Preparing the first rented box found that **neither half of the W14 deploy kit
+functioned**, and both failures had the same shape as the four `CLAUDE.md` catalogues:
+correct-looking code, no caller, no reachability test.
+
+**The container could not find the panels.** `compose.yaml` mounted `./data/snapshots`
+read-only — a path **no code reads**; `PANEL_DIR` is `data/cache/panels` — while the named
+`cache:` volume masked the real location with an empty directory. The factor cache was
+unreachable for the same reason. `tests/test_deployment.py` asserted the read-only mount
+of `data/snapshots` and passed throughout, confirming a path the application had never
+used. The mounts now bind at the paths `data/paths.py` and `data/factors.py` resolve to,
+nested inside the writable volume, and the test **derives its expectation from
+`PANEL_DIR`** rather than repeating a string — verified to fail against the old config.
+
+**`deploy/benchmark.sh` had never been run.** It died on its first row:
+
+```
+ParallelEvaluator(train, fwd, processes=workers)
+→ TypeError: argument should be a str or an os.PathLike object … not 'Context'
+```
+
+The constructor takes a snapshot *path*; workers load the panel themselves. Behind that
+sat a second defect the first one hid — `random_search(evaluator=…)` wants a callable
+returning a list of `Fitness` in batch order, while `ParallelEvaluator` is not callable
+and `.score()` returns a dict keyed by canonical text. The root cause was structural: the
+Python lived in a shell heredoc, where nothing could import or test it. It is now
+`deploy/benchmark.py`, with `tests/test_benchmark_script.py` executing it.
+
+Two further problems that were design errors rather than bugs. **The sweep could not
+finish in the hour it was named for** — at the measured 2.32 s/candidate, `BUDGET=10000`
+makes the one-worker row 6.4 hours and the six-row sweep 12.6; the budget is now *per
+worker*, so every row costs the same wall time. And **pool start-up was charged to
+throughput**: each worker loads its own panel copy, so without a warm-up 64 workers pay
+that 64 times and wide pools look worse the wider they get, **inverting the comparison the
+script exists to make**. Measured at `W=1`: efficiency **0.55 → 1.00**, cost **5.5 → 2.95
+s/candidate**. Exactly 1.00 at one worker is the correct answer and was unreadable before.
+
+The script now reports pool efficiency alongside `$/10k candidates`, and produces a
+complete table — the first output it has ever produced.
+
+**Planning unit for hardware: price per *physical* core-hour.** A vCPU is frequently a
+thread; `lscpu | grep 'Thread(s) per core'` is now the first command in the runbook. At
+~7.8 core-hours per 10,000 candidates, that figure reorders the market — hourly bare metal
+lands near $0.013/core-hour against $0.017 for large cloud spot and $0.067 for a small
+dedicated-vCPU VM, so the cheap-looking box is usually the most expensive way to buy the
+work.
+
+## 2026-08-16 documentation consolidated, and three blockers that had never been run
+
+**Eleven documents became four.** `docs/BLUEPRINT.md` is now the single design and
+execution document; `CONFORMANCE.md`, `STATE.md` and `OPERATIONS.md` remain separate.
+Eight superseded reviews, audits and plans were merged into it and deleted — their
+reasoning is in Git history, and `CLAUDE.md`'s precedence chain was rewritten to match.
+`CONFORMANCE.md` stays separate and supreme deliberately: it is a stable contract that
+gates every commit, and merging it into a plan that changes constantly would let a plan
+edit quietly relax an invariant.
+
+Three deployment defects were then verified against the tree. **Each would have stopped a
+paid campaign on its first command**, and none was visible to the test suite.
+
+**The Compose stack could not authenticate.** PostgreSQL took its password from
+`POSTGRES_PASSWORD_FILE`, `DSL_ALPHA_DSN` carried none, and nothing bridged them. The
+failure mode was worse than an outage: `pg_isready` runs *inside the database container*
+and reported healthy, so the health check actively concealed a stack where every
+application connection was rejected. `library.store.connect` now reads
+`DSL_ALPHA_PASSWORD_FILE` at connection time and passes the secret as a separate libpq
+parameter, so it never enters the DSN — and therefore never reaches `docker inspect`, the
+process table, the rendered Compose config, or a log line that prints the DSN before
+redaction. A missing or empty secret file is a named error rather than a fallback to no
+password, because falling back reports the database as the problem instead of the typo.
+
+While fixing it, `DEFAULT_DSN` turned out to be **bound at import**, so setting
+`DSL_ALPHA_DSN` from a test, a CLI flag or an entrypoint silently did nothing while the
+module still looked configurable. That is the third occurrence of this exact shape, after
+`load_calibrations` and the `CALIBRATION_FILE` default argument. It resolves at call time
+now.
+
+**The Dockerfile contradicted its own comment.** It read "Pinned by digest rather than
+tag" directly above `FROM python:3.12-slim` — so a reader checking whether the base was
+pinned would have stopped there satisfied. Now pinned to a resolved digest.
+
+**The hash check was decorative.** `pip install --require-hashes -r
+requirements-runtime.txt` ran against a file containing **zero** hashes and was followed by
+`|| pip install -r requirements-runtime.txt`, which caught the failure. It failed on every
+build and installed unverified packages. There is now a real `requirements-runtime.lock`
+with 584 hashes and no fallback: a supply-chain control that logs and continues is not a
+control.
+
+**The dashboard's sort allowlist named columns that do not exist.** It interpolated
+`s.{name}` from a set of eight bare names, three of which were not in the queried relation
+— `complexity` and `created_at` belong to `alpha`, and the out-of-sample columns live on
+`verdict`, which the query does not join. Sorting by any of them raised a SQL error, and
+the allowlist is what made it invisible: every name in it looked approved. It is now a map
+from public key to qualified SQL expression, with a test that derives the check from the
+query itself. The cursor, previously a bare float, could not represent a text or timestamp
+key and omitted the `alpha_hash` tie-break, so a page boundary inside a run of equal values
+would skip or repeat rows; it is now an opaque cursor carrying both halves.
+
+## 2026-08-16 the benchmark can now size a machine, and two documented claims were false
+
+**Fixed-corpus mode (B1).** The benchmark scores an identical, hash-verified corpus at
+every worker count, and prints that hash on every row. Verified: `W=1` and `W=2` both
+report corpus `03659b0273901ead`. The previous per-worker budget made wider rows score
+*nested* corpora — defensible statistically, since draws are i.i.d., but it cannot support
+the claim "these rows scored the same work", and that claim is exactly what a speedup
+number rests on. `capacity` mode remains for candidates-per-hour, where corpus identity is
+not asserted.
+
+**Live memory sampling (B2).** `resource.getrusage(RUSAGE_CHILDREN).ru_maxrss` reports the
+peak of the *single heaviest child*, so added to the parent's peak it was neither a pool
+total nor a per-worker figure — and it was the number a 64-core machine would have been
+bought on. `deploy/memory.py` samples the process tree on a background thread and reports
+**aggregate peak** (does this configuration fit?) and **worst worker** (how many fit on the
+next box?) separately, because one figure cannot answer both. Sampling is best-effort by
+construction: a worker vanishing between enumeration and inspection is normal, not an
+error. `fits_in` leaves 25% headroom, since a pool sized to the last byte swaps rather than
+degrading.
+
+**Factor-matched by default (B3).** Production scores the factor residual; the benchmark
+scored raw IC, a cheaper computation, so it under-priced the campaign it existed to size.
+Now factor-matched unless `--raw-ic` asks otherwise, and missing factor data fails rather
+than silently degrading.
+
+**`prepare.sh` validates before it mutates (B8).** It resolves symlinks and refuses paths
+escaping the repository, requires a snapshot directory that is not empty, requires the
+*newest* snapshot to carry the manifest its loader verifies against, checks free disk, and
+runs under `umask 077` so the secret is 0600 from creation rather than chmod-ed afterwards.
+Validation precedes creation because a script that generates a credential and *then*
+discovers the inputs are missing has left state on a machine whose whole point is being
+disposable. Nine subprocess tests, including a path containing spaces.
+
+Writing the manifest check found that the legacy `2026-08-09` snapshot has none — so the
+check applies to the newest snapshot only, matching what `latest_snapshot` actually loads.
+Demanding one from every directory would reject a valid tree.
+
+**Release surfaces are now packaged (B6).** `dashboard`, `deploy` and `benchmarks` are in
+setuptools discovery and in mypy, which raised the checked file count from 81 to 100.
+
+Two documented claims turned out to be false, both found by running the check rather than
+reading the document:
+
+- `DEFECT`, **now fixed**: **"Strict mypy passes all 70 production source files"** was
+  untrue. Before any change here the original eight packages produced **26 errors in 11
+  files**. It now passes across **100 source files**, the release surfaces included, and
+  the claim is true for the first time.
+
+  Four were real rather than stub friction. `GRAMMARS` was an untyped tuple, so
+  `build_alpha(...)` type-checked as calling a function of unknown type in **three separate
+  modules** — a signature change there would have been caught by none of them.
+  `dsl/expr.py` rebound a loop variable that an earlier comprehension had narrowed to `Op`,
+  so two loops in one function disagreed about what a child is. `research.strategy.assess`
+  was annotated `-> tuple[object, dict]`, which made every attribute access on the Tier 2
+  verdict unchecked — `.summary`, `.accepted` and `.notes` were all unverified in the CLI
+  that prints them. And `configuration_returns` built its equal-weight stream with `sum()`,
+  whose implicit `start=0` hands `net()` the integer zero when the pool is empty; the
+  caller guards pool size, but a defence resting on a caller's guard is one refactor from
+  being none.
+
+  Twelve narrow ignores remain, each scoped to one error code on one line, all pandas or
+  numpy stub friction — the stubs type `np.ceil(frame)` as an ndarray and lose the
+  DataFrame. With `warn_unused_ignores` on they fail the build once the stubs improve, so
+  they expire rather than accumulate. A blanket module exclusion would not.
+- Coverage: see the entry below. The reported 77% was stale by two rounds of tests.
+
+## 2026-08-16 the database authentication path, proved against a real server
+
+The Compose fix was tested at the boundary — the secret reaches libpq, and the DSN stays
+clean — but nothing had proved it *works*. It now has, and the route was not the one
+expected.
+
+Docker is not installed here, so the plan was to defer this to the server. That was
+unnecessary: the proof needs a PostgreSQL that **enforces** passwords, not a container.
+The first attempt, against the local Postgres.app instance, produced a result worth
+recording because of how it failed:
+
+```
+correct password from file    CONNECTED
+wrong password from file      CONNECTED      <- the test proving nothing
+no password file at all       CONNECTED
+```
+
+`pg_hba.conf` was `trust` for every host connection, so the server never checked a
+password and the negative cases could not fail. **A passing test in that environment would
+have been worthless**, which is the more useful finding than the fix itself.
+
+Against an isolated instance configured with `scram-sha-256` — its own data directory and
+port, the running server untouched, torn down afterwards:
+
+```
+correct password from file    CONNECTED as probe
+wrong password from file      REFUSED
+no password file at all       REFUSED
+empty password file           REFUSED  (named error, not a generic auth failure)
+```
+
+`test_authentication_is_real_against_a_password_enforcing_server` makes this permanent and
+is deliberately self-diagnosing: it first checks whether the server rejects a *wrong*
+password and **skips with the reason** when it does not, rather than reporting a green
+result it did not earn. On the Compose stack, where PostgreSQL defaults to
+`scram-sha-256`, it is the check that the container can actually get in — the thing
+`pg_isready` reports green while every application connection is rejected.
+
+**The required PostgreSQL lane runs.** `pytest --no-skip-postgres` passes with the lane
+fail-closed, so the suite's green is not resting on skips.
+
+## 2026-08-16 coverage, measured rather than quoted
+
+The documented 77% was **stale by two rounds of tests**. Measured across all eleven
+packages with the PostgreSQL lane required: **83%**, so the gap to the proposed 85 gate was
+two points, not eight.
+
+The gap was not spread thin — four modules carried **zero** coverage, and they were the
+wrong four: `library/__main__.py` (the dispatcher that decides which command runs),
+`library/migrate.py` (schema changes under the owner role), `search/calibration.py` (the
+generator null every threshold is set against), and most of `research/logging_setup.py`.
+The untested surface was the destructive one, in a repository that has already lost a
+library once to a command pointed at the wrong database.
+
+Nineteen tests later, coverage is **84%** and those modules are covered by assertions that
+would catch a real fault: that an unknown command runs *nothing* rather than falling
+through to a default; that `migrate` closes the owner connection even when the migration
+raises; that a subcommand keeps its own arguments through the dispatcher; that `configure`
+is idempotent, because the worker pool re-imports the entry point and doubled handlers make
+a long campaign's log unreadable exactly when it needs reading back.
+
+**There are two coverage numbers and they are not interchangeable.** The full suite with
+the PostgreSQL lane required measures **84%**; the CI unit lane, which deselects those
+tests because they run in a separate job, measures **81.6%**. Setting the CI gate to the
+higher figure would have failed every build — the concrete form of the rule that a
+coverage percentage with a lane skipped is not a release result. Caught by running the
+CI-shaped command before committing rather than by reasoning about it.
+
+**The CI gate is therefore 81**, a ratchet at what that lane actually achieves. A gate set
+above what the tree reaches is not a gate, it is a number in a document. 90 remains the
+target, to be reached by tests that assert invariants; closing a gap with line-touching
+tests buys the percentage and no confidence. CI now also byte-compiles and covers
+`dashboard`, `deploy` and `benchmarks`, which it previously skipped entirely.
+
+## 2026-08-17 the container stack, proved by running it
+
+Docker was installed locally (Colima) rather than deferring these proofs to the paid
+machine. That decision paid for itself three times over: every finding below came from a
+real build or a real container, and none of them could have been caught by a test that
+reads file contents.
+
+**The build context would have shipped the database password.** No `.dockerignore`,
+`COPY . .`, and a real 49-byte `secrets/postgres_password` inside a 1.1 GB context that
+also held a 615 MB virtualenv, 476 MB of vendor market data and `.git`. A secret in an
+image layer stays readable in `docker history` and in the exported layers even after a
+later step deletes it. Now a deny-by-default `.dockerignore` and explicit per-package
+`COPY`, with the result measured rather than asserted: **197 MB image, no secret file, no
+secret value anywhere in the filesystem, zero occurrences in image history, no `.venv`, no
+`.git`, no panels, no vendor cache** — and `data/reference` correctly present. The password
+was regenerated regardless; reasoning about exposure is worse than eliminating it.
+
+**The research service was building the dashboard image.** Splitting the Dockerfile into
+`research` and `dashboard` targets made `dashboard` the last stage, and `build: .` with no
+`target:` builds the last stage — so `library migrate` ran `uvicorn` and died on an
+unexpected argument. A file-content assertion would have confirmed both stages existed and
+noticed nothing.
+
+**The non-root container could not write its checkpoints.** With the read-only inputs bound
+*inside* the writable `data/cache` volume, Docker created those nested mount points as
+root, leaving the volume root-owned: `logs` came out `10001:999` and `cache` came out
+`0:0`. A campaign would have run for hours and saved nothing, discovered only when it
+needed to resume — the worst failure available on a metered box.
+
+The fix is architectural rather than a permission patch. `data/cache` conflated immutable
+inputs with the one thing a run writes, so checkpoints moved to **`data/state/`**
+(`CHECKPOINT_DIR = STATE_DIR / "research"`). The whole input directory is now mounted
+read-only — a stronger guarantee than mounting parts of it — and the state volume has
+nothing nested inside it. Verified as UID 10001: **state and logs writable, `data/cache`
+and `data/reference` read-only.**
+
+**The stack now runs end to end locally**: `docker compose config` renders, both images
+build, PostgreSQL starts from an empty volume, the research container authenticates and
+applies all seven migrations, and `research doctor` reports **ready** on every check —
+snapshot, data quality, factors, schema version 7, memory. That is the gate that was going
+to be the first thing tried on a paid server.
+
+Also hardened: `postgres:17-alpine` pinned by resolved digest, `no-new-privileges` and
+`cap_drop: [ALL]` on both services, a dashboard service with its own read-only role and
+credential, loopback-only port binding, `read_only` root filesystem and bounded `tmpfs` for
+the dashboard, and long-syntax binds with `create_host_path: false` throughout — the short
+form silently creates a missing host directory, turning a forgotten `rsync` into an empty
+read-only mount and a confusing failure much later.
+
+## 2026-08-17 running a campaign in a container changed the machine sizing
+
+Three faults, each found by starting an actual campaign rather than reasoning about one.
+
+**The documented stop command named a container that never existed.** `compose run --rm`
+creates `<project>-research-run-<random>` and deletes it on exit, so `docker stop
+dsl-alpha-research` had nothing to signal, and exit state and logs vanished with the
+container. There is now a `campaign` service with `container_name: dsl-alpha-campaign`,
+composed from a YAML anchor rather than `extends` — which merges list fields, so the
+campaign had silently inherited the `research` profile and would have started alongside
+it. `restart: "no"` is deliberate: a campaign that restarted itself after a crash would
+rescore from its last checkpoint unattended and bill for it.
+
+**Logs were written inside the read-only inputs.** `LOG_DIR` was `cache/logs`, so the
+containerised campaign died on its first line with `Read-only file system` — while Compose
+mounted a log volume at a path no code wrote to. Logs now live at the repository root,
+outside both the inputs and the state volume, so the dashboard can be given the logs alone
+without also being handed the checkpoints.
+
+**The pool sized itself from the host's memory, not the container's limit.** `/proc/meminfo`
+inside a container reports the machine, not the cgroup, so a pool sized from it on a large
+box inside a small container asks for far more than it may have and is killed without a
+traceback — the process is not asked, it is shot. Observed as exactly that: `OOMKilled:
+true`, log stopping mid-line. `available_memory_bytes` now reads cgroup v2 then v1 and
+falls back to the host figure only when genuinely unlimited.
+
+**And then the corrected sizing was still killed, which exposed the more important error.**
+`TRANSIENT_FACTOR` was 1.8 and described in its own comment as conservative. It is not:
+`deploy/memory.py` had already sampled a **3.52 GiB worst worker against a 0.54 GiB
+context**, a factor near **6.5**. A campaign limited to 3 GiB sized one worker, projected
+1.6 GiB, and was killed anyway.
+
+This changes the hardware advice materially, and in the expensive direction:
+
+| machine | workers memory allows, measured | what the 1.8 factor claimed |
+|---|---:|---:|
+| 256 GiB / 64 cores | **43** | 157 |
+| 96 GiB / 48 cores | **16** | 58 |
+
+So a 64-core box is **memory-bound at roughly 43 workers**, not core-bound at 64, and the
+earlier "~1 GiB per worker" guidance was wrong by more than 3x. 6.5 is what has been
+measured here rather than a universal constant — it moves with feature count, panel length
+and objective — so `deploy/benchmark.py` reports aggregate and per-worker peaks directly,
+and a new machine should be sized from a measured row, not from the constant.
+
+### The checkpoint drill, completed
+
+An interrupted campaign was resumed in a container and **did not rescore anything**:
+
+```
+first run    gen 0 ... gen 1   best=+0.1498  tried=43   [killed]
+checkpoint   483 KB, owned by 10001: 43 cached scores, 24 population, generation 1
+resumed      gen 1             best=+0.1498  tried=43
+```
+
+It restarts at generation 1 rather than 0, carries the same 43 cached scores, and reports
+an identical best. That is the property a paid campaign depends on: an interruption costs
+the generation in flight, not the run.
+
+Two things the drill exposed on the way. `compose run` reuses an existing image, so the
+first attempt silently ran pre-change code — the log said `+1.8x transients` while the
+source said 6.5, which is worth knowing before trusting any container measurement. And one
+worker plus the parent was observed at **2.79 GiB against a 0.54 GiB context**, so the
+3 GiB ceiling could not hold even a single-worker campaign; it is now 6 GiB, and the
+comment says to size it from a benchmark row rather than a guess.
+
+### The dashboard's read-only role now exists
+
+The dashboard's DSN named `dslalpha_reader` and **nothing created it**, so bringing up that
+service would have failed on a missing role. `library/least_privilege.sql` described a
+policy no code applied. Same shape as every other capability here that was written,
+documented, and never wired to a caller.
+
+`python -m library roles` provisions it, taking the password from the same mounted-secret
+mechanism `library.store` uses so no credential reaches a command line or `docker inspect`.
+Writing it surfaced a real defect immediately: PostgreSQL **rejects parameter placeholders
+in `CREATE ROLE`**, so the password must be a literal in the statement text — composed with
+`psycopg.sql.Literal`, because an f-string there would be an injection vector reachable
+from a file on disk.
+
+Asserted against a live server rather than by reading the SQL: the reader may `SELECT`, and
+is refused `INSERT`, `UPDATE`, `DELETE` and `CREATE TABLE`. That matters because the
+dashboard's route table exposing only GET and HEAD is a claim about code as written today,
+while a grant is enforced by the database whatever anyone adds later. `ALTER DEFAULT
+PRIVILEGES` is part of it: without that, a table added by a later migration is invisible to
+the dashboard, which then shows an empty campaign rather than an error — the most
+misleading failure available to a monitoring tool.
+
+**Deliberately not done: the full four-role split.** Separate migration-owner, writer,
+reader and backup roles is the textbook answer for a multi-tenant service. For a
+single-user research system it is three more credentials to provision, rotate and get
+wrong, against a threat model of one operator. The reader is the role that carries a real
+guarantee, so it is the one that exists.
+
+ShellCheck and Hadolint now run in CI. Both cover release surfaces no Python test reaches,
+and both have already shipped defects here — a stop command naming a container that never
+existed, and a hash check that could not verify anything.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,
@@ -68,6 +601,11 @@ commitments. See `BLUEPRINT.md` and `CONFORMANCE.md` for the governing contracts
 
 ## Remaining measured work
 
+0. **Stage B onward in the renovation plan.** Stage A closed the correctness firewall;
+   Stages B-E (governed data, calibrated discovery, strategy evidence, hardening) have
+   not started. Two of them wait on purchase decisions — a point-in-time security master
+   and delisting returns — and the ten independent fixed-budget searches in Stage C are
+   the first thing that does not fit an 18 GB laptop.
 1. Raise the measured 77% combined hermetic coverage ratchet to the target 90% line/85%
    branch policy with invariant tests, not low-value line execution.
 2. Complete independent equation/reference verification for every quantitative primitive

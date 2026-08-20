@@ -159,9 +159,7 @@ def prune_correlated(
 
 def main() -> None:
     import argparse
-    import warnings
 
-    warnings.filterwarnings("ignore")
     from data.panels_io import latest_snapshot, load_context
 
     from .store import connect
