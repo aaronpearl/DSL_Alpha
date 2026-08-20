@@ -1,6 +1,6 @@
 # Current State
 
-_Last updated: 2026-08-16 (discovery build, local track)_
+_Last updated: 2026-08-17 (discovery build, local track)_
 
 DSL_Alpha is a local Python 3.12 quantitative-research platform. It has a typed DSL,
 point-in-time market-data assembly, genetic search, statistical validation, ensemble,
@@ -161,6 +161,9 @@ Two measurements taken while building it, both of which move the build plan's ar
   `TRANSIENT_FACTOR = 1.8` a worker needs roughly 1 GiB. RAM, not cores, sets the worker
   count: 96 workers need ~93 GiB and 192 need ~187 GiB, and `default_processes` will
   silently run a narrower pool on a box that cannot feed them.
+  > **Superseded.** The factor is 6.5, not 1.8, and a worker needs ~3.5 GiB — see "the
+  > corrected sizing was still killed" below. The conclusion above holds and is stronger
+  > than stated; only the numbers were wrong, and in the fatal direction.
 
 **Measured end to end on the real panel** (1 cycle, 3 generations, population 60, raw IC,
 2 workers — the pool this laptop's free memory allowed):
@@ -574,6 +577,201 @@ guarantee, so it is the one that exists.
 ShellCheck and Hadolint now run in CI. Both cover release surfaces no Python test reaches,
 and both have already shipped defects here — a stop command naming a container that never
 existed, and a hash check that could not verify anything.
+
+## 2026-08-17 the benchmark could not have survived its own last row
+
+The sweep the runbook prescribed — `WORKERS="1 2 4 8 16 32 64"` — **would have been
+`OOMKilled` on the 64-worker row of any box we were realistically going to rent**, after
+every cheaper row had already been paid for. Three things combined, and none of them was
+CI, which was the thing being waited on:
+
+`measure` passes `processes=workers` straight into `ParallelEvaluator`, deliberately
+bypassing `default_processes`, because a benchmark that silently narrowed the pool would
+report a number for a width it never ran. The consequence was that **nothing checked memory
+at all**. At 0.54 GiB per context and `TRANSIENT_FACTOR = 6.5` a 64-worker row projects
+~225 GiB; this file already recorded a 256 GiB box as memory-bound at 43.
+
+`MemoryReport.fits_in` existed for exactly this question, was tested, and **had no
+caller** — the **sixth** instance of this repository's signature failure. It also could not
+have been the guard even if called: it judges a row *after* the row has run.
+
+And `deploy/runbook.md` still argued for the sizing that fails — `TRANSIENT_FACTOR = 1.8`,
+"budget ~1 GiB per worker", "32 workers need ~31 GiB" — wrong by more than 3x in the fatal
+direction, in the document an operator reads at the console.
+
+**The fix, and its caller.** `affordable_processes` splits the memory limit out of
+`default_processes`, which now applies the core cap on top of it, so there is one formula
+rather than two that can drift: a campaign must respect both limits, a benchmark
+legitimately probes past cores but never past RAM. `deploy/benchmark.py` refuses a width it
+cannot hold, naming the ceiling in the operator's units; `--ceiling` reports that width
+without running anything, and `benchmark.sh` reads it once before the sweep and skips the
+rows above it. `--force`/`FORCE=1` overrides, because 6.5 moves with feature count, panel
+length and objective, and a guard that cannot be overridden would freeze the constant this
+tool exists to replace with a measurement. Exit status 3 distinguishes "too wide for this
+box", which is information, from "broken", which stops the sweep.
+
+`context_bytes` moved from `research/runner.py` to `search/parallel.py`, beside the sizing
+functions that consume it — reaching it otherwise meant importing the whole campaign runner
+into a measurement tool.
+
+**Measured, not asserted.** The benchmark was run end to end against `2026-08-17` for the
+first time: 2 workers, 20 candidates, 30.4 s, efficiency 0.94, corpus `7776243f5f06bf87`,
+aggregate peak 3.61 GiB, **worst worker 3.13 GiB** against a 0.54 GiB context — a factor of
+5.8, so the 6.5 constant holds and is still the conservative direction. A full sweep was
+then run through the shell script: identical corpus hash at every width, the width above
+the ceiling skipped and named, the sweep completing rather than aborting, and `FORCE=1`
+confirmed to run a refused width (116 workers above a 115 ceiling).
+
+The one CI failure that prompted all of this was itself a test defect, not a code defect:
+`test_a_tighter_limit_gives_a_smaller_pool` left the core arm of `min(cores, affordable)`
+free, so on a two-core runner both branches clamped to one worker and it failed `1 < 1`
+while the code was correct. It passed locally only because this machine has enough cores
+for memory to be the binding constraint — a test whose verdict depended on the hardware it
+ran on.
+
+## 2026-08-17 the benchmark could not have been run on the box at all
+
+Checking whether anything besides CI stood between us and the rental found that **the
+documented procedure could not be executed on a fresh server**, and that if it somehow
+had been, its numbers would not have described the campaign.
+
+`deploy/benchmark.sh` set none of `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,
+`MKL_NUM_THREADS` or `NUMEXPR_NUM_THREADS`. The `Dockerfile` sets all four and
+`tests/test_deployment.py` asserts it — but the runbook ran the script **on the host**,
+where nothing does, while the same runbook says bare metal without those exports is "slower
+than a laptop". A pip-installed numpy on Linux links OpenBLAS, which defaults to one thread
+per core: 32 workers on a 64-core box ask for 2,048 threads. The script now exports them
+itself; a measurement tool controls its own environment rather than inheriting one.
+
+Neither execution path worked in any case. On the host, nothing outside the image installs
+Python or the dependency set. In the container, `ENTRYPOINT ["python", "-m"]` reads a script
+path as a module name, so only single rows were reachable, never the sweep. A `benchmark`
+service now overrides the entrypoint and runs in the campaign's own image, which is also
+what makes its numbers transferable — a cost model measured somewhere other than where the
+work happens is not a cost model.
+
+And the container's own 6 GiB limit would have strangled it: `available_memory_bytes` reads
+the cgroup, correctly, so on a 256 GiB box the sweep inside that container computed a
+ceiling of **1 worker** and skipped every other row. Confirmed by running it. `memory` is
+now `${DSL_ALPHA_MEMORY_LIMIT:-6G}` — the instruction "raise it on a larger machine" had
+nothing to act on short of editing a committed file on the rented box. Verified wired
+rather than merely present: at limits of 4G/6G/11G the container read 3.93/5.95/10.95 GiB.
+
+**The shared service definition moved out of `research` into an `x-research-base` field.**
+Anchoring a real service means everything composed from it inherits every field that service
+needs, and `depends_on: postgres` is one the benchmark must not have — it reads panels,
+writes nothing, and never opens the database. `!reset` does not help: it applies across
+override files, not within one file's merge, and it silently broke `yaml.safe_load` for
+every test that reads `compose.yaml`. The restructure was verified by diffing the *rendered*
+`docker compose config` against the previous one: byte-for-byte identical for `research`,
+`campaign` and `dashboard`. That diff is what caught `campaign` losing its database
+dependency — the source file looked correct either way.
+
+### The constant does not travel, so the ceiling now measures instead
+
+`TRANSIENT_FACTOR = 6.5` came from this laptop. Running the same panel in the Linux
+container, per-worker peak plateaued at **6.02 GiB against a 0.54 GiB context — 11.1x**,
+where the host measured 5.8x. The constant under-predicts by 1.7x there, in the direction
+that kills runs, which would have let too-wide rows past the guard added earlier today.
+
+It is a plateau, not unbounded growth — measured rather than assumed, because the first
+hypothesis was that worker memory grows with candidates scored:
+
+| corpus | worker peak | pool peak |
+|---:|---:|---:|
+| 8 | 4.69 GiB | 5.97 GiB |
+| 20 | 6.02 GiB | 7.30 GiB |
+| 40 | 6.02 GiB | 7.30 GiB |
+
+So `feasible_width` now accepts a measured per-worker figure, and `benchmark.sh` feeds each
+completed row's `workerGiB` back in before the next width. The ladder is guarded by a
+constant only until the first row finishes, and by observation on the actual machine after
+that. It only ever tightens: a narrow row understates what a wide one costs in shared pages,
+so the measurement may lower the bound and never raise it. Verified at a 60 GiB cgroup
+limit — projection 9 workers, a measured 4.69 GiB per worker gives **7**, a measured
+1.00 GiB still gives 9.
+
+One defect of mine that CI caught and this laptop could not: resolving the snapshot before
+validating arguments made `--rate -1` fail with `FileNotFoundError: no panel snapshot`
+instead of a usage error, on every machine without a built snapshot. It passed here because
+this one has one.
+
+## 2026-08-17 three failures the rented box would have found instead
+
+Running the whole stack end to end — doctor, migrate, campaign, stop — rather than
+reasoning about it turned up three defects, each of which costs money on a metered machine.
+
+### The runbook documented a campaign it could not stop
+
+`## Run` started the campaign with `compose run --rm research`, which names the container
+`<project>-research-run-<random>` and deletes it on exit, and `## Stop` then said
+`docker stop --time 120 dsl-alpha-research` — a container no configuration has ever
+created. `compose.yaml` had already fixed this by adding the `campaign` service with a
+stable `container_name`, and the runbook was never updated to match, so the documented stop
+was a no-op and the only way to end a run was the `kill -9` that section exists to forbid.
+`tests/test_deployment.py` now derives the valid names from `compose.yaml` and checks every
+container the runbook stops is one of them.
+
+### `stop_grace_period` was buying nothing, because nothing caught SIGTERM
+
+Measured before: `docker stop --time 120` returned in **0 seconds**, the container exited
+**143**, and no checkpoint was written. Both `compose.yaml` and the runbook described an
+atomic checkpoint on shutdown that no code implemented.
+
+`research.runner.StopRequest` now installs a handler and the loop stops at the next
+generation boundary — after `save_checkpoint`, which is the only point where the fitness
+cache and the population agree. It returns rather than re-raising, so the container exits
+**0**: a traceback is indistinguishable from a crash to anything reading the exit code.
+Measured after, in a container: stop took **4 s**, exit code **0**. A second signal is left
+to the default handler on purpose. `CAMPAIGN_INTERRUPTED` gets its first ever caller here;
+it was defined and never emitted, so a campaign that ended early looked, in the telemetry,
+exactly like one still running.
+
+The consequence for the runbook is that `stop_grace_period` must now exceed **one
+generation's wall time** — at `--population 4000` that is minutes, and 120 s would SIGKILL
+the checkpoint it exists to protect.
+
+### A dead worker hung the campaign silently — the worst of the three
+
+With a 10 GiB ceiling the cgroup OOM killer took one scoring worker. The campaign did not
+crash. It sat at **0.00% CPU for five minutes**, `docker inspect` reporting
+`running: true`, the last log line perfectly healthy, memory flat at 2.66 GiB. The cgroup
+counters said `oom_kill 1`; nothing in the application said anything. On a rented box that
+bills for hours while producing nothing, and the telemetry shows no error.
+
+`multiprocessing.Pool` cannot detect this — it replaces a worker that dies *between* tasks
+and waits forever for one that dies *holding* a task. Measured both ways rather than
+assumed: killing a worker mid-batch under `Pool` did not complete within 20 seconds;
+the same kill against `ProcessPoolExecutor` raises in about one. `ParallelEvaluator` now
+uses the executor and converts `BrokenProcessPool` into `WorkerLost`, naming the OOM killer
+as the likely cause and the benchmark as the source of the number that prevents it.
+
+### And the projection that caused it
+
+The campaign printed `1 workers x 0.58 GB (+6.5x transients) + parent = ~4.4 GB of 9.2 GB
+free` — and was OOM-killed against a 10 GiB limit. The projection was wrong by **2.3x**,
+because `TRANSIENT_FACTOR` was measured on a laptop and this was a container.
+
+`DSL_ALPHA_WORKER_GIB` now carries the benchmark's measured `workerGiB` into the campaign,
+`affordable_processes` sizes from it when set, and `memory_plan` reports whichever figure it
+actually used and says which it is. Verified in the container: the same run now prints
+`1 workers x 0.58 GB context (6.46 GB measured) + parent = ~7.0 GB of 9.2 GB free`. A log
+line reassuring the reader about a number the run is not using is worse than no log line.
+
+### And a warning, because one worker is not always affordable
+
+`default_processes` floors at one — a campaign that declines to run is not a useful answer —
+but one worker does not always fit, and the run then walked straight into the OOM killer.
+It now says so first. Verified on the real stack at an 8 GiB ceiling:
+
+```
+1 workers x 0.58 GB context (6.46 GB measured) + parent = ~7.0 GB of 7.1 GB free
+projected 7.0 GB exceeds the 4.2 GB budget of 7.1 GB available; expect the OOM killer.
+```
+
+The projection has one definition — `search.parallel.projected_bytes` — used by both
+`memory_plan` and the check. Two copies of that arithmetic is precisely how a log line came
+to describe a number the run was not using.
 
 ## Current verification status
 

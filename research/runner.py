@@ -18,10 +18,12 @@ taught you nothing you can act on tomorrow.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import time
@@ -62,6 +64,62 @@ class CheckpointError(RuntimeError):
 
 class FactorModeError(RuntimeError):
     """Factor-orthogonal scoring was requested without usable factor data."""
+
+
+class GracefulStop(Exception):
+    """A stop was requested and the checkpoint for it has been written.
+
+    Not an error: it unwinds the search loop after the current generation has been saved,
+    so the campaign ends on a boundary it can resume from.
+    """
+
+
+class StopRequest:
+    """Turns SIGTERM into a flag the search loop can act on at a safe point.
+
+    `compose.yaml` set `stop_grace_period: 120s` and this runbook said "SIGTERM must reach
+    the process so the atomic checkpoint completes" — and **nothing caught SIGTERM**, so
+    Python took the OS default and the process died instantly. Measured on the real stack:
+    `docker stop --time 120` returned in **0 seconds** with exit code **143**, and no
+    checkpoint was written. The grace period was buying nothing, and both documents
+    described a mechanism that did not exist.
+
+    Stopping mid-generation is not made safe by catching the signal — the fitness cache and
+    the population have to agree, and that is only true at a generation boundary. So the
+    flag is set here and read where the checkpoint is already written, which is the one
+    place where stopping costs nothing.
+
+    A second signal is left to the default handler deliberately: an operator pressing it
+    twice means "stop now, I accept the loss", and a process that ignores repeated SIGTERMs
+    is worse than one that never handled them.
+    """
+
+    def __init__(self) -> None:
+        self.requested = False
+        self._previous: dict[int, Any] = {}
+
+    def _handle(self, signum: int, _frame: Any) -> None:
+        self.requested = True
+        log.warning(
+            f"stop requested ({signal.Signals(signum).name}); "
+            "finishing this generation, then checkpointing and exiting"
+        )
+        # Restore the default so an impatient second signal takes effect immediately.
+        signal.signal(signum, self._previous.get(signum, signal.SIG_DFL))
+
+    def __enter__(self) -> StopRequest:
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            # ValueError off the main thread — a library caller, not a campaign. Installing
+            # a handler is not possible there and not wanted; the run simply keeps the
+            # behaviour it had before.
+            with contextlib.suppress(ValueError):
+                self._previous[signum] = signal.signal(signum, self._handle)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        for signum, previous in self._previous.items():
+            signal.signal(signum, previous)
+        self._previous.clear()
 
 
 @dataclass
@@ -411,14 +469,6 @@ def library_fingerprints(
     return prints
 
 
-def context_bytes(ctx: Context) -> int:
-    """Roughly how much memory one loaded context occupies.
-
-    Measured rather than assumed, because it grew fivefold when the feature set did.
-    """
-    return int(sum(panel.memory_usage(deep=True).sum() for panel in ctx.panels.values()))
-
-
 def load_factor_matrix(index: pd.DatetimeIndex) -> np.ndarray | None:
     """Fama-French factor returns aligned to the training dates, or None if unavailable.
 
@@ -541,6 +591,16 @@ def run_loop(
             f"  resuming at cycle {state.cycle}",
         )
 
+    from search.parallel import (
+        MEMORY_BUDGET,
+        ParallelEvaluator,
+        available_memory_bytes,
+        context_bytes,
+        default_processes,
+        memory_plan,
+        projected_bytes,
+    )
+
     # Each worker holds its own copy of the panel, so the pool's memory is
     # (workers x context). The context grew fivefold when the feature set did.
     per_worker = context_bytes(full)
@@ -558,8 +618,6 @@ def run_loop(
         if verbose:
             log.info(f"scoring residual of {factors.shape[1]} risk factors")
 
-    from search.parallel import ParallelEvaluator, default_processes, memory_plan
-
     evaluator_cm = ParallelEvaluator(
         snapshot,
         horizon=config.horizon,
@@ -568,9 +626,25 @@ def run_loop(
         context_bytes=per_worker,
         fitness_kwargs=fitness_kwargs,
     )
+    chosen = config.processes or default_processes(per_worker)
     if verbose:
-        chosen = config.processes or default_processes(per_worker)
         log.info(memory_plan(per_worker, chosen))
+
+    # `default_processes` floors at one worker, because a campaign that declines to run is
+    # not a useful answer. But one worker is not always affordable, and when it is not the
+    # run proceeds straight into the OOM killer — observed here as a `WorkerLost` on a
+    # 10 GiB ceiling. Saying so before the pool starts costs nothing and turns a confusing
+    # death several minutes in into a decision the operator can make now.
+    budget = available_memory_bytes()
+    if budget is not None:
+        needed = projected_bytes(per_worker, chosen)
+        if needed > budget * MEMORY_BUDGET:
+            log.warning(
+                f"projected {needed / 1e9:.1f} GB exceeds the "
+                f"{budget * MEMORY_BUDGET / 1e9:.1f} GB budget of {budget / 1e9:.1f} GB "
+                "available; expect the OOM killer. Raise the memory limit, or lower "
+                "--population and re-measure with deploy/benchmark.sh"
+            )
 
     started = time.time()
     if sink is not None:
@@ -583,7 +657,7 @@ def run_loop(
             processes=config.processes or default_processes(per_worker),
             resuming_at=state.cycle,
         )
-    with evaluator_cm as evaluator:
+    with evaluator_cm as evaluator, StopRequest() as stop:
         while state.cycle < config.cycles:
             # perf_counter, not time(): a wall clock corrected by NTP mid-cycle can hand
             # back a negative duration, and a negative duration in a cost projection is
@@ -669,39 +743,68 @@ def run_loop(
                     checkpoint_dir,
                     metadata,
                 )
+                if stop.requested:
+                    # After the checkpoint, never before: the fitness cache and the
+                    # population only agree at a generation boundary, so this is the one
+                    # point where stopping costs nothing beyond the generation itself.
+                    raise GracefulStop
 
-            result = evolve(
-                train,
-                generations=config.generations_per_cycle,
-                population_size=config.population_size,
-                horizon=config.horizon,
-                seed=config.seed + state.cycle,
-                max_depth=config.max_depth,
-                keep_best=config.keep_best,
-                crowding_penalty=config.crowding_penalty,
-                # Six parameters that previously had no caller: their `evolve` defaults
-                # were live in every production run while appearing tunable.
-                crossover_rate=config.crossover_rate,
-                mutation_rate=config.mutation_rate,
-                elite_fraction=config.elite_fraction,
-                tournament_k=config.tournament_k,
-                grammar=config.grammar,
-                evaluator=evaluator,
-                seed_population=seeds,
-                verbose=verbose,
-                patience=config.patience,
-                min_diversity=config.min_diversity,
-                fitness_kwargs=fitness_kwargs,
-                crowding_prior=prior,
-                initial_cache=restored_cache,
-                initial_rng_state=state.evolution_rng_state,
-                start_generation=state.generation_in_cycle,
-                initial_history=state.evolution_history,
-                initial_best_so_far=state.evolution_best_so_far,
-                initial_stagnant_for=state.evolution_stagnant_for,
-                initial_hall=[parse(expression) for expression in state.evolution_hall],
-                on_generation=checkpoint_generation,
-            )
+            try:
+                result = evolve(
+                    train,
+                    generations=config.generations_per_cycle,
+                    population_size=config.population_size,
+                    horizon=config.horizon,
+                    seed=config.seed + state.cycle,
+                    max_depth=config.max_depth,
+                    keep_best=config.keep_best,
+                    crowding_penalty=config.crowding_penalty,
+                    # Six parameters that previously had no caller: their `evolve` defaults
+                    # were live in every production run while appearing tunable.
+                    crossover_rate=config.crossover_rate,
+                    mutation_rate=config.mutation_rate,
+                    elite_fraction=config.elite_fraction,
+                    tournament_k=config.tournament_k,
+                    grammar=config.grammar,
+                    evaluator=evaluator,
+                    seed_population=seeds,
+                    verbose=verbose,
+                    patience=config.patience,
+                    min_diversity=config.min_diversity,
+                    fitness_kwargs=fitness_kwargs,
+                    crowding_prior=prior,
+                    initial_cache=restored_cache,
+                    initial_rng_state=state.evolution_rng_state,
+                    start_generation=state.generation_in_cycle,
+                    initial_history=state.evolution_history,
+                    initial_best_so_far=state.evolution_best_so_far,
+                    initial_stagnant_for=state.evolution_stagnant_for,
+                    initial_hall=[parse(expression) for expression in state.evolution_hall],
+                    on_generation=checkpoint_generation,
+                )
+            except GracefulStop:
+                # The checkpoint for this generation is already on disk, so returning
+                # here loses nothing. Returning rather than re-raising is what makes the
+                # container exit 0: a traceback would be indistinguishable from a crash
+                # to anything reading the exit code, including the operator deciding
+                # whether the rental is safe to destroy.
+                if verbose:
+                    log.info(
+                        f"stopped cleanly at cycle {state.cycle + 1}, "
+                        f"generation {state.generation_in_cycle}; resume with the same command"
+                    )
+                if sink is not None:
+                    # First caller `CAMPAIGN_INTERRUPTED` has ever had. It was defined and
+                    # never emitted, so a campaign that ended early was indistinguishable
+                    # in the telemetry from one still running.
+                    sink.emit(
+                        EventType.CAMPAIGN_INTERRUPTED,
+                        name,
+                        cycle=state.cycle + 1,
+                        generation=state.generation_in_cycle,
+                        reason="stop requested",
+                    )
+                return state
             restored_cache = result.cache
             result.trials = result.cache_size - state.cycle_start_cache_size
             cycle_seconds = time.perf_counter() - cycle_started

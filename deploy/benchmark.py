@@ -27,6 +27,16 @@ a speedup number rests on.
 benchmark scoring raw IC measures a cheaper computation than the campaign it is sizing.
 `--raw-ic` opts out explicitly, because a silently different objective is how a cost model
 comes to be confidently wrong.
+
+**A width this machine cannot hold is refused rather than attempted.** `measure` passes
+`processes=workers` straight through — narrowing the pool silently would report a number
+for a width that never ran — so nothing checked memory at all. At the measured 0.54 GiB
+context and `TRANSIENT_FACTOR = 6.5`, a 64-worker row projects ~225 GiB, which on a 256 GiB
+box is `OOMKilled` with no traceback; and it is the *last* row of a sweep, so every cheaper
+row has already been paid for by the time it dies. `--ceiling` reports the widest feasible
+pool so `benchmark.sh` can trim the ladder before spending anything, and `--force`
+overrides the refusal, because the constant it derives from is exactly what this tool
+exists to replace with a measurement.
 """
 
 from __future__ import annotations
@@ -44,11 +54,18 @@ import pandas as pd
 from backtesting.returns import forward_returns
 from data.panels_io import latest_snapshot, load_context
 from deploy.memory import MemoryReport, MemorySampler
-from dsl import Expr, canonical, parse
+from dsl import Context, Expr, canonical, parse
 from search import split_context
 from search.evolve import GRAMMARS
 from search.fitness import Fitness
-from search.parallel import ParallelEvaluator
+from search.parallel import (
+    MEMORY_BUDGET,
+    TRANSIENT_FACTOR,
+    ParallelEvaluator,
+    affordable_processes,
+    available_memory_bytes,
+    context_bytes,
+)
 
 #: Corpus size for `fixed` mode. Large enough that a wide pool has work to spread and the
 #: straggler tail averages out; small enough that the one-worker row finishes.
@@ -63,6 +80,80 @@ DEFAULT_BUDGET_PER_WORKER = 200
 #: measured mostly idle workers and reported it as poor scaling. A batch must be able to
 #: reach every worker several times over or the row describes the benchmark, not the box.
 BATCH_PER_WORKER = 16
+#: Exit status for a row this machine cannot hold. Distinct from 1 so the sweep can tell
+#: "too wide for this box", which is information, from "the benchmark is broken".
+REFUSED_EXIT = 3
+
+
+class WidthExceedsMemory(RuntimeError):
+    """A row was asked for that this machine cannot hold.
+
+    Its own type so `main` can exit with a distinct status and `benchmark.sh` can skip the
+    row and carry on, rather than aborting a sweep whose cheaper rows are still worth
+    having.
+    """
+
+
+def feasible_width(context: Context, worker_bytes: int | None = None) -> int | None:
+    """The widest pool this machine can hold for this context, or None if unknowable.
+
+    `measure` passes `processes=workers` straight through, deliberately bypassing
+    `default_processes` — a benchmark that silently narrowed the pool it was asked to
+    measure would report a number for a width it never ran. The consequence was that
+    nothing checked memory *at all*: a 64-worker row projects ~225 GiB against a 0.54 GiB
+    context, so on a 256 GiB box it is `OOMKilled` with no traceback, and it is the last
+    row in the sweep, so every cheaper row has already been paid for by then.
+
+    `MemoryReport.fits_in` existed for this and had no caller — it can only judge a row
+    *after* the row has run, which is too late to be a guard. This is the before.
+
+    **`worker_bytes` is what makes this more than a restatement of the constant.**
+    Without it the ceiling is `context x TRANSIENT_FACTOR`, and that constant is not
+    portable: 6.5 was measured on this laptop, the same panel in a Linux container peaked at
+    **11.1x** the context, and the difference is in the direction that kills runs. Given a
+    per-worker figure measured on *this* machine — which every completed row produces — the
+    ceiling stops being a projection. `benchmark.sh` feeds each row's `workerGiB` back in,
+    so the sweep tightens as it climbs and the widths that matter are guarded by
+    observation rather than by a number imported from somewhere else.
+    """
+    per_context = context_bytes(context)
+    if not worker_bytes:
+        return affordable_processes(per_context)
+
+    available = available_memory_bytes()
+    if not available:
+        return None
+    # The parent holds a context too, and it is already resident.
+    spare = available * MEMORY_BUDGET - per_context
+    measured = max(1, int(spare // worker_bytes))
+    # Never looser than the projection: a narrow row understates what a wide one costs in
+    # shared pages, so the measurement is allowed to tighten the bound, not relax it.
+    projected = affordable_processes(per_context)
+    return measured if projected is None else min(measured, projected)
+
+
+def width_refusal(workers: int, context: Context) -> str | None:
+    """Why this width will not fit, in the operator's units, or None if it will.
+
+    Phrased as projected-versus-budget rather than a bare "too big" because the operator's
+    next question is always "then how wide can I go", and the answer has to survive being
+    read at a console on a machine that is billing by the hour.
+    """
+    ceiling = feasible_width(context)
+    if ceiling is None or workers <= ceiling:
+        return None
+
+    gib = 1024**3
+    per_context = context_bytes(context)
+    projected = per_context * (1 + workers * TRANSIENT_FACTOR)
+    available = available_memory_bytes() or 0
+    return (
+        f"{workers} workers projects ~{projected / gib:.0f} GiB "
+        f"(context {per_context / gib:.2f} GiB x {TRANSIENT_FACTOR:.1f} transients); "
+        f"this machine budgets ~{available * MEMORY_BUDGET / gib:.0f} GiB "
+        f"of {available / gib:.0f} GiB free. "
+        f"Max feasible width here: {ceiling}. Pass --force to attempt it anyway."
+    )
 
 
 def build_corpus(
@@ -223,14 +314,22 @@ def measure(
     train_fraction: float = 0.6,
     max_depth: int = 4,
     factors: bool = True,
+    force: bool = False,
 ) -> Row:
-    """Score a deterministic corpus on `workers` processes and report what it cost."""
+    """Score a deterministic corpus on `workers` processes and report what it cost.
+
+    `force` overrides the memory refusal. Not politeness: `TRANSIENT_FACTOR` moves with
+    feature count, panel length and objective, so a guard that cannot be overridden would
+    freeze the very estimate this tool exists to replace with a measurement.
+    """
     if workers < 1:
         raise ValueError(f"workers must be at least 1, got {workers}")
     if corpus_size < 1:
         raise ValueError(f"corpus size must be at least 1, got {corpus_size}")
 
     context = load_context(snapshot)
+    if not force and (refusal := width_refusal(workers, context)) is not None:
+        raise WidthExceedsMemory(refusal)
     # Split exactly as `search/parallel.py:_init_worker` does — one fraction, take the
     # first segment. Unpacking three raised `ValueError` (one fraction yields two), and
     # merely working is not enough: the parent's forward returns and each worker's must be
@@ -294,7 +393,31 @@ def main(argv: list[str] | None = None) -> None:
         prog="python -m deploy.benchmark",
         description="One row of the scaling curve: throughput, memory and pool efficiency.",
     )
-    parser.add_argument("--workers", type=int, required=True, help="pool width for this row")
+    parser.add_argument(
+        "--workers", type=int, help="pool width for this row; required unless --ceiling"
+    )
+    parser.add_argument(
+        "--ceiling",
+        action="store_true",
+        help=(
+            "print the widest pool this machine's memory allows for this snapshot, then "
+            "exit; `benchmark.sh` reads it once to trim the sweep"
+        ),
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="run a width the memory check refuses, to correct the estimate by measuring it",
+    )
+    parser.add_argument(
+        "--worker-gib",
+        type=float,
+        default=None,
+        help=(
+            "with --ceiling: per-worker peak measured on this machine, in GiB, used "
+            "instead of the portable-but-wrong context x transients estimate"
+        ),
+    )
     parser.add_argument(
         "--mode",
         choices=("fixed", "capacity"),
@@ -322,20 +445,43 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
+    # Arguments before the disk. Resolving the snapshot first made `--rate -1` fail with
+    # `FileNotFoundError: no panel snapshot` instead of the usage error, on any machine
+    # without a built snapshot — which is every CI runner, and passed here only because
+    # this laptop has one.
+    if args.ceiling:
+        # Loading the context is the only honest way to answer: the figure depends on the
+        # panel's size, which is the thing that grew fivefold and invalidated the old
+        # guidance. A constant printed here would be the same mistake in a new place.
+        if args.worker_gib is not None and args.worker_gib <= 0:
+            parser.error("--worker-gib must be positive")
+        measured = int(args.worker_gib * 1024**3) if args.worker_gib else None
+        ceiling = feasible_width(load_context(args.snapshot or latest_snapshot()), measured)
+        print(ceiling if ceiling is not None else "unknown")
+        return
+
+    if args.workers is None:
+        parser.error("--workers is required unless --ceiling is given")
     if args.workers < 1:
         parser.error("--workers must be at least 1")
     if args.rate is not None and args.rate < 0:
         parser.error("--rate must not be negative")
 
     size = args.corpus if args.mode == "fixed" else args.workers * args.budget_per_worker
-    row = measure(
-        args.snapshot or latest_snapshot(),
-        workers=args.workers,
-        corpus_size=size,
-        horizon=args.horizon,
-        seed=args.seed,
-        factors=not args.raw_ic,
-    )
+    try:
+        row = measure(
+            args.snapshot or latest_snapshot(),
+            workers=args.workers,
+            corpus_size=size,
+            horizon=args.horizon,
+            seed=args.seed,
+            factors=not args.raw_ic,
+            force=args.force,
+        )
+    except WidthExceedsMemory as refused:
+        # A distinct status so the sweep can skip this row and keep the ones below it.
+        print(f"# {refused}", file=sys.stderr)
+        raise SystemExit(REFUSED_EXIT) from refused
     line = row.tsv()
     if args.rate is not None:
         line += f"\t{row.cost_per_10k(args.rate):.4f}"

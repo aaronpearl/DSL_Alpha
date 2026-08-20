@@ -11,15 +11,21 @@ docker compose build
 docker compose --profile research run --rm research research doctor
 ```
 
-## First command on any host, before anything else
+## First commands on any host, before anything else
 
 ```bash
 lscpu | grep -E 'Model name|^CPU\(s\)|Thread\(s\) per core'
+free -g
 ```
 
 **A vCPU is not a core.** If `Thread(s) per core` reads 2, the advertised count is threads
 and the physical core count is half of it — every sizing number here halves with it. This
 is measured on arrival, never assumed from the product page.
+
+**And RAM, not cores, is what actually limits this workload.** Product listings lead with
+the core count; the figure that decides how wide the pool can run is the memory, and on a
+dual-EPYC box the two disagree sharply. `benchmark.sh` prints both and then prints the
+worker ceiling it derives from them, so this does not have to be done by hand.
 
 ## Rent, benchmark, then decide
 
@@ -28,14 +34,36 @@ measured on a laptop and an assumed parallel efficiency of 0.75. **Neither has b
 observed on rented hardware.** Replace both before authorising a campaign:
 
 ```bash
+docker compose build
 ./deploy/prepare.sh
-BUDGET_PER_WORKER=200 RATE=<your hourly rate> WORKERS="1 2 4 8 16 32" ./deploy/benchmark.sh
+DSL_ALPHA_MEMORY_LIMIT=<most of RAM, e.g. 200G> docker compose --profile benchmark run --rm \
+    -e MODE=fixed -e CORPUS=200 -e RATE=<your hourly rate> \
+    -e WORKERS="1 2 4 8 16 32 64" benchmark
 ```
 
-The budget is *per worker*, so every row costs about the same wall time —
-`BUDGET_PER_WORKER x t_c` seconds regardless of width. A fixed total made the one-worker
-row take hours, which is why the earlier sweep could not have finished inside the hour
-this procedure is named for.
+**In the container, not on the host**, and this is not a preference. A host run could not
+work on a fresh server — nothing outside the image installs Python or the dependency set —
+and if it somehow did, it would measure a different configuration than the one being sized:
+different interpreter, unpinned library versions, and no BLAS thread pinning. A cost model
+measured somewhere other than where the work happens is not a cost model.
+
+**Raise `DSL_ALPHA_MEMORY_LIMIT` first.** The sweep asks the *cgroup* how much it may use,
+so the container's limit decides the worker ceiling — not the machine's RAM. Left at the
+6 GiB default, a 256 GiB box would skip every row above the first.
+
+`MODE=fixed` scores an identical, hash-verified corpus at every width, which is what a
+scaling curve requires: the rows then differ solely in width. **Every row must print the
+same corpus hash**; a differing hash means the rows scored different work and no speedup
+can be read from them.
+
+The ladder does not need capping by hand. The script asks the machine for its worker
+ceiling before spending anything and skips the widths above it, naming them. Widths above
+the ceiling are not a smaller number — they are an `OOMKilled` with no traceback, on the
+last and most expensive row, after everything below it has already been paid for.
+
+`MODE=capacity` with `BUDGET_PER_WORKER` remains for the different question of
+candidates-per-hour, where every row costs about the same wall time regardless of width
+and corpus identity is not asserted.
 
 Read three columns together: **`$/10k cand`** is the comparison unit across instance
 types, **`efficiency`** is the share of the pool that was busy, and **`peak GiB`** sizes
@@ -58,16 +86,41 @@ usually the most expensive way to buy the work.
 
 ## What to rent
 
-Measured on the `2026-08-15` panel, and the two numbers that decide the shape:
+The two numbers that decide the shape:
 
-- **2.32 s per candidate**, single core, raw IC. The factor-orthogonal default costs more.
-- **0.54 GiB per loaded context**, and `TRANSIENT_FACTOR = 1.8` on top, so budget
-  **~1 GiB per worker**.
+- **2.32 s per candidate**, single core, raw IC, on the `2026-08-15` panel. The
+  factor-orthogonal default costs more. *Not yet re-measured on `2026-08-17`, which is what
+  `latest_snapshot()` now loads — the benchmark's first row replaces this figure.*
+- **0.54 GiB per loaded context**, and `TRANSIENT_FACTOR = 6.5` on top, so budget
+  **~3.5 GiB per worker**.
 
-That gives a hard rule: **RAM, not cores, sets the worker count.** 32 workers need ~31
-GiB, 96 need ~93 GiB, 192 need ~187 GiB. `default_processes` sizes the pool against free
-memory, so a 192-core box with 128 GiB quietly runs ~120 workers and the rest of the
-cores are decorative.
+That factor was 1.8 until `deploy/memory.py` sampled a **3.52 GiB worst worker against a
+0.54 GiB context**. The old value, and the "~1 GiB per worker" rule this section used to
+state, were wrong by more than 3x **in the direction that kills the run** — a campaign
+limited to 3 GiB sized one worker, projected 1.6 GiB, and was `OOMKilled` anyway.
+
+So: **RAM, not cores, sets the worker count**, and it binds far earlier than the old
+numbers implied.
+
+| machine | workers memory allows | what the 1.8 factor claimed |
+|---|---:|---:|
+| 256 GiB / 64 cores | **43** | 157 |
+| 128 GiB / 64 cores | **21** | 78 |
+| 96 GiB / 48 cores | **16** | 58 |
+
+A 64-core box is **memory-bound at roughly 43 workers**, not core-bound at 64. Buying cores
+without the RAM to feed them buys decoration.
+
+6.5 is what has been measured here, not a universal constant — it moves with feature count,
+panel length and objective, and it does not travel: the same panel in a Linux container
+plateaued at **11.1x** the context against 5.8x on the macOS host. So **size the machine
+from a measured row rather than from this number**.
+
+The sweep does that for you. It starts from the constant, and then each completed row feeds
+its measured `workerGiB` into the ceiling for the next width, so only the first row is
+guarded by an estimate. The bound only ever tightens — a narrow row understates what a wide
+one costs in shared pages — so re-run skipped widths with `FORCE=1` if you want to push past
+it deliberately.
 
 Take dedicated vCPU, never shared or burstable: a campaign holds every core at 100% for
 hours, which is exactly what shared plans throttle.
@@ -85,6 +138,10 @@ and does not degrade gracefully. The `Dockerfile` pins `OMP_NUM_THREADS=1`,
 `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1` and `NUMEXPR_NUM_THREADS=1`, and
 `tests/test_deployment.py` asserts it. Bare metal without those exports is slower than a
 laptop.
+
+`benchmark.sh` now exports the same four itself, so a sweep cannot be invalidated by the
+environment it was launched from — but the campaign still gets them from the image, which
+is one of the reasons the campaign runs there and not on the host.
 
 At that width, on-demand pricing leaves the $1–3/hour range — so use spot or preemptible
 instances. State is checkpointed after every generation and a resumed run reloads the
@@ -125,12 +182,60 @@ and one mounted where no code looks is not an input at all.
 ```bash
 docker compose up -d postgres
 docker compose --profile research run --rm research library migrate
-docker compose --profile research run --rm research research --seed 0 --events
+
+# The campaign itself, as a named long-lived container — not `run --rm`.
+DSL_ALPHA_MEMORY_LIMIT=<most of RAM> DSL_ALPHA_WORKER_GIB=<workerGiB from the winning row> \
+    docker compose --profile campaign up -d campaign
+docker compose --profile campaign logs -f campaign
 ```
 
-`--events` writes the append-only telemetry log the dashboard follows and the timing
-report reads. Without it a campaign leaves no record of what it cost, which is the whole
-point of renting the box in the first place.
+**Through the `campaign` service, not `compose run --rm research`.** `run --rm` creates a
+container named `<project>-research-run-<random>` and deletes it on exit, so there is no
+stable handle to send `SIGTERM` to and the exit state and logs vanish with the container.
+This runbook documented that form for months alongside a stop command naming
+`dsl-alpha-research`, which never existed. A campaign you cannot stop cleanly is one that
+loses the generation in flight, and possibly the checkpoint that would have resumed it.
+
+One-shot commands — `library migrate`, `research doctor`, `research timing` — are
+legitimately ephemeral and stay on `run --rm`.
+
+**Both variables come from the benchmark, and both matter.**
+
+`DSL_ALPHA_MEMORY_LIMIT` defaults to 6 GiB, which on a rented box means a campaign running
+one worker on sixty-four idle cores. The pool is sized from the cgroup, so this — not the
+machine's RAM — is what decides how wide the campaign runs.
+
+`DSL_ALPHA_WORKER_GIB` is the `workerGiB` column of the row you chose. Without it the pool
+is sized from `context x 6.5`, a projection that does not travel: measured here, a campaign
+given 10 GiB sized itself to one worker, printed "~4.4 GB of 9.2 GB free", and was
+`OOMKilled` anyway — wrong by 2.3x. The benchmark exists to replace that constant with a
+number from this machine; this is where the number goes.
+
+`--events` is already in the service's command. It writes the append-only telemetry log the
+dashboard follows and the timing report reads; without it a campaign leaves no record of
+what it cost, which is the whole point of renting the box.
+
+## If the campaign goes quiet
+
+A campaign that is running but producing nothing used to be indistinguishable from a
+healthy one. The kernel OOM killer takes a single scoring worker — each holds its own copy
+of the panel, so they are the fattest processes on the box — and `multiprocessing.Pool`
+waits forever for a result that will never arrive. Measured here: **0.00% CPU for five
+minutes**, `docker inspect` still reporting `running: true`, the last log line perfectly
+normal, and the cgroup's own counters saying `oom_kill 1` while nothing in the application
+said anything at all.
+
+The pool now raises `WorkerLost` instead, so the container dies visibly and the checkpoint
+resumes it. If you see it:
+
+```bash
+docker inspect dsl-alpha-campaign --format '{{.State.OOMKilled}}'
+docker exec dsl-alpha-campaign cat /sys/fs/cgroup/memory.events   # oom_kill > 0
+```
+
+The answer is a narrower pool or a higher ceiling, and the honest input for both is the
+benchmark's `workerGiB` — not the `TRANSIENT_FACTOR` projection, which was wrong by 2.3x
+here in exactly this scenario.
 
 ## Check the pace while it runs
 
@@ -151,13 +256,32 @@ Three readings, in order of what they change:
 
 ## Stop
 
-**One `SIGTERM`, then wait.** `stop_grace_period` is 120 s so the atomic checkpoint
-completes; `kill -9` loses the generation in flight and, worse, can leave a checkpoint
+**One `SIGTERM`, then wait.** The run finishes the generation in flight, writes its
+checkpoint, and exits 0. `kill -9` loses that generation and, worse, can leave a checkpoint
 that verifies but does not match the cache.
 
+This paragraph described a mechanism that did not exist until recently. `stop_grace_period`
+was set to 120 s and **nothing caught SIGTERM**, so Python took the OS default: measured on
+this stack, `docker stop --time 120` returned in **0 seconds**, the container exited **143**,
+and no checkpoint was written. `research.runner.StopRequest` now catches it and stops at the
+next generation boundary — the only point where the fitness cache and the population agree.
+Measured after the fix, in a container: stop took **4 s** and the process exited **0**.
+
+**So `stop_grace_period` must exceed one generation's wall time.** `research timing` reports
+it. At `--population 4000` on a wide box a generation is minutes, and 120 s of grace would
+SIGKILL the very checkpoint this is meant to protect. A second `SIGTERM` is deliberately
+left to the default handler: pressing it twice means "stop now, I accept the loss".
+
 ```bash
-docker stop --time 120 dsl-alpha-research
+docker stop --time 120 dsl-alpha-campaign
+docker compose --profile campaign up -d campaign     # resume; nothing is rescored
 ```
+
+The name is `dsl-alpha-campaign`, set by `container_name` on that service. It read
+`dsl-alpha-research` here for months — a container no configuration ever created, so the
+documented stop was a no-op and the only way to end a run was the `kill -9` this section
+exists to forbid. `tests/test_deployment.py` now checks that every container this runbook
+names is one `compose.yaml` actually creates.
 
 ## Before destroying the rental
 
