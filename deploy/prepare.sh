@@ -68,6 +68,19 @@ fi
 latest="$(find data/cache/panels -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
 [ -f "$latest/manifest.json" ] || fail "$latest has no manifest.json; it cannot be verified at load"
 
+# The container reads these as UID 10001, not as you. `tempfile.mkdtemp` used to leave
+# snapshot directories at 0700, and `rsync -a` faithfully carries that to the host — so the
+# first command on a rented box died with `PermissionError: .../manifest.json` while the
+# directory listing looked perfectly normal to root. macOS bind mounts hide this entirely,
+# which is why it survived every local test.
+#
+# Both read and traverse are needed to open a file inside a directory, which is what
+# `-perm -o+rx` tests.
+if [ -z "$(find "$latest" -maxdepth 0 -perm -o+rx)" ]; then
+    fail "$latest is not readable and traversable by other users; the container runs as
+       UID 10001. Fix with: chmod -R a+rX data/cache data/reference"
+fi
+
 # Free space, because a campaign that fills the disk mid-generation corrupts the very
 # checkpoint that would have let it resume.
 available_kb="$(df -Pk . | awk 'NR == 2 {print $4}')"

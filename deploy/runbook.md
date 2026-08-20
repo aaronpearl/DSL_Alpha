@@ -186,7 +186,7 @@ ssh server 'mkdir -p /srv/dsl-alpha'
 
 # Code and reference data. `--exclude=data/cache` keeps the vendor history out; the three
 # credential excludes are the point of pushing a tree rather than cloning one.
-rsync -a --progress \
+rsync -a --progress --chmod=D755,F644 \
     --exclude=.venv --exclude=.git --exclude=data/cache \
     --exclude=secrets --exclude=.env --exclude=logs \
     ./ server:/srv/dsl-alpha/
@@ -195,9 +195,9 @@ rsync -a --progress \
 ssh server 'mkdir -p /srv/dsl-alpha/data/cache/panels'
 
 # Only the snapshot that will actually be loaded.
-rsync -a --progress data/cache/panels/2026-08-17/ \
+rsync -a --progress --chmod=D755,F644 data/cache/panels/2026-08-17/ \
     server:/srv/dsl-alpha/data/cache/panels/2026-08-17/
-rsync -a data/cache/ff_factors.parquet server:/srv/dsl-alpha/data/cache/
+rsync -a --chmod=F644 data/cache/ff_factors.parquet server:/srv/dsl-alpha/data/cache/
 
 ssh server 'cd /srv/dsl-alpha && ./deploy/prepare.sh'
 ssh server 'cd /srv/dsl-alpha && docker compose --profile research run --rm research research doctor'
@@ -206,6 +206,15 @@ ssh server 'cd /srv/dsl-alpha && docker compose --profile research run --rm rese
 **`--progress`, not `--info=progress2`.** macOS ships openrsync ("rsync version 2.6.9
 compatible") and rejects the GNU flag outright, so the documented command failed on the
 first line on the machine most likely to be running it.
+
+**`--chmod=D755,F644` is not cosmetic.** `rsync -a` preserves the source modes, and the
+container reads these as UID 10001. Snapshots written by `save_panels` were 0700 —
+`tempfile.mkdtemp` creates private directories and the atomic rename carried that mode
+through — so the first command on a rented box died with `PermissionError` on
+`manifest.json` while `ls` as root looked entirely normal. macOS bind mounts translate
+ownership and hide this, so it survived every local test. `save_panels` now publishes 0755
+and `prepare.sh` refuses inputs the container cannot read, but normalising on transfer means
+the source machine's umask never gets a vote.
 
 **The credential excludes are not optional.** `rsync -a ./` does not consult `.gitignore`,
 so without them this uploads `.env` — which holds a live `TIINGO_API_KEY` — along with
