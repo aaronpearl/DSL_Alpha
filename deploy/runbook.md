@@ -11,6 +11,27 @@ docker compose build
 docker compose --profile research run --rm research research doctor
 ```
 
+**Build for the architecture the server is, not the one your laptop is.** On Apple Silicon
+the command above produces a `linux/arm64` image, and a rented box is almost always
+`x86_64`. That distinction is load-bearing here because the `Dockerfile` installs with
+`--require-hashes` and **no fallback** — a wheel missing for the target architecture is a
+hard build failure, and Docker is the first thing you do on a machine that bills by the
+hour. Prove it locally instead:
+
+```bash
+docker buildx build --platform linux/amd64 --target research -t dsl-alpha:amd64-check .
+docker run --rm --platform linux/amd64 dsl-alpha:amd64-check research --help
+```
+
+Run and passed on 2026-08-19: the hash-locked install resolves on `linux/amd64`, the image
+starts, and numpy 2.5.1, pandas 3.0.5, scipy 1.18.0, pyarrow 25.0.0 and scikit-learn 1.9.0
+all import with a working BLAS. `requirements-runtime.lock` carries 40-plus hashes per
+native package, which is the full set of PyPI distributions across platforms rather than one
+architecture's.
+
+Emulated runs print `<jemalloc>: MADV_DONTNEED does not work` — that is QEMU, not a defect,
+and it does not appear on real x86_64 hardware.
+
 ## First commands on any host, before anything else
 
 ```bash
