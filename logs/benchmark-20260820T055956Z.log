@@ -1,0 +1,35 @@
+results: logs/benchmark-20260820T055956Z.log
+host: Darwin 24.6.0 arm64  logical CPUs: 11
+objective: RAW IC (diagnostic; production scores the factor residual)
+mode: fixed   rate: $1.00/hour
+memory ceiling: 58 workers for this snapshot on this machine
+
+workers  trials   seconds   cand/sec   poolGiB    workerGiB  efficiency  corpus             $/10k      
+# memory: aggregate peak 0.26 GiB (2 workers), parent 0.12 GiB, worst worker 0.13 GiB, mean worker at peak 0.07 GiB, 4 samples
+# objective raw-ic, 2/2 viable
+1        2        0.0       77.22      0.26       0.13       0.99        a94a4c0ab629c69c   0.0360     
+         ceiling now 15 workers, from 0.13 GiB measured here
+1000000000 skipped: above the 15-worker memory ceiling (FORCE=1 to run it)
+
+Read four columns together:
+
+  $/10k        the comparison unit across instance types. Wall time flatters the bigger
+               box by construction; this says whether the extra cores earned their price.
+  efficiency   share of the pool that was busy. Below ~0.7 the workers were idle, which on
+               a wide machine almost always means the batch is too small to fill them —
+               raise --population rather than renting more cores.
+  poolGiB      aggregate peak across parent and all workers. This decides whether the
+               configuration fits; keep it under ~75% of RAM so the OS, PostgreSQL and
+               page cache have somewhere to live.
+  workerGiB    the heaviest single worker. This is the multiplier for the next machine.
+
+In fixed mode every row must show the SAME corpus hash. A differing hash means the rows
+scored different work and no speedup can be read from them.
+
+Widths above the memory ceiling are skipped rather than attempted, because attempting one
+costs the row and everything queued behind it. If workerGiB comes in well under the
+estimate the ceiling was computed from, re-run those widths with FORCE=1 — the ceiling is
+a projection from a measured constant, and this is the tool that corrects it.
+
+Choose the worker count at the efficiency knee, not the advertised vCPU count, and record
+the winning row in docs/STATE.md before authorising a campaign at scale.

@@ -331,7 +331,18 @@ def liquidity_mask(
     """
     dollar_volume = (close * volume).rolling(window, min_periods=window // 2).median()
     floor = dollar_volume.quantile(percentile, axis=1)
-    return dollar_volume.ge(floor, axis=0) | dollar_volume.isna()
+    # Unknown tradability fails closed, like every other such judgement in this project.
+    #
+    # This used to end `| dollar_volume.isna()`, so a name with no liquidity history
+    # *passed* a screen whose whole job is to answer "can this absorb a trade". Newly
+    # listed and thinly observed names therefore entered the scored cross-section before
+    # anything was known about them — and because a cross-sectional alpha puts its capital
+    # in the tails of the ranking, those are exactly the names it wants to hold most.
+    #
+    # The effect is on the IC rather than on the traded book: `capacity_cap` already
+    # refuses positions with no ADV, so the portfolio layer was rejecting names the
+    # evaluation layer had already scored. Two layers disagreeing about who is tradable.
+    return dollar_volume.notna() & dollar_volume.ge(floor, axis=0)
 
 
 def outlier_mask(

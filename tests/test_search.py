@@ -1393,3 +1393,97 @@ def test_the_adaptive_threshold_does_not_collapse_the_elite_set():
     ]
     chosen = diverse_top(population, k=8, max_similarity=adaptive_similarity(population))
     assert len(chosen) >= 4, f"only {len(chosen)} elites survived the screen"
+
+
+# --- semantic deduplication: one idea, one candidate --------------------------
+
+
+def test_commutative_arguments_reach_the_same_form():
+    """`mul(volume, ret)` and `mul(ret, volume)` were two trials for one alpha.
+
+    Nothing in `dsl/` or `search/` had any notion of commutativity, so the pair cost two
+    evaluations, two library rows, and — worst — two charges against the multiple-testing
+    budget, raising the deflated-Sharpe bar every genuine discovery has to clear.
+    """
+    from dsl import canonical, parse
+    from search.simplify import order_commutative
+
+    for a, b in [
+        ("mul(volume, close)", "mul(close, volume)"),
+        ("add(rsi, close)", "add(close, rsi)"),
+        ("maximum(close, volume)", "maximum(volume, close)"),
+    ]:
+        assert canonical(order_commutative(parse(a))) == canonical(order_commutative(parse(b))), a
+
+
+def test_non_commutative_operators_keep_their_argument_order():
+    """`a - b` is not `b - a`. A blanket "sort binary children" rule would be wrong."""
+    from dsl import canonical, parse
+    from search.simplify import order_commutative
+
+    pairs = [
+        ("sub(close, volume)", "sub(volume, close)"),
+        ("div(close, volume)", "div(volume, close)"),
+    ]
+    for a, b in pairs:
+        assert canonical(order_commutative(parse(a))) != canonical(order_commutative(parse(b))), a
+
+
+def test_a_score_equivalent_root_is_stripped():
+    """`cs_rank` at the root cannot change the score, so it cannot be a second candidate."""
+    from dsl import canonical, parse
+    from search.simplify import normalise_for_search
+
+    assert canonical(normalise_for_search(parse("cs_rank(bollinger_pct_b)"))) == "bollinger_pct_b"
+    assert canonical(normalise_for_search(parse("cs_rank(ts_returns(close, 5))"))) == canonical(
+        parse("ts_returns(close, 5)")
+    )
+    # `cs_rank(cs_rank(x))` is not testable here: the parser already refuses to nest an
+    # idempotent operator in itself, which is a different guard doing its own job.
+
+
+@pytest.mark.parametrize("wrapper", ["tanh({})", "abs({})", "sqrt({})", "log({})", "inverse({})"])
+def test_roots_that_carry_information_are_not_stripped(wrapper):
+    """Only the exactly-zero case is collapsible, and it was decided by measurement.
+
+    On the `2026-08-17` panel the IC difference against the bare feature was 0.000e+00 for
+    `cs_rank` and non-zero for every one of these: `tanh` 1.14e-07 (saturation creates
+    ties), `abs` 3.37e-04 (not monotone), and `sqrt`/`log`/`inverse` change coverage or are
+    discontinuous. A rule that swept them in would be the unsound simplification this
+    module was burned by once already.
+    """
+    from dsl import canonical, parse
+    from search.simplify import normalise_for_search
+
+    text = wrapper.format("bollinger_pct_b")
+    assert canonical(normalise_for_search(parse(text))) == canonical(parse(text))
+
+
+def test_the_generator_only_emits_normalised_forms():
+    """The rule has to fire where candidates are made, or it is decoration."""
+    import numpy as np
+
+    from dsl import canonical
+    from search.grammar import random_alpha
+    from search.simplify import normalise_for_search
+
+    rng = np.random.default_rng(0)
+    for _ in range(300):
+        expr = random_alpha(rng)
+        assert canonical(normalise_for_search(expr)) == canonical(expr)
+
+
+def test_normalising_the_seed_catalogue_does_not_collapse_it():
+    """23 of the hand-written seeds are rooted in `cs_rank`.
+
+    An earlier version of this change *rejected* score-equivalent roots at scoring time
+    instead of normalising at entry. That would have silently discarded three quarters of
+    the catalogue and left every seeded cycle starting from almost nothing — the exact
+    class of defect this project keeps shipping. Normalising must leave the seeds distinct.
+    """
+    from dsl import canonical
+    from search.seeds import SEED_EXPRESSIONS, seed_expressions
+
+    seeds = seed_expressions()
+    assert len(seeds) == len(SEED_EXPRESSIONS), "every seed must survive normalisation"
+    assert len({canonical(e) for e in seeds}) == len(seeds), "and they must stay distinct"

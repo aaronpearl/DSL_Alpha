@@ -108,5 +108,14 @@ SEED_EXPRESSIONS: tuple[tuple[str, str], ...] = (
 
 
 def seed_expressions() -> list[Expr]:
-    """Parse the catalogue. A seed that will not build is a defect in the catalogue."""
-    return [parse(text) for text, _ in SEED_EXPRESSIONS]
+    """Parse the catalogue. A seed that will not build is a defect in the catalogue.
+
+    Returned in search-canonical form. The catalogue is written the way a person would
+    write it — 23 of these 31 are rooted in `cs_rank`, which reads naturally and is what a
+    quant would type — but the objective cannot distinguish `cs_rank(x)` from `x`, so
+    seeding both forms would spend the population on one idea twice. The text stays
+    readable; what enters the search is normalised.
+    """
+    from .simplify import normalise_for_search
+
+    return [normalise_for_search(parse(text)) for text, _ in SEED_EXPRESSIONS]
