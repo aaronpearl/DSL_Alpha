@@ -811,6 +811,50 @@ mounted secrets were unreadable by UID 10001; the documented rsync used a GNU-on
 would have uploaded a live `TIINGO_API_KEY`; and `benchmark.sh` persisted its results
 nowhere, so a completed sweep was destroyed by a later redirect before anyone read it.
 
+## 2026-09-02 W9, at last: does the genetic algorithm earn its cost?
+
+The bake-off has been on the build list since the search was written and had never run. It
+matters more than a benchmark: a GA generates a large number of *correlated* trials, and
+every deflated-Sharpe threshold is harder to clear because of the count.
+
+`benchmarks/bakeoff.py` runs both engines at an identical budget of distinct canonical
+expressions, one grammar, one fitness configuration, one evaluator. It compares **distinct
+alphas per 1,000 trials**, not best score — a GA always wins on best training score because
+that is what selection does, and that is precisely the number the overfitting literature
+calls uninformative.
+
+**The first result was a harness artefact and the correction is the lesson.** It reported the
+GA finding "4.09x the distinct alphas per 1,000 trials". But `EvolutionResult.best` is the
+accumulated hall of fame and grows past `keep_best`, while `RandomSearchResult.best` is
+exactly `keep_best` — so it compared **206 genetic candidates against 60 random ones**, and
+most of the 4.09x was 3.4x the candidates. The integration test checked that the trial
+budgets matched and never checked the returned set sizes. Both are now truncated to a common
+count, ranked by value, with regression tests naming the bug.
+
+Corrected, 3 seeds x 300 distinct trials, top 60 from each:
+
+| engine | trials | distinct | distinct/1k | best value |
+|---|---:|---:|---:|---:|
+| genetic | 277.3 | 53.3 | 192.3 | **0.058** |
+| random | 300.0 | 51.0 | 170.0 | **0.150** |
+
+**On diversity, a tie**: 1.13x sits inside the seed-to-seed range (GA 49-56, random 49-53).
+**On the best alpha, random wins 2.6x on every seed**, hitting exactly 0.149778 all three
+times — it reliably finds one expression the GA converges away from. The crowding penalty
+applies only to selection (the hall "ranks candidates on their own merit"), so `value` is raw
+and the comparison is sound.
+
+**The caveat, which is serious and is against our own conclusion.** At budget 300 with
+population 60 the GA received **5 generations** — barely any selection at all. That is a
+comparison set up to disadvantage the thing under test. A deeper variant (population 20, 15
+generations at the same budget) is the fair version and must land before W9 is called.
+
+This connects to the Gate 0 measurement: a 400-candidate random draw contains **241
+behaviourally distinct** alphas at |rho| < 0.9, so the generator was never the constraint and
+the collapse to 2-3 ideas in the library happens in *selection*. If the deeper run confirms
+the shallow one, the reading is that the GA is costing compute, finding worse alphas, and
+inflating the correlated-trial count all at once.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,
