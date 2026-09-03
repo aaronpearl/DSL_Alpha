@@ -1,6 +1,6 @@
 # Current State
 
-_Last updated: 2026-08-17 (discovery build, local track)_
+_Last updated: 2026-09-02 (discovery build, local track)_
 
 DSL_Alpha is a local Python 3.12 quantitative-research platform. It has a typed DSL,
 point-in-time market-data assembly, genetic search, statistical validation, ensemble,
@@ -772,6 +772,44 @@ projected 7.0 GB exceeds the 4.2 GB budget of 7.1 GB available; expect the OOM k
 The projection has one definition — `search.parallel.projected_bytes` — used by both
 `memory_plan` and the check. Two copies of that arithmetic is precisely how a log line came
 to describe a number the run was not using.
+
+## 2026-08-20 the rented box, measured
+
+A 64-core EPYC 7543 (2 sockets x 32 cores x 2 threads) was rented hourly at $0.799. It
+was ordered with 512 GB and **arrived reporting `Mem: 251`** — the machine is authoritative,
+and a container limit computed from the order form would have been nearly twice physical RAM.
+
+All five rows carry corpus hash `c9906e13c7a3c6d5`, so they scored identical work:
+
+| workers | seconds | speedup | of ideal | poolGiB | workerGiB | $/10k |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 816.3 | 1.00x | 100% | 21.89 | 20.60 | 9.06 |
+| 2 | 432.6 | 1.89x | 94% | 24.82 | 21.09 | 4.80 |
+| 4 | 238.1 | 3.43x | 86% | 39.19 | 21.05 | 2.64 |
+| 8 | 128.3 | 6.36x | 80% | 38.27 | 21.03 | 1.42 |
+| 16 | 70.9 | 11.51x | 72% | 57.43 | 20.88 | 0.79 |
+
+**`t_c` is 4.08 s per candidate**, single core, factor-residual. Every cost figure in the
+blueprint descends from 1.3 s measured on a laptop, so they are optimistic by **3.1x**. The
+curve never turned over — cost was still halving at 16 workers, and parallel efficiency at
+that width beat the 0.75 the model assumed but had never measured.
+
+**The memory model was wrong in a way that matters.** `TRANSIENT_FACTOR = 6.5` projects
+3.8 GiB per worker; the worst worker measured **20.6 GiB**, 35x the context. But the
+aggregate tells a different story again — the peak is transient and staggered, so workers
+never peak together, and the *marginal* worker costs **2.4 GiB** at width. The ceiling guard,
+which multiplies the worst worker by the width, therefore cut the sweep off at 6 workers on
+a box that comfortably ran 16 in 57 GiB. It stopped an OOM at 38 workers (783 GiB projected
+against 251 available) and then over-corrected by roughly 10x. Sizing should use the
+aggregate marginal, not the worst single worker.
+
+Five deployment defects were found by running the procedure rather than reading it, and every
+one passed the local container drill because that drill ran on macOS, where bind mounts
+translate ownership and hide the semantics a Linux host enforces: `prepare.sh` generated one
+of the two secrets Compose declares; snapshots were published 0700 by `tempfile.mkdtemp`;
+mounted secrets were unreadable by UID 10001; the documented rsync used a GNU-only flag and
+would have uploaded a live `TIINGO_API_KEY`; and `benchmark.sh` persisted its results
+nowhere, so a completed sweep was destroyed by a later redirect before anyone read it.
 
 ## Current verification status
 
