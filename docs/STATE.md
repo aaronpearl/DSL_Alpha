@@ -880,6 +880,46 @@ the collapse to 2-3 ideas in the library happens in *selection*. If the deeper r
 the shallow one, the reading is that the GA is costing compute, finding worse alphas, and
 inflating the correlated-trial count all at once.
 
+## 2026-09-03 both Gate 1 blockers were missing callers
+
+W9 measured that random search finds a 2.6x better best alpha than the genetic algorithm at
+the same budget. Acting on that turned out to be impossible, for two reasons that are the
+same reason.
+
+**The better engine could not be selected.** `search/random_search.py` was built by W8 as "a
+first-class engine" and had **no production caller** — `research/runner.py` only ever called
+`evolve` and the CLI offered no choice. Now `--engine {genetic,random}`, dispatched in the
+cycle loop. It needed `RandomSearchResult.cache`: `best` is truncated to `keep_best` after
+every batch, so it was the shortlist rather than a record of what the budget bought, and a
+campaign cannot checkpoint, resume without rescoring, or count trials for the
+multiple-testing correction without the full set. That gap is part of why the engine had no
+caller. Verified end to end: two cycles, 59 trials, checkpoint written and loadable.
+
+**The thresholds could not be regenerated.** `validation/calibration.py` could compute them
+since it was written and `calibrate()` was called **only by tests**, so `thresholds.json`
+still identified snapshot `2026-08-09` while the panel had moved to `2026-08-17` — and
+`require_compatible` fails closed, blocking every acceptance decision. `research/calibrate.py`
+is the caller.
+
+It lives in `research/` and not `validation/` because the random-alpha null needs the search's
+generator and `CONFORMANCE.md` section 3 does not permit `validation -> search`. The first
+version sat in `validation/` and `test_the_import_graph_matches_the_declared_contract` caught
+it — the architecture test doing exactly its job.
+
+**W13 is done, and it raised the bar rather than lowering it:**
+
+| statistic | 2026-08-09 | 2026-08-17 | change |
+|---|---:|---:|---:|
+| `abs_icir` | 0.137773 | **0.175531** | **+27%** |
+| `abs_icir_shuffled_returns` | 0.078887 | 0.081371 | +3% |
+
+A candidate now needs |ICIR| >= 0.176 to beat a random draw on this panel, against 0.138
+before. Recalibration is not a route to acceptances and should not be read as one.
+
+**Gate 1 is now unblocked**: run a campaign with `--engine random` against the recalibrated
+thresholds and see whether anything survives validation. That is the first time the question
+has been askable.
+
 ## Current verification status
 
 - Baseline before remediation: 779 passed, 19 PostgreSQL skips; Ruff, formatting,

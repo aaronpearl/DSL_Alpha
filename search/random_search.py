@@ -45,6 +45,18 @@ class RandomSearchResult:
     #: Candidates that scored but were rejected by a hard constraint.
     rejected: int = 0
     history: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: Every distinct candidate scored, keyed by canonical text.
+    #:
+    #: `best` is truncated to `keep_best` after each batch, so it is not a record of what
+    #: the budget bought — it is the shortlist. A campaign needs the full set to checkpoint,
+    #: to resume without rescoring, and to count trials for the multiple-testing correction,
+    #: which is what `evolve` returns and what this engine could not, which is part of why
+    #: it had no production caller.
+    cache: dict[str, Fitness] = field(default_factory=dict, repr=False)
+
+    @property
+    def cache_size(self) -> int:
+        return len(self.cache)
 
     @property
     def viable(self) -> int:
@@ -77,6 +89,7 @@ def random_search(
     kwargs = dict(fitness_kwargs or {})
 
     seen: set[str] = set()
+    cache: dict[str, Fitness] = {}
     scored: list[Individual] = []
     duplicates = rejected = 0
     rows: list[dict[str, object]] = []
@@ -110,6 +123,7 @@ def random_search(
         for expr, fitness in zip(batch, results, strict=True):
             if fitness.rejected:
                 rejected += 1
+            cache[canonical(expr)] = fitness
             scored.append(Individual(expr, fitness))
 
         scored.sort(key=lambda i: i.value, reverse=True)
@@ -129,4 +143,5 @@ def random_search(
         duplicates=duplicates,
         rejected=rejected,
         history=pd.DataFrame(rows),
+        cache=cache,
     )

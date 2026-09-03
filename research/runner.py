@@ -36,12 +36,14 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import pandas as pd
 
+from backtesting.returns import forward_returns
 from data.panels_io import latest_snapshot, load_context
 from data.paths import CHECKPOINT_DIR as _CHECKPOINT_DIR
 from dsl import Context, Expr, canonical, evaluate_alpha, parse
 from search import evolve
 from search.evolve import EvolutionResult, split_context
 from search.fitness import FITNESS_VERSION, Fitness
+from search.random_search import random_search
 from search.seeds import seed_expressions
 
 from .telemetry import EventSink, EventType, Severity
@@ -167,6 +169,16 @@ class LoopConfig:
     #: rather than on its raw IC. Missing factors are fatal in this mode; raw IC must be
     #: explicitly requested so the degraded scoring semantics are visible in provenance.
     factor_orthogonal: bool = True
+    #: Which engine searches. "genetic" evolves a population; "random" draws independently.
+    #:
+    #: `search/random_search.py` was built as a first-class engine by W8 and had **no
+    #: production caller** — the runner could only evolve, and the CLI offered no choice.
+    #: That mattered once W9 measured the two: at a fixed budget of distinct trials the
+    #: genetic algorithm found no more distinct alphas per trial, a 2.6x worse best alpha,
+    #: and a large volume of correlated trials that raises the deflated-Sharpe bar every
+    #: real discovery has to clear. Tripling its generations changed the best value not at
+    #: all. An engine that cannot be selected cannot be preferred.
+    engine: str = "genetic"
     #: How many library alphas the crowding reference set carries. Zero disables it and
     #: restores the behaviour where every cycle could rediscover what the library holds.
     crowding_prior_size: int = 50
@@ -750,38 +762,73 @@ def run_loop(
                     raise GracefulStop
 
             try:
-                result = evolve(
-                    train,
-                    generations=config.generations_per_cycle,
-                    population_size=config.population_size,
-                    horizon=config.horizon,
-                    seed=config.seed + state.cycle,
-                    max_depth=config.max_depth,
-                    keep_best=config.keep_best,
-                    crowding_penalty=config.crowding_penalty,
-                    # Six parameters that previously had no caller: their `evolve` defaults
-                    # were live in every production run while appearing tunable.
-                    crossover_rate=config.crossover_rate,
-                    mutation_rate=config.mutation_rate,
-                    elite_fraction=config.elite_fraction,
-                    tournament_k=config.tournament_k,
-                    grammar=config.grammar,
-                    evaluator=evaluator,
-                    seed_population=seeds,
-                    verbose=verbose,
-                    patience=config.patience,
-                    min_diversity=config.min_diversity,
-                    fitness_kwargs=fitness_kwargs,
-                    crowding_prior=prior,
-                    initial_cache=restored_cache,
-                    initial_rng_state=state.evolution_rng_state,
-                    start_generation=state.generation_in_cycle,
-                    initial_history=state.evolution_history,
-                    initial_best_so_far=state.evolution_best_so_far,
-                    initial_stagnant_for=state.evolution_stagnant_for,
-                    initial_hall=[parse(expression) for expression in state.evolution_hall],
-                    on_generation=checkpoint_generation,
-                )
+                if config.engine == "random":
+                    # One cycle is one independent draw. There are no generations, so the
+                    # per-generation checkpoint callback does not apply — the cycle boundary
+                    # below is the checkpoint, which is what a search with no state to carry
+                    # forward can honestly offer.
+                    # `ParallelEvaluator.score` returns a dict keyed by canonical text and
+                    # `random_search` wants a list in batch order, so the two protocols meet
+                    # here. `deploy/benchmark.py:PoolScorer` adapts the same pair for the
+                    # benchmark; three lines is cheaper than a shared abstraction whose only
+                    # two users want it in different packages.
+                    def _score_batch(batch: list[Expr]) -> list[Fitness]:
+                        scored = evaluator.score(batch)
+                        return [scored[canonical(e)] for e in batch]
+
+                    rs = random_search(
+                        train,
+                        forward_returns(train.panels["close"], config.horizon),
+                        budget=config.generations_per_cycle * config.population_size,
+                        max_depth=config.max_depth,
+                        seed=config.seed + state.cycle,
+                        keep_best=config.keep_best,
+                        grammar=config.grammar,
+                        fitness_kwargs=fitness_kwargs,
+                        evaluator=_score_batch,
+                    )
+                    result = EvolutionResult(
+                        best=rs.best,
+                        history=rs.history,
+                        trials=rs.trials,
+                        cache={**restored_cache, **rs.cache},
+                        stopped_because="budget",
+                        generations_run=1,
+                    )
+                    result.cache_size = len(result.cache)
+                else:
+                    result = evolve(
+                        train,
+                        generations=config.generations_per_cycle,
+                        population_size=config.population_size,
+                        horizon=config.horizon,
+                        seed=config.seed + state.cycle,
+                        max_depth=config.max_depth,
+                        keep_best=config.keep_best,
+                        crowding_penalty=config.crowding_penalty,
+                        # Six parameters that previously had no caller: their `evolve` defaults
+                        # were live in every production run while appearing tunable.
+                        crossover_rate=config.crossover_rate,
+                        mutation_rate=config.mutation_rate,
+                        elite_fraction=config.elite_fraction,
+                        tournament_k=config.tournament_k,
+                        grammar=config.grammar,
+                        evaluator=evaluator,
+                        seed_population=seeds,
+                        verbose=verbose,
+                        patience=config.patience,
+                        min_diversity=config.min_diversity,
+                        fitness_kwargs=fitness_kwargs,
+                        crowding_prior=prior,
+                        initial_cache=restored_cache,
+                        initial_rng_state=state.evolution_rng_state,
+                        start_generation=state.generation_in_cycle,
+                        initial_history=state.evolution_history,
+                        initial_best_so_far=state.evolution_best_so_far,
+                        initial_stagnant_for=state.evolution_stagnant_for,
+                        initial_hall=[parse(expression) for expression in state.evolution_hall],
+                        on_generation=checkpoint_generation,
+                    )
             except GracefulStop:
                 # The checkpoint for this generation is already on disk, so returning
                 # here loses nothing. Returning rather than re-raising is what makes the
