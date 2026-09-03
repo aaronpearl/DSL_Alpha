@@ -844,10 +844,35 @@ times — it reliably finds one expression the GA converges away from. The crowd
 applies only to selection (the hall "ranks candidates on their own merit"), so `value` is raw
 and the comparison is sound.
 
-**The caveat, which is serious and is against our own conclusion.** At budget 300 with
-population 60 the GA received **5 generations** — barely any selection at all. That is a
-comparison set up to disadvantage the thing under test. A deeper variant (population 20, 15
-generations at the same budget) is the fair version and must land before W9 is called.
+**The caveat was tested and rejected.** At budget 300 with population 60 the GA received
+only **5 generations**, which is barely any selection, so the shallow comparison
+disadvantaged the thing under test. The fair variant — population 20, 15 generations at the
+same budget — changed nothing that matters:
+
+| GA depth | trials | distinct | best value |
+|---|---:|---:|---:|
+| 5 generations | 277 | 53.3 | 0.058 |
+| **15 generations** | 215 | **49.7** | **0.058** |
+| random, no selection | 300 | 51.0 | **0.150** |
+
+Tripling the selection left the best value **identical** and cut absolute distinct ideas by
+**7%**. The deeper run's headline 1.36x per-1k is an artefact of a 22% smaller denominator —
+a small population produces more duplicate proposals, so it scored fewer distinct trials. It
+did not find more; it searched less.
+
+Across six GA runs the algorithm never once found the 0.149778 alpha. Random found it in all
+six.
+
+**W9 is answered.** At this budget on this panel the genetic algorithm does not earn its
+cost: no more distinct ideas per trial, a 2.6x worse best alpha, and a large volume of
+correlated trials that raises the deflated-Sharpe bar every real discovery must clear. Much
+larger budgets remain untested and a GA could behave differently there.
+
+**The corollary matters more than the recommendation.** Random search returns roughly 51
+behaviourally distinct alphas in its top 60. The library held 91 rows containing 2-3 distinct
+ideas. That was a property of the search algorithm, not of the market — the library was never
+a fair sample of what the space contains, and the earlier reading that the space is empty was
+not supported by it.
 
 This connects to the Gate 0 measurement: a 400-candidate random draw contains **241
 behaviourally distinct** alphas at |rho| < 0.9, so the generator was never the constraint and
