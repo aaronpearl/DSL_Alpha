@@ -1,0 +1,11 @@
+2026-09-03 14:32:36,555  INFO     __main__  logging to /Users/aaronpearlman/DSL_Alpha/logs/gate1_random.log
+2026-09-03 14:32:46,182  INFO     research.runner  snapshot 2026-08-17  train 3406 dates  resuming at cycle 0
+2026-09-03 14:32:46,395  INFO     research.runner  scoring residual of 6 risk factors
+2026-09-03 14:32:46,407  INFO     research.runner  1 workers x 0.58 GB context (6.5x transients projected) + parent = ~4.4 GB of 7.8 GB free
+2026-09-03 14:32:46,422  INFO     research.runner  
+cycle 1/1  start: fresh random
+2026-09-03 14:33:09,277  INFO     research.runner    crowding against 50 library alphas
+2026-09-03 18:49:43,356  INFO     research.runner  cycle 1/1 done  tried 1200 (1200 total)  took 48.8m (2925.9s/gen, 2.44s/candidate)  elapsed 257m
+2026-09-03 18:49:43,357  INFO     research.runner    this cycle : +0.0652  ts_resid(cmf, dispersion, 15)
+2026-09-03 18:49:43,357  INFO     research.runner    families   : cs_winsorize 5, signed_power 3, ts_zscore 2, sign 2
+2026-09-03 18:49:43,357  INFO     research.runner    best ever  : +0.0652  ts_resid(cmf, dispersion, 15)  <- new best

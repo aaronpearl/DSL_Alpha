@@ -1,6 +1,6 @@
 # Current State
 
-_Last updated: 2026-09-02 (discovery build, local track)_
+_Last updated: 2026-09-03 (discovery build, local track)_
 
 DSL_Alpha is a local Python 3.12 quantitative-research platform. It has a typed DSL,
 point-in-time market-data assembly, genetic search, statistical validation, ensemble,
@@ -919,6 +919,51 @@ before. Recalibration is not a route to acceptances and should not be read as on
 **Gate 1 is now unblocked**: run a campaign with `--engine random` against the recalibrated
 thresholds and see whether anything survives validation. That is the first time the question
 has been askable.
+
+## 2026-09-03 Gate 1: the search is fixed and there is still nothing there
+
+With the genetic algorithm's convergence removed as a confound, the question the whole plan
+was built around became askable. It has been answered.
+
+**The campaign.** `--engine random`, 1,200 distinct candidates, factor-residual objective, the
+`2026-08-17` panel, thresholds recalibrated the same day. 48.8 minutes at 2.44 s/candidate on
+one worker. The library grew 91 -> 115.
+
+**The validation.** 60 alphas judged on the reserved validation segment. **0 accepted.** Every
+one stopped at `gate_ic` — "weak out-of-sample ic" — the first and most basic gate. Not the
+deflated Sharpe, not multiple testing, not redundancy. There was no predictive power to lose
+to a statistical correction.
+
+Across 151 validation verdicts:
+
+| quantity | value |
+|---|---:|
+| best **in-sample** \|ICIR\| | 0.1914 |
+| best **out-of-sample** \|ICIR\| | **0.1004** |
+| median out-of-sample | 0.0223 |
+| calibrated threshold | 0.1755 |
+| clearing it | **0 of 151** |
+| clearing the older, lower 0.1378 bar | **0 of 151** |
+
+**The verdict does not depend on the threshold.** Nothing clears the recalibrated bar and
+nothing clears the previous one either. The best out-of-sample alpha reaches 0.10 against a
+random-draw null of 0.176 — it is below what a thesis-free expression reaches *in sample* on
+this panel. In-sample 0.19 decaying to out-of-sample 0.10 with a median of 0.022 is textbook
+overfitting decay, and detecting it is what the pipeline exists for.
+
+**A units error, recorded because it changed the reading.** The first account of this run
+compared the campaign's best `fitness` (0.0652) against the `abs_icir` threshold (0.1755) and
+concluded the search "never got close". `fitness` is the penalised composite
+`edge x churn_factor x size_factor`; the threshold governs `|ICIR|`. In the right units the
+campaign did produce in-sample candidates above the bar — 0.1914 and 0.1867 — which simply did
+not survive out of sample. The same error made the earlier bakeoff figure (0.1498, also a
+`fitness`) look like a contradiction of the campaign's 0.0652 when the two were never
+comparable to a threshold at all.
+
+**What this closes.** The plan named this outcome in advance: ">=10 distinct ideas tried, none
+survive — strong evidence there is no edge in this universe at this horizon". Random search
+returns roughly 51 behaviourally distinct alphas per 60, so the diversity precondition was
+met. The result cost a 50-minute local run rather than another rental.
 
 ## Current verification status
 
