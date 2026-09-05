@@ -68,6 +68,19 @@ fi
 latest="$(find data/cache/panels -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
 [ -f "$latest/manifest.json" ] || fail "$latest has no manifest.json; it cannot be verified at load"
 
+# The container reads these as UID 10001, not as you. `tempfile.mkdtemp` used to leave
+# snapshot directories at 0700, and `rsync -a` faithfully carries that to the host — so the
+# first command on a rented box died with `PermissionError: .../manifest.json` while the
+# directory listing looked perfectly normal to root. macOS bind mounts hide this entirely,
+# which is why it survived every local test.
+#
+# Both read and traverse are needed to open a file inside a directory, which is what
+# `-perm -o+rx` tests.
+if [ -z "$(find "$latest" -maxdepth 0 -perm -o+rx)" ]; then
+    fail "$latest is not readable and traversable by other users; the container runs as
+       UID 10001. Fix with: chmod -R a+rX data/cache data/reference"
+fi
+
 # Free space, because a campaign that fills the disk mid-generation corrupts the very
 # checkpoint that would have let it resume.
 available_kb="$(df -Pk . | awk 'NR == 2 {print $4}')"
@@ -79,15 +92,50 @@ fi
 
 mkdir -p logs secrets data/state
 
-if [ ! -f secrets/postgres_password ]; then
-    # Generated rather than chosen: a password nobody typed is one nobody reuses, and it
-    # never passes through a shell history.
-    command -v openssl >/dev/null 2>&1 || fail "openssl is required to generate the password"
-    openssl rand -hex 24 > secrets/postgres_password
-    chmod 600 secrets/postgres_password
-    echo "created secrets/postgres_password"
-elif [ ! -s secrets/postgres_password ]; then
-    fail "secrets/postgres_password exists but is empty; delete it and rerun"
-fi
+# Every secret `compose.yaml` declares, not just the obvious one.
+#
+# This created `postgres_password` alone while Compose declared two, so on a fresh host the
+# research service died on `invalid mount config for type "bind": bind source path does not
+# exist: secrets/dashboard_password` — and the benchmark, which composes from the same
+# service, would have died identically. It passed everywhere it was tried because the
+# development machine already had the second file from an earlier session: the one place it
+# could fail was the rented box, at the first command that mattered.
+#
+# `tests/test_deployment.py` checks this list against `compose.yaml`, so adding a third
+# secret there without adding it here fails the suite rather than the server.
+SECRETS="postgres_password dashboard_password"
 
-echo "ready: logs/, data/state/, secrets/postgres_password, and every bound input is present"
+# The UID the image runs as (`Dockerfile`: useradd --uid 10001 dslalpha). Compose bind-mounts
+# these files into /run/secrets/ with their host ownership intact, so a 0600 root-owned
+# secret is unreadable by the process that needs it — `doctor` reported exactly that on a
+# rented box: `cannot read DSL_ALPHA_PASSWORD_FILE ... Permission denied`, while the same
+# stack was healthy on macOS, where bind mounts translate ownership and hide it.
+#
+# Changing the owner rather than widening the mode: the credential stays readable by one
+# account instead of by everyone on the host. `tests/test_deployment.py` checks this constant
+# against the Dockerfile so the two cannot drift apart.
+CONTAINER_UID=10001
+
+for name in $SECRETS; do
+    path="secrets/$name"
+    if [ ! -f "$path" ]; then
+        # Generated rather than chosen: a password nobody typed is one nobody reuses, and it
+        # never passes through a shell history.
+        command -v openssl >/dev/null 2>&1 || fail "openssl is required to generate $name"
+        openssl rand -hex 24 > "$path"
+        chmod 600 "$path"
+        echo "created $path"
+    fi
+    # Every run, not only on creation: a secret copied in by hand or restored from a backup
+    # has whatever ownership it arrived with.
+    if [ "$(id -u)" = 0 ]; then
+        # Only as root. Local development runs as an ordinary user on macOS, where chown to
+        # another UID fails and the bind-mount layer makes it unnecessary.
+        chown "$CONTAINER_UID:$CONTAINER_UID" "$path"
+    fi
+    if [ ! -s "$path" ]; then
+        fail "$path exists but is empty; delete it and rerun"
+    fi
+done
+
+echo "ready: logs/, data/state/, ${SECRETS// /, }, and every bound input is present"
