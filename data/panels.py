@@ -618,6 +618,20 @@ def save_panels(panel_set: PanelSet, directory: Path = PANEL_DIR) -> Path:
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         with manifest_path.open("rb") as handle:
             os.fsync(handle.fileno())
+        # `tempfile.mkdtemp` creates 0700 by design — it is built for private scratch, not
+        # for publishing. The rename carries that mode onto the snapshot, so every snapshot
+        # written since atomic staging landed was readable only by the user who built it.
+        #
+        # The container runs as UID 10001 and the panels are bind-mounted read-only, so on a
+        # real Linux host it could not even traverse into the directory: `PermissionError:
+        # /srv/dsl-alpha/data/cache/panels/<date>/manifest.json`, on the first command of a
+        # rented box. It never showed up locally because macOS bind mounts translate
+        # ownership through the virtualisation layer and hide the mode entirely — the defect
+        # was invisible on the only machine it was ever tested on.
+        #
+        # 0755 rather than the umask: these are immutable inputs whose whole purpose is to be
+        # read by other processes, and the files inside are already 0644.
+        staging.chmod(0o755)
         staging.replace(target)
         directory_descriptor = os.open(directory, os.O_RDONLY)
         try:

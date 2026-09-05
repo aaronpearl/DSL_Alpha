@@ -11,6 +11,27 @@ docker compose build
 docker compose --profile research run --rm research research doctor
 ```
 
+**Build for the architecture the server is, not the one your laptop is.** On Apple Silicon
+the command above produces a `linux/arm64` image, and a rented box is almost always
+`x86_64`. That distinction is load-bearing here because the `Dockerfile` installs with
+`--require-hashes` and **no fallback** — a wheel missing for the target architecture is a
+hard build failure, and Docker is the first thing you do on a machine that bills by the
+hour. Prove it locally instead:
+
+```bash
+docker buildx build --platform linux/amd64 --target research -t dsl-alpha:amd64-check .
+docker run --rm --platform linux/amd64 dsl-alpha:amd64-check research --help
+```
+
+Run and passed on 2026-08-19: the hash-locked install resolves on `linux/amd64`, the image
+starts, and numpy 2.5.1, pandas 3.0.5, scipy 1.18.0, pyarrow 25.0.0 and scikit-learn 1.9.0
+all import with a working BLAS. `requirements-runtime.lock` carries 40-plus hashes per
+native package, which is the full set of PyPI distributions across platforms rather than one
+architecture's.
+
+Emulated runs print `<jemalloc>: MADV_DONTNEED does not work` — that is QEMU, not a defect,
+and it does not appear on real x86_64 hardware.
+
 ## First commands on any host, before anything else
 
 ```bash
@@ -36,10 +57,27 @@ observed on rented hardware.** Replace both before authorising a campaign:
 ```bash
 docker compose build
 ./deploy/prepare.sh
-DSL_ALPHA_MEMORY_LIMIT=<most of RAM, e.g. 200G> docker compose --profile benchmark run --rm \
+
+nohup env DSL_ALPHA_MEMORY_LIMIT=<90% of the `total` from `free -g`> \
+  docker compose --profile benchmark run --rm \
     -e MODE=fixed -e CORPUS=200 -e RATE=<your hourly rate> \
-    -e WORKERS="1 2 4 8 16 32 64" benchmark
+    -e WORKERS="1 2 4 8 16 32" benchmark >/dev/null 2>&1 &
+
+tail -f logs/benchmark-*.log      # Ctrl-C stops watching, not the run
 ```
+
+**Detached, because an hour is longer than an SSH session.** `docker compose run` attaches to
+your terminal and takes the container down with it — a dropped connection or a closed laptop
+kills the sweep partway through the most expensive row. `nohup ... &` survives it, and you can
+reattach with `tail -f` as often as you like.
+
+**No `tee`, no `>`.** The script writes its own timestamped results file under `logs/` and
+refuses to overwrite an existing one. Persistence used to be the operator's job, and a
+completed sweep was once destroyed by a later redirect at the same path before anyone read it.
+
+**A finished container disappears exactly like a killed one.** `--rm` removes both, so
+`docker ps` cannot tell you which happened — read the log instead. If it ends with the
+"Choose the worker count at the efficiency knee" block, the sweep completed.
 
 **In the container, not on the host**, and this is not a preference. A host run could not
 work on a fresh server — nothing outside the image installs Python or the dependency set —
@@ -47,9 +85,16 @@ and if it somehow did, it would measure a different configuration than the one b
 different interpreter, unpinned library versions, and no BLAS thread pinning. A cost model
 measured somewhere other than where the work happens is not a cost model.
 
-**Raise `DSL_ALPHA_MEMORY_LIMIT` first.** The sweep asks the *cgroup* how much it may use,
-so the container's limit decides the worker ceiling — not the machine's RAM. Left at the
-6 GiB default, a 256 GiB box would skip every row above the first.
+**Set `DSL_ALPHA_MEMORY_LIMIT` from `free -g`, not from what you bought.** The rule is
+**90% of the `total` column** — 90 rather than 80 because nothing else runs there; the
+benchmark service has no database dependency, so PostgreSQL never starts. The sweep asks the
+*cgroup* how much it may use, so this value and not the machine's RAM decides the worker
+ceiling. Left at the 6 GiB default, a large box skips every row above the first.
+
+Take the number from the machine because the machine is what is true. A box ordered as
+512 GB arrived reporting `Mem: 251` — a limit computed from the order form would have set a
+cgroup ceiling at nearly twice physical RAM, and the guard cannot protect a run when the
+figure it reads is itself wrong.
 
 `MODE=fixed` scores an identical, hash-verified corpus at every width, which is what a
 scaling curve requires: the rows then differ solely in width. **Every row must print the
@@ -155,21 +200,58 @@ tested is the tree that runs.
 
 ```bash
 ssh server 'mkdir -p /srv/dsl-alpha'
-rsync -a --info=progress2 --exclude .venv --exclude data/cache --exclude .git \
+
+# Code and reference data. `--exclude=data/cache` keeps the vendor history out; the three
+# credential excludes are the point of pushing a tree rather than cloning one.
+rsync -a --progress --chmod=D755,F644 \
+    --exclude=.venv --exclude=.git --exclude=data/cache \
+    --exclude=secrets --exclude=.env --exclude=logs \
     ./ server:/srv/dsl-alpha/
-rsync -a --info=progress2 data/cache/panels/  server:/srv/dsl-alpha/data/cache/panels/
-rsync -a data/cache/ff_factors.parquet        server:/srv/dsl-alpha/data/cache/
-rsync -a data/reference/                      server:/srv/dsl-alpha/data/reference/
+
+# rsync does not create intermediate directories, and `data/cache` was just excluded.
+ssh server 'mkdir -p /srv/dsl-alpha/data/cache/panels'
+
+# Only the snapshot that will actually be loaded.
+rsync -a --progress --chmod=D755,F644 data/cache/panels/2026-08-17/ \
+    server:/srv/dsl-alpha/data/cache/panels/2026-08-17/
+rsync -a --chmod=F644 data/cache/ff_factors.parquet server:/srv/dsl-alpha/data/cache/
 
 ssh server 'cd /srv/dsl-alpha && ./deploy/prepare.sh'
 ssh server 'cd /srv/dsl-alpha && docker compose --profile research run --rm research research doctor'
 ```
 
+**`--progress`, not `--info=progress2`.** macOS ships openrsync ("rsync version 2.6.9
+compatible") and rejects the GNU flag outright, so the documented command failed on the
+first line on the machine most likely to be running it.
+
+**`--chmod=D755,F644` is not cosmetic.** `rsync -a` preserves the source modes, and the
+container reads these as UID 10001. Snapshots written by `save_panels` were 0700 —
+`tempfile.mkdtemp` creates private directories and the atomic rename carried that mode
+through — so the first command on a rented box died with `PermissionError` on
+`manifest.json` while `ls` as root looked entirely normal. macOS bind mounts translate
+ownership and hide this, so it survived every local test. `save_panels` now publishes 0755
+and `prepare.sh` refuses inputs the container cannot read, but normalising on transfer means
+the source machine's umask never gets a vote.
+
+**The credential excludes are not optional.** `rsync -a ./` does not consult `.gitignore`,
+so without them this uploads `.env` — which holds a live `TIINGO_API_KEY` — along with
+`secrets/postgres_password` and `secrets/dashboard_password`, to a host whose whole purpose
+is being destroyed. The paragraph above promised no credentials on that machine; the command
+sent three. The box needs none of them: the benchmark reads panels from disk, never calls
+Tiingo, and never opens the database, and `prepare.sh` generates its own passwords there.
+
+`data/reference/` needs no separate command — it is not excluded, so the first transfer
+carries it.
+
 Never copy `.venv` — it is hundreds of megabytes of host-architecture binaries that will
 not run on the target anyway. The container builds its own.
 
-`prepare.sh` creates `logs/`, generates `secrets/postgres_password`, and **fails loudly if
-an immutable input is missing** rather than letting Docker create a directory where a file
+A `database` verdict of `unsafe` does **not** block the benchmark — the sweep never opens a
+connection and the `benchmark` service has no database dependency — but clear it before any
+campaign.
+
+`prepare.sh` creates `logs/`, generates every secret `compose.yaml` declares, hands them to
+the UID the image runs as, and **fails loudly if an immutable input is missing** rather than letting Docker create a directory where a file
 belongs. `doctor` reporting the snapshot as found is the check that proves the whole path
 works; run it before anything expensive.
 

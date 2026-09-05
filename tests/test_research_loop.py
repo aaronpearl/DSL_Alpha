@@ -1153,3 +1153,35 @@ def test_random_search_returns_the_cache_a_campaign_needs():
     assert len(result.best) <= 5, "the shortlist is capped"
     assert result.cache_size > len(result.best), "the cache holds everything scored"
     assert result.cache_size == result.trials
+
+
+def test_a_saved_snapshot_is_readable_by_the_user_that_will_read_it(tmp_path, dsl_context):
+    """`tempfile.mkdtemp` creates 0700, and the rename carried that onto the snapshot.
+
+    The container runs as UID 10001 against a read-only bind mount, so on a real Linux host
+    it could not traverse into its own inputs: `PermissionError: .../manifest.json`, on the
+    first command run on a rented box. It never appeared locally because macOS bind mounts
+    translate ownership through the virtualisation layer and hide the mode — the defect was
+    invisible on the only machine that ever tested it.
+    """
+    import stat
+
+    from data.panels import PanelSet, save_panels
+    from data.panels_io import PRICE_FIELDS, SNAPSHOT_MANIFEST
+
+    target = save_panels(
+        PanelSet(
+            panels={name: dsl_context.panels[name] for name in PRICE_FIELDS},
+            market={"vix": dsl_context.market["vix"]},
+            sectors=dsl_context.sectors,
+            as_of=pd.Timestamp("2026-01-01"),
+        ),
+        tmp_path,
+    )
+
+    mode = target.stat().st_mode
+    assert mode & stat.S_IROTH, f"{target} is not readable by other users: {oct(mode)}"
+    assert mode & stat.S_IXOTH, f"{target} cannot be traversed by other users: {oct(mode)}"
+
+    manifest = target / SNAPSHOT_MANIFEST
+    assert manifest.stat().st_mode & stat.S_IROTH, "the manifest itself must be readable"

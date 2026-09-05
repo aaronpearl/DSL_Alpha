@@ -600,3 +600,117 @@ def test_the_runbook_raises_the_memory_limit_for_the_campaign():
     text = RUNBOOK.read_text()
     campaign = text.split("## Run", 1)[1]
     assert "DSL_ALPHA_MEMORY_LIMIT" in campaign
+
+
+PREPARE = ROOT / "deploy" / "prepare.sh"
+
+
+def test_prepare_generates_every_secret_compose_declares(compose):
+    """A declared secret nothing creates is a stack that cannot start.
+
+    `prepare.sh` generated `postgres_password` while `compose.yaml` declared two, so a fresh
+    host died on `bind source path does not exist: secrets/dashboard_password` — and the
+    benchmark, composed from the same service definition, would have died identically. It
+    passed every local run because the development machine already had the second file from
+    an earlier session. The rented box was the first place it could fail, at the first
+    command that mattered.
+
+    Derived from `compose.yaml` rather than written down, so a third secret added there
+    fails this test instead of the server.
+    """
+    import re
+
+    declared = set(compose["secrets"])
+    match = re.search(r'^SECRETS="([^"]+)"', PREPARE.read_text(), re.MULTILINE)
+    assert match, "prepare.sh must declare the secrets it generates in a SECRETS list"
+    generated = set(match.group(1).split())
+
+    assert declared == generated, (
+        f"compose declares {sorted(declared)} but prepare.sh generates {sorted(generated)}; "
+        f"missing: {sorted(declared - generated)}"
+    )
+
+
+def test_every_declared_secret_points_at_the_directory_prepare_creates(compose):
+    """The two halves must agree on the path as well as the name."""
+    for name, spec in compose["secrets"].items():
+        assert spec["file"] == f"./secrets/{name}", (
+            f"{name} points at {spec['file']}, which prepare.sh does not create"
+        )
+
+
+def test_prepare_hands_secrets_to_the_uid_the_image_runs_as():
+    """A 0600 root-owned secret is unreadable by the process that must read it.
+
+    Compose bind-mounts these files into `/run/secrets/` with host ownership intact, so on a
+    real Linux host `doctor` reported `cannot read DSL_ALPHA_PASSWORD_FILE ... Permission
+    denied` while the identical stack was healthy on macOS, where the bind-mount layer
+    translates ownership and hides it.
+
+    The UID is derived from the Dockerfile rather than written down twice: a constant that
+    silently disagrees with the image is the same defect one layer along.
+    """
+    import re
+
+    image_uid = re.search(r"useradd[^\n]*--uid (\d+)", DOCKERFILE.read_text())
+    script_uid = re.search(r"^CONTAINER_UID=(\d+)", PREPARE.read_text(), re.MULTILINE)
+
+    assert image_uid, "the Dockerfile must pin the UID it runs as"
+    assert script_uid, "prepare.sh must declare the UID it hands secrets to"
+    assert image_uid.group(1) == script_uid.group(1), (
+        f"image runs as {image_uid.group(1)} but prepare.sh chowns to {script_uid.group(1)}"
+    )
+
+
+def test_prepare_only_chowns_when_it_can():
+    """Local development runs as an ordinary user, where chown to another UID fails.
+
+    Guarding on `id -u` keeps the script usable on the machine where the bind-mount layer
+    makes the chown unnecessary anyway.
+    """
+    text = PREPARE.read_text()
+    assert '[ "$(id -u)" = 0 ]' in text, "the chown must be guarded on running as root"
+
+
+# --- the results are the product, and must survive ---------------------------
+
+
+def test_the_benchmark_persists_its_own_results():
+    """An hour of paid compute produces one artefact; the script used to print it and stop.
+
+    Persistence was the operator's job — `| tee` — so it survived only until someone pointed
+    a `>` at the same path. That happened: a completed sweep on a rented box was truncated by
+    a restart command before anyone read it, and the hour was spent twice. `logs/` is a
+    mounted volume, so it outlives the `--rm` container that wrote it.
+    """
+    text = BENCHMARK.read_text()
+    assert "RESULTS=" in text, "the script must name a results file itself"
+    assert "logs/benchmark-" in text, "results belong on the mounted volume, not in scrollback"
+    assert "date -u" in text, "timestamped, so a re-run cannot collide with an earlier one"
+
+
+def test_the_benchmark_refuses_to_overwrite_results():
+    """Snapshots are immutable because they are evidence. So is a benchmark row.
+
+    Every later cost decision cites these numbers, and `save_panels` already refuses to
+    overwrite for exactly this reason.
+    """
+    text = BENCHMARK.read_text()
+    assert 'if [ -e "$RESULTS" ]' in text
+    assert "immutable" in text
+
+
+def test_the_benchmark_counts_cores_that_exist():
+    """GNU `nproc` honours OMP_NUM_THREADS, which this same file exports as 1.
+
+    A bare `nproc` therefore reported "logical CPUs: 1" on a 128-thread machine, in the
+    permanent record of a 64-core scaling curve — and defeated the vCPU-versus-core
+    comparison the surrounding lines exist to make. Measured: with OMP_NUM_THREADS=1,
+    `nproc` returns 1 while `nproc --all` returns the true count.
+    """
+    text = BENCHMARK.read_text()
+    assert "nproc --all" in text
+    assert "export OMP_NUM_THREADS=1" in text, (
+        "the assertion above is only meaningful because this file sets the variable "
+        "that a bare nproc would obey"
+    )
