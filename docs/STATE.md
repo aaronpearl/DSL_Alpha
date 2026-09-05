@@ -1,6 +1,6 @@
 # Current State
 
-_Last updated: 2026-08-17 (discovery build, local track)_
+_Last updated: 2026-09-03 (discovery build, local track)_
 
 DSL_Alpha is a local Python 3.12 quantitative-research platform. It has a typed DSL,
 point-in-time market-data assembly, genetic search, statistical validation, ensemble,
@@ -772,6 +772,198 @@ projected 7.0 GB exceeds the 4.2 GB budget of 7.1 GB available; expect the OOM k
 The projection has one definition — `search.parallel.projected_bytes` — used by both
 `memory_plan` and the check. Two copies of that arithmetic is precisely how a log line came
 to describe a number the run was not using.
+
+## 2026-08-20 the rented box, measured
+
+A 64-core EPYC 7543 (2 sockets x 32 cores x 2 threads) was rented hourly at $0.799. It
+was ordered with 512 GB and **arrived reporting `Mem: 251`** — the machine is authoritative,
+and a container limit computed from the order form would have been nearly twice physical RAM.
+
+All five rows carry corpus hash `c9906e13c7a3c6d5`, so they scored identical work:
+
+| workers | seconds | speedup | of ideal | poolGiB | workerGiB | $/10k |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 816.3 | 1.00x | 100% | 21.89 | 20.60 | 9.06 |
+| 2 | 432.6 | 1.89x | 94% | 24.82 | 21.09 | 4.80 |
+| 4 | 238.1 | 3.43x | 86% | 39.19 | 21.05 | 2.64 |
+| 8 | 128.3 | 6.36x | 80% | 38.27 | 21.03 | 1.42 |
+| 16 | 70.9 | 11.51x | 72% | 57.43 | 20.88 | 0.79 |
+
+**`t_c` is 4.08 s per candidate**, single core, factor-residual. Every cost figure in the
+blueprint descends from 1.3 s measured on a laptop, so they are optimistic by **3.1x**. The
+curve never turned over — cost was still halving at 16 workers, and parallel efficiency at
+that width beat the 0.75 the model assumed but had never measured.
+
+**The memory model was wrong in a way that matters.** `TRANSIENT_FACTOR = 6.5` projects
+3.8 GiB per worker; the worst worker measured **20.6 GiB**, 35x the context. But the
+aggregate tells a different story again — the peak is transient and staggered, so workers
+never peak together, and the *marginal* worker costs **2.4 GiB** at width. The ceiling guard,
+which multiplies the worst worker by the width, therefore cut the sweep off at 6 workers on
+a box that comfortably ran 16 in 57 GiB. It stopped an OOM at 38 workers (783 GiB projected
+against 251 available) and then over-corrected by roughly 10x. Sizing should use the
+aggregate marginal, not the worst single worker.
+
+Five deployment defects were found by running the procedure rather than reading it, and every
+one passed the local container drill because that drill ran on macOS, where bind mounts
+translate ownership and hide the semantics a Linux host enforces: `prepare.sh` generated one
+of the two secrets Compose declares; snapshots were published 0700 by `tempfile.mkdtemp`;
+mounted secrets were unreadable by UID 10001; the documented rsync used a GNU-only flag and
+would have uploaded a live `TIINGO_API_KEY`; and `benchmark.sh` persisted its results
+nowhere, so a completed sweep was destroyed by a later redirect before anyone read it.
+
+## 2026-09-02 W9, at last: does the genetic algorithm earn its cost?
+
+The bake-off has been on the build list since the search was written and had never run. It
+matters more than a benchmark: a GA generates a large number of *correlated* trials, and
+every deflated-Sharpe threshold is harder to clear because of the count.
+
+`benchmarks/bakeoff.py` runs both engines at an identical budget of distinct canonical
+expressions, one grammar, one fitness configuration, one evaluator. It compares **distinct
+alphas per 1,000 trials**, not best score — a GA always wins on best training score because
+that is what selection does, and that is precisely the number the overfitting literature
+calls uninformative.
+
+**The first result was a harness artefact and the correction is the lesson.** It reported the
+GA finding "4.09x the distinct alphas per 1,000 trials". But `EvolutionResult.best` is the
+accumulated hall of fame and grows past `keep_best`, while `RandomSearchResult.best` is
+exactly `keep_best` — so it compared **206 genetic candidates against 60 random ones**, and
+most of the 4.09x was 3.4x the candidates. The integration test checked that the trial
+budgets matched and never checked the returned set sizes. Both are now truncated to a common
+count, ranked by value, with regression tests naming the bug.
+
+Corrected, 3 seeds x 300 distinct trials, top 60 from each:
+
+| engine | trials | distinct | distinct/1k | best value |
+|---|---:|---:|---:|---:|
+| genetic | 277.3 | 53.3 | 192.3 | **0.058** |
+| random | 300.0 | 51.0 | 170.0 | **0.150** |
+
+**On diversity, a tie**: 1.13x sits inside the seed-to-seed range (GA 49-56, random 49-53).
+**On the best alpha, random wins 2.6x on every seed**, hitting exactly 0.149778 all three
+times — it reliably finds one expression the GA converges away from. The crowding penalty
+applies only to selection (the hall "ranks candidates on their own merit"), so `value` is raw
+and the comparison is sound.
+
+**The caveat was tested and rejected.** At budget 300 with population 60 the GA received
+only **5 generations**, which is barely any selection, so the shallow comparison
+disadvantaged the thing under test. The fair variant — population 20, 15 generations at the
+same budget — changed nothing that matters:
+
+| GA depth | trials | distinct | best value |
+|---|---:|---:|---:|
+| 5 generations | 277 | 53.3 | 0.058 |
+| **15 generations** | 215 | **49.7** | **0.058** |
+| random, no selection | 300 | 51.0 | **0.150** |
+
+Tripling the selection left the best value **identical** and cut absolute distinct ideas by
+**7%**. The deeper run's headline 1.36x per-1k is an artefact of a 22% smaller denominator —
+a small population produces more duplicate proposals, so it scored fewer distinct trials. It
+did not find more; it searched less.
+
+Across six GA runs the algorithm never once found the 0.149778 alpha. Random found it in all
+six.
+
+**W9 is answered.** At this budget on this panel the genetic algorithm does not earn its
+cost: no more distinct ideas per trial, a 2.6x worse best alpha, and a large volume of
+correlated trials that raises the deflated-Sharpe bar every real discovery must clear. Much
+larger budgets remain untested and a GA could behave differently there.
+
+**The corollary matters more than the recommendation.** Random search returns roughly 51
+behaviourally distinct alphas in its top 60. The library held 91 rows containing 2-3 distinct
+ideas. That was a property of the search algorithm, not of the market — the library was never
+a fair sample of what the space contains, and the earlier reading that the space is empty was
+not supported by it.
+
+This connects to the Gate 0 measurement: a 400-candidate random draw contains **241
+behaviourally distinct** alphas at |rho| < 0.9, so the generator was never the constraint and
+the collapse to 2-3 ideas in the library happens in *selection*. If the deeper run confirms
+the shallow one, the reading is that the GA is costing compute, finding worse alphas, and
+inflating the correlated-trial count all at once.
+
+## 2026-09-03 both Gate 1 blockers were missing callers
+
+W9 measured that random search finds a 2.6x better best alpha than the genetic algorithm at
+the same budget. Acting on that turned out to be impossible, for two reasons that are the
+same reason.
+
+**The better engine could not be selected.** `search/random_search.py` was built by W8 as "a
+first-class engine" and had **no production caller** — `research/runner.py` only ever called
+`evolve` and the CLI offered no choice. Now `--engine {genetic,random}`, dispatched in the
+cycle loop. It needed `RandomSearchResult.cache`: `best` is truncated to `keep_best` after
+every batch, so it was the shortlist rather than a record of what the budget bought, and a
+campaign cannot checkpoint, resume without rescoring, or count trials for the
+multiple-testing correction without the full set. That gap is part of why the engine had no
+caller. Verified end to end: two cycles, 59 trials, checkpoint written and loadable.
+
+**The thresholds could not be regenerated.** `validation/calibration.py` could compute them
+since it was written and `calibrate()` was called **only by tests**, so `thresholds.json`
+still identified snapshot `2026-08-09` while the panel had moved to `2026-08-17` — and
+`require_compatible` fails closed, blocking every acceptance decision. `research/calibrate.py`
+is the caller.
+
+It lives in `research/` and not `validation/` because the random-alpha null needs the search's
+generator and `CONFORMANCE.md` section 3 does not permit `validation -> search`. The first
+version sat in `validation/` and `test_the_import_graph_matches_the_declared_contract` caught
+it — the architecture test doing exactly its job.
+
+**W13 is done, and it raised the bar rather than lowering it:**
+
+| statistic | 2026-08-09 | 2026-08-17 | change |
+|---|---:|---:|---:|
+| `abs_icir` | 0.137773 | **0.175531** | **+27%** |
+| `abs_icir_shuffled_returns` | 0.078887 | 0.081371 | +3% |
+
+A candidate now needs |ICIR| >= 0.176 to beat a random draw on this panel, against 0.138
+before. Recalibration is not a route to acceptances and should not be read as one.
+
+**Gate 1 is now unblocked**: run a campaign with `--engine random` against the recalibrated
+thresholds and see whether anything survives validation. That is the first time the question
+has been askable.
+
+## 2026-09-03 Gate 1: the search is fixed and there is still nothing there
+
+With the genetic algorithm's convergence removed as a confound, the question the whole plan
+was built around became askable. It has been answered.
+
+**The campaign.** `--engine random`, 1,200 distinct candidates, factor-residual objective, the
+`2026-08-17` panel, thresholds recalibrated the same day. 48.8 minutes at 2.44 s/candidate on
+one worker. The library grew 91 -> 115.
+
+**The validation.** 60 alphas judged on the reserved validation segment. **0 accepted.** Every
+one stopped at `gate_ic` — "weak out-of-sample ic" — the first and most basic gate. Not the
+deflated Sharpe, not multiple testing, not redundancy. There was no predictive power to lose
+to a statistical correction.
+
+Across 151 validation verdicts:
+
+| quantity | value |
+|---|---:|
+| best **in-sample** \|ICIR\| | 0.1914 |
+| best **out-of-sample** \|ICIR\| | **0.1004** |
+| median out-of-sample | 0.0223 |
+| calibrated threshold | 0.1755 |
+| clearing it | **0 of 151** |
+| clearing the older, lower 0.1378 bar | **0 of 151** |
+
+**The verdict does not depend on the threshold.** Nothing clears the recalibrated bar and
+nothing clears the previous one either. The best out-of-sample alpha reaches 0.10 against a
+random-draw null of 0.176 — it is below what a thesis-free expression reaches *in sample* on
+this panel. In-sample 0.19 decaying to out-of-sample 0.10 with a median of 0.022 is textbook
+overfitting decay, and detecting it is what the pipeline exists for.
+
+**A units error, recorded because it changed the reading.** The first account of this run
+compared the campaign's best `fitness` (0.0652) against the `abs_icir` threshold (0.1755) and
+concluded the search "never got close". `fitness` is the penalised composite
+`edge x churn_factor x size_factor`; the threshold governs `|ICIR|`. In the right units the
+campaign did produce in-sample candidates above the bar — 0.1914 and 0.1867 — which simply did
+not survive out of sample. The same error made the earlier bakeoff figure (0.1498, also a
+`fitness`) look like a contradiction of the campaign's 0.0652 when the two were never
+comparable to a threshold at all.
+
+**What this closes.** The plan named this outcome in advance: ">=10 distinct ideas tried, none
+survive — strong evidence there is no edge in this universe at this horizon". Random search
+returns roughly 51 behaviourally distinct alphas per 60, so the diversity precondition was
+met. The result cost a 50-minute local run rather than another rental.
 
 ## Current verification status
 

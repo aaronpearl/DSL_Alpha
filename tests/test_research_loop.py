@@ -1055,6 +1055,106 @@ def test_one_definition_of_the_projection(monkeypatch):
     assert f"~{projected / 1e9:.1f} GB" in parallel.memory_plan(context, 4)
 
 
+# --- the engine W8 built and nothing could select -----------------------------
+
+
+def test_the_random_engine_runs_a_campaign_end_to_end(tmp_path, dsl_context):
+    """`random_search` was built as a first-class engine and had no production caller.
+
+    `research/runner.py` could only evolve and the CLI offered no choice, so when W9
+    measured the genetic algorithm finding a 2.6x worse best alpha at the same budget, the
+    better engine could not be selected. This is the seventh capability in this project that
+    was correct, tested, and unreachable from production.
+    """
+    from research.runner import LoopConfig, run_loop
+
+    snapshot = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    state = run_loop(
+        LoopConfig(
+            engine="random",
+            cycles=2,
+            generations_per_cycle=3,
+            population_size=10,
+            processes=1,
+            factor_orthogonal=False,
+            persist_results=False,
+            use_seed_catalogue=False,
+        ),
+        name="randomengine",
+        snapshot=snapshot,
+        verbose=False,
+        checkpoint_dir=tmp_path,
+    )
+
+    assert state.cycle == 2, "both cycles must complete"
+    assert state.total_trials > 0, "the engine must actually have scored candidates"
+    assert state.best_expression, "and produced a best expression"
+
+
+def test_the_random_engine_checkpoints_like_the_genetic_one(tmp_path, dsl_context):
+    """A campaign is only resumable if its checkpoint survives whichever engine wrote it.
+
+    Random search has no generations, so the per-generation callback does not apply and the
+    cycle boundary is the checkpoint. That is what a search carrying no state forward can
+    honestly offer, and it still has to be loadable.
+    """
+    from research.runner import LoopConfig, load_checkpoint, run_loop
+
+    snapshot = write_snapshot(tmp_path / "2026-01-01", dsl_context)
+    run_loop(
+        LoopConfig(
+            engine="random",
+            cycles=1,
+            generations_per_cycle=3,
+            population_size=10,
+            processes=1,
+            factor_orthogonal=False,
+            persist_results=False,
+            use_seed_catalogue=False,
+        ),
+        name="randomckpt",
+        snapshot=snapshot,
+        verbose=False,
+        checkpoint_dir=tmp_path,
+    )
+
+    state, population = load_checkpoint("randomckpt", tmp_path)
+    assert state is not None, "the checkpoint must be loadable"
+    assert state.total_trials > 0
+
+
+def test_the_cli_exposes_the_engine_choice():
+    """An engine that cannot be selected cannot be preferred, whatever the measurement says."""
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "-m", "research", "--help"], capture_output=True, text=True, check=True
+    ).stdout
+    assert "--engine" in out
+    assert "genetic" in out and "random" in out
+
+
+def test_random_search_returns_the_cache_a_campaign_needs():
+    """`best` is the shortlist, not a record of what the budget bought.
+
+    It is truncated to `keep_best` after every batch, so without the cache a campaign could
+    not checkpoint, could not resume without rescoring, and could not count trials for the
+    multiple-testing correction — part of why this engine had no production caller.
+    """
+    from backtesting.returns import forward_returns
+    from search import random_search
+    from tests.conftest import make_context
+
+    ctx = make_context(seed=3, n_dates=260)
+    fwd = forward_returns(ctx.panels["close"], 5)
+    result = random_search(ctx, fwd, budget=40, seed=0, keep_best=5)
+
+    assert len(result.best) <= 5, "the shortlist is capped"
+    assert result.cache_size > len(result.best), "the cache holds everything scored"
+    assert result.cache_size == result.trials
+
+
 def test_a_saved_snapshot_is_readable_by_the_user_that_will_read_it(tmp_path, dsl_context):
     """`tempfile.mkdtemp` creates 0700, and the rename carried that onto the snapshot.
 

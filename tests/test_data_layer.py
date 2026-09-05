@@ -264,9 +264,13 @@ def test_two_tickers_cannot_use_the_same_vendor_history_at_once():
 def test_build_panels_masks_non_members_and_zombies(tmp_path, monkeypatch):
     import data.panels as panels_mod
 
-    index = pd.bdate_range("2020-01-01", periods=6)
-    live = raw_frame([(100.0 + i, 1e6, 0.0, 1.0) for i in range(6)])
-    zombie = raw_frame([(50.0, 1e6, 0.0, 1.0)] + [(50.0, 0.0, 0.0, 1.0)] * 5)
+    # Longer than LIQUIDITY_WINDOW (20): the liquidity screen fails closed on unknown
+    # liquidity, so a fixture shorter than its rolling window is masked entirely and the
+    # test would be asserting against an empty panel.
+    n = 40
+    index = pd.bdate_range("2020-01-01", periods=n)
+    live = raw_frame([(100.0 + i, 1e6, 0.0, 1.0) for i in range(n)])
+    zombie = raw_frame([(50.0, 1e6, 0.0, 1.0)] + [(50.0, 0.0, 0.0, 1.0)] * (n - 1))
     write_stored("AAA", live, tmp_path)
     write_stored("ZZZ", zombie, tmp_path)
 
@@ -288,7 +292,13 @@ def test_build_panels_masks_non_members_and_zombies(tmp_path, monkeypatch):
         cache_dir=tmp_path,
         vix=pd.Series(20.0, index=index),
     )
-    assert ps.panels["close"]["AAA"].notna().all()
+    # Past the liquidity warm-up. The screen fails closed on unknown liquidity, so the
+    # first `LIQUIDITY_WINDOW // 2` bars of every name are masked — you cannot assert a
+    # name is tradable before you have enough history to say. Real alphas discard a longer
+    # warm-up than that anyway; what this test is about is that the live name survives and
+    # the zombie does not.
+    warm = panels_mod.LIQUIDITY_WINDOW
+    assert ps.panels["close"]["AAA"].iloc[warm:].notna().all()
     # The zombie is dropped from the second bar onward, where volume stops.
     assert ps.panels["close"]["ZZZ"].iloc[1:].isna().all()
     assert ps.sectors["ZZZ"].iloc[1:].isna().all()
@@ -315,17 +325,24 @@ def test_panels_feed_the_dsl_directly(tmp_path, monkeypatch):
     import data.panels as panels_mod
     from dsl import evaluate_alpha, parse
 
+    # 24 names, 12 per sector, against `min_names_per_sector=5`. Six was enough until the
+    # liquidity screen started failing closed: it masks the bottom decile by dollar volume,
+    # so one masked name took a six-name sector under the minimum and dropped it entirely.
     index = pd.bdate_range("2020-01-01", periods=40)
     rng = np.random.default_rng(0)
-    tickers = [f"T{i}" for i in range(12)]
+    tickers = [f"T{i}" for i in range(24)]
     for t in tickers:
         closes = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, len(index))))
         write_stored(t, raw_frame([(c, 1e6, 0.0, 1.0) for c in closes]), tmp_path)
 
     membership = pd.DataFrame(
-        {"ticker": tickers, "start_date": [index[0]] * 12, "end_date": [pd.NaT] * 12}
+        {
+            "ticker": tickers,
+            "start_date": [index[0]] * len(tickers),
+            "end_date": [pd.NaT] * len(tickers),
+        }
     )
-    sectors = pd.Series({t: ("Energy" if i < 6 else "Utilities") for i, t in enumerate(tickers)})
+    sectors = pd.Series({t: ("Energy" if i < 12 else "Utilities") for i, t in enumerate(tickers)})
     monkeypatch.setattr(panels_mod, "load_membership", lambda *a, **k: membership)
     monkeypatch.setattr(panels_mod, "load_sectors", lambda *a, **k: sectors)
     monkeypatch.setattr(panels_mod, "resolve_all", lambda ts: {t: t for t in ts})

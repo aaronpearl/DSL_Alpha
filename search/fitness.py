@@ -74,6 +74,7 @@ MIN_COVERAGE = 0.20
 #: signal, even though it rarely improves it.
 NO_OP_ROOTS = frozenset({"cs_zscore", "cs_demean", "cs_scale"})
 
+
 #: The overfitting risk a conditional expression carries is *branching*, not *comparing*.
 #: A comparison feeding one consumer carves history once; a comparison feeding a nested
 #: boolean tree carves it many times.
@@ -258,8 +259,17 @@ def block_stability(series: pd.Series, n_blocks: int = STABILITY_BLOCKS) -> tupl
 
     A sign flip is reported rather than discounted. Clipping a negative block to zero
     floored the multiplier at `1 - stability_weight`, so an alpha reversing direction in
-    a third of the *training* window kept half its edge. The caller rejects on it — the
-    same statement `validate` already makes about an out-of-sample reversal.
+    a third of the *training* window kept half its edge.
+
+    **Nothing rejects on it.** This paragraph used to end "the caller rejects on it — the
+    same statement `validate` already makes about an out-of-sample reversal", and no caller
+    does: `sign_stable` is carried on `Fitness` and written to `search_result` by
+    `library/store.py`, and that is the end of it. A flag computed, stored and never acted
+    on is this project's most repeated defect, and a docstring asserting the gate exists is
+    what stops anyone noticing it does not.
+
+    Whether it *should* gate is a live question and a threshold decision, so it belongs in
+    the gate ledger rather than in a quiet change here.
     """
     values = series.dropna()
     if len(values) < n_blocks * 20:

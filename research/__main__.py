@@ -126,6 +126,16 @@ def main() -> None:
         default=defaults.grammar,
         help="expression generator; 'retry' reproduces pre-W2 campaigns",
     )
+    parser.add_argument(
+        "--engine",
+        choices=("genetic", "random"),
+        default=defaults.engine,
+        help=(
+            "search engine. 'random' draws independently; W9 measured it finding a 2.6x "
+            "better best alpha than the genetic algorithm at the same budget of distinct "
+            "trials, with no fewer distinct ideas per trial"
+        ),
+    )
     parser.add_argument("--seed", type=int, default=defaults.seed, help="reproducibility")
     parser.add_argument(
         "--patience",
@@ -195,6 +205,7 @@ def main() -> None:
 
     run_loop(
         LoopConfig(
+            engine=args.engine,
             cycles=args.cycles,
             generations_per_cycle=args.generations,
             population_size=args.population,

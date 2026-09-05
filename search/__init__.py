@@ -30,7 +30,7 @@ from .operators import (
 )
 from .parallel import ParallelEvaluator
 from .random_search import RandomSearchResult, random_search
-from .simplify import fold_negations, skeleton
+from .simplify import fold_negations, order_commutative, skeleton
 
 __all__ = [
     "ParallelEvaluator",
@@ -46,6 +46,7 @@ __all__ = [
     "evolve",
     "fingerprint",
     "fold_negations",
+    "order_commutative",
     "skeleton",
     "GRAMMARS",
     "EvaluationKey",

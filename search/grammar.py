@@ -40,6 +40,8 @@ import numpy as np
 from dsl import FEATURES, OPERATORS, Const, Expr, Feature, Op, Type, TypeError_
 from dsl.types import ReturnRule, broadcast
 
+from .simplify import normalise_for_search
+
 #: Bumped when production sets, priors or depth accounting change. Stored results
 #: generated under different versions are not comparable searches of the same space.
 GRAMMAR_VERSION = 1
@@ -244,9 +246,16 @@ def random_typed(
 
 
 def random_alpha(rng: np.random.Generator, max_depth: int = 4, p_leaf: float = 0.25) -> Expr:
-    """A tree that is a valid alpha root: it must evaluate to a panel."""
+    """A tree that is a valid alpha root: it must evaluate to a panel.
+
+    Returned in search-canonical form: commutative arguments in a fixed order, and roots
+    the objective cannot distinguish from their own child removed. Normalising here rather
+    than rejecting at scoring time is what `dsl/registry.py` actually advises — "the search
+    should avoid generating" redundant forms — and a rejection would also have fired on the
+    23-of-31 hand-written seeds rooted in `cs_rank`.
+    """
     expr = random_typed(rng, frozenset({Type.PANEL}), max_depth, p_leaf)
-    return expr if expr is not None else Feature("close")
+    return normalise_for_search(expr) if expr is not None else Feature("close")
 
 
 def initial_population(rng: np.random.Generator, size: int, max_depth: int = 4) -> list[Expr]:
