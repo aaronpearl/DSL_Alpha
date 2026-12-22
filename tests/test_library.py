@@ -618,6 +618,18 @@ def test_validation_records_a_verdict_for_every_candidate(conn):
     assert reasons, "on random data nothing should clear the gates"
 
 
+def test_validation_checks_the_schema_and_never_changes_it(conn, monkeypatch):
+    """An old database is a reason to stop and say so, not to migrate it on the quiet."""
+    from library import store
+    from library.validate import validate_library
+
+    current = store.schema_version(conn)
+    monkeypatch.setattr(store, "required_schema_version", lambda: current + 1)
+    with pytest.raises(LibraryError, match="run `python -m library migrate`"):
+        validate_library(conn, _corr_context(n_dates=300), pd.Timestamp("2024-01-02"))
+    assert store.schema_version(conn) == current
+
+
 def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
     """Through the database and back, against the same alphas judged in memory."""
     from library.show import one_alpha

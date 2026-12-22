@@ -33,10 +33,10 @@ from .progress import Progress, _duration
 from .store import (
     Connection,
     connect,
-    create_schema,
     record_evaluation,
     record_snapshot,
     record_verdict,
+    require_current_schema,
     require_unexposed,
 )
 
@@ -166,9 +166,7 @@ def validate_library(
     An out-parameter rather than a second return value: every caller of this function
     wants the report, and only the command line wants the clock.
     """
-    # Idempotent, and it carries the ALTER statements that add columns to a database
-    # created before those columns existed — which every working library is.
-    create_schema(conn)
+    require_current_schema(conn)
     require_unexposed(conn, full.index)
     train, oos = split_context(full, purge=horizon)
 
