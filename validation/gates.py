@@ -46,7 +46,7 @@ from backtesting.returns import alpha_returns, forward_returns
 from data.factors import factors_on_realization
 from dsl import Context, Expr, evaluate_alpha
 
-from .attribution import attribute
+from .attribution import attribute, require_factor_coverage
 from .redundancy import PCAReport, effective_trials, screen_correlation
 from .resampling import permutation_test, walk_forward
 from .sensitivity import window_sensitivity
@@ -230,7 +230,16 @@ def gate_walk_forward(a: Assessment) -> str:
     assert a.signal is not None and a.fwd is not None
     # The horizon is not optional: it sets both the purge between folds and the
     # annualisation of oos_icir, and defaulting it to 1 silently inflated the latter.
-    result = walk_forward(a.signal, a.fwd, n_folds=4, sectors=a.ctx.sectors, horizon=a.horizon)
+    # Folds are cut over the scored sessions only. The warm-up prefix has no signal, so a
+    # fold inside it has no IC and counts as a disagreement.
+    scored = a.ctx.score_index
+    result = walk_forward(
+        a.signal.loc[scored],
+        a.fwd.loc[scored],
+        n_folds=4,
+        sectors=a.ctx.sectors.loc[scored],
+        horizon=a.horizon,
+    )
     a.verdict.walk_forward_agreement = result.oos_hit_rate
     a.verdict.walk_forward_decay = result.decay_ratio
     if (
@@ -249,6 +258,10 @@ def gate_attribution(a: Assessment) -> str:
     a.verdict.attribution = attribute(
         a.oriented,
         factors_on_realization(a.factors, pd.DatetimeIndex(a.oriented.index), a.ctx.index),
+    )
+    fit = a.verdict.attribution
+    require_factor_coverage(
+        fit.n_obs, fit.n_obs + fit.n_missing_factors, a.thresholds.min_oos_dates
     )
     if a.verdict.attribution.explained_by_factors(a.thresholds.min_alpha_tstat):
         a.verdict.notes = f"dominant: {a.verdict.attribution.dominant_factor()}"

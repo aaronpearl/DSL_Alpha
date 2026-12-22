@@ -36,9 +36,10 @@ import pandas as pd
 
 from backtesting.metrics import ic_summary, rank_ic, rank_ic_within_sector, sharpe
 from backtesting.returns import alpha_returns, forward_returns
-from data.factors import fetch_factors
+from data.factors import factors_on_realization, fetch_factors
 from dsl import Context, Expr, evaluate_alpha, parse
 from search.evolve import split_context
+from validation.attribution import require_factor_coverage
 from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, Verdict, build_library
 from validation.redundancy import PCAReport, effective_trials, pca_report
 
@@ -204,6 +205,18 @@ def validate_library(
     sample: dict[str, pd.DataFrame] = {}
     sample_returns: list[pd.Series] = []
     daily_fwd = forward_returns(oos.panels["close"], 1)
+    thresholds = thresholds or Thresholds()
+
+    # Checked before the first candidate, because verdicts are committed one at a time.
+    earned = factors_on_realization(factors, oos.score_index, oos.index).notna().all(axis=1)
+    paid = daily_fwd.loc[oos.score_index].notna().any(axis=1)
+    covered, sessions = int((earned & paid).sum()), int(paid.sum())
+    require_factor_coverage(covered, sessions, thresholds.min_oos_dates)
+    if covered < sessions:
+        print(
+            f"no factor data for {sessions - covered} of {sessions} sessions; "
+            "they are left out of the attribution"
+        )
     bar = Progress(min(len(frame), PCA_SAMPLE), label="pca sample") if show_progress else None
     for position, row in enumerate(frame.head(PCA_SAMPLE).itertuples(), start=1):
         if bar:
@@ -358,9 +371,6 @@ def main() -> None:
     print(f"accepted {len(passed)}\n")
     if not passed.empty:
         print(passed.drop(columns=["accepted", "rejected_by"]).to_string(index=False))
-    lost = report["factor_days_lost"].max()
-    if lost > 0:
-        print(f"up to {lost:.0f} sessions per alpha had no factor data and were not attributed\n")
     print("\nwhere the rest stopped:")
     print(report[~report.accepted].rejected_by.value_counts().to_string())
 

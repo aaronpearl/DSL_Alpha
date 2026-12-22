@@ -16,12 +16,13 @@ from backtesting.returns import alpha_returns, forward_returns
 from data.factors import FACTOR_COLUMNS, FactorError
 from dsl import Context, evaluate_alpha, parse
 from research import runner
+from search import split_context
 from search.fitness import evaluate_fitness, factor_residual_series
 from validation.attribution import attribute
 from validation.gates import gate_attribution, gate_orientation
 from validation.pipeline import validate
 
-T, N, S = 700, 120, 6
+T, N, S = 1500, 120, 6
 DATES = pd.DatetimeIndex(list(pd.bdate_range("2018-01-01", periods=T)))
 NAMES = [f"A{i:03d}" for i in range(N)]
 #: Volume is a constant ranking of each name's exposure, so this formula is the factor.
@@ -138,6 +139,20 @@ def test_the_gate_explains_a_factor_clone(world):
     assert misaligned < 0.1
 
 
+def test_the_whole_gate_sequence_rejects_a_factor_clone_because_of_the_factors(world):
+    """In the order `library validate` runs them, on a segment with its warm-up history."""
+    ctx, factors = world
+    validation = split_context(ctx)[1]
+    assert validation.warmup > 0
+    verdict, _ = validate(
+        CLONE, validation, factors, n_trials=1, in_sample_ic=0.01, permutations=50
+    )
+    print(f"fold agreement {verdict.walk_forward_agreement:.2f}, stopped by: {verdict.rejected_by}")
+    assert verdict.walk_forward_agreement == 1.0, "the edge has the same sign in every fold"
+    assert verdict.rejected_by == "explained by known factors"
+    assert verdict.attribution.r_squared > 0.9
+
+
 # --- missing factor data is an error or a count, never a silent drop ---------
 
 
@@ -150,13 +165,19 @@ def test_a_missing_factor_column_stops_the_search_and_the_gate(monkeypatch, tmp_
         attributed(ctx, short)
 
 
+def test_a_factor_file_that_misses_the_segment_is_an_error_not_a_verdict(world):
+    ctx, factors = world
+    with pytest.raises(FactorError, match="covers 98 of 1498 sessions"):
+        attributed(ctx, factors.iloc[:100])
+
+
 def test_days_without_factor_data_are_counted(monkeypatch, tmp_path, world, caplog):
     ctx, factors = world
     # The published file ends before the prices do: 40 sessions short of the training end.
     train_end = int(T * 0.6) - 5
     with caplog.at_level(logging.WARNING):
         search_inputs(monkeypatch, tmp_path, ctx, factors.iloc[: train_end - 40])
-    assert "no factor data for 42 of 415 training sessions" in caplog.text
+    assert "no factor data for 42 of 895 training sessions" in caplog.text
 
     verdict = attributed(ctx, factors.iloc[: T - 40])
     # 40 missing sessions, of which each explains the signal dated two sessions before it.

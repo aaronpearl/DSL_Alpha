@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from backtesting.metrics import TRADING_DAYS
+from data.factors import FactorError
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,15 @@ class Attribution:
         if self.betas.empty:
             return ""
         return str(self.betas.abs().idxmax())
+
+
+def require_factor_coverage(covered: int, sessions: int, minimum: int) -> None:
+    """A segment the factor file does not reach is an error, not an unexplained alpha."""
+    if covered < minimum and covered < sessions:
+        raise FactorError(
+            f"factor data covers {covered} of {sessions} sessions and {minimum} are needed; "
+            "download it again with `python -m data.factors`"
+        )
 
 
 def attribute(returns: pd.Series, factors: pd.DataFrame, nw_lags: int = 5) -> Attribution:

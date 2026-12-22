@@ -674,6 +674,36 @@ def test_validation_records_a_verdict_for_every_candidate(conn):
     assert reasons, "on random data nothing should clear the gates"
 
 
+def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys):
+    from data.factors import FactorError
+    from library.validate import validate_library
+
+    ctx = _corr_context(n_dates=1500)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3)], trials=100)
+    factors = _factor_frame(ctx.index)
+
+    def run(frame):
+        validate_library(
+            conn,
+            ctx,
+            pd.Timestamp("2024-01-02"),
+            factors=frame,
+            permutations=5,
+            show_progress=False,
+        )
+
+    with pytest.raises(FactorError, match="ST_Rev"):
+        run(factors.drop(columns="ST_Rev"))
+    with pytest.raises(FactorError, match="covers 0 of"):
+        run(factors.iloc[:900])
+    assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 0
+
+    # The segment ends 5 sessions before row 1200; 10 of its sessions lose their factors.
+    run(factors.drop(index=ctx.index[1000:1010]))
+    assert "no factor data for 10 of 293 sessions" in capsys.readouterr().out
+    assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 1
+
+
 def test_validation_records_both_segments_so_decay_is_visible(conn):
     """The in-sample/out-of-sample gap is the whole diagnosis; it has to be stored."""
     from library.validate import validate_library
