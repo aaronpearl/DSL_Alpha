@@ -118,8 +118,7 @@ def split_context(
     — but contiguity alone is not enough. A 5-day forward label computed on the last
     training date is made of prices from the first days of validation, so the search
     can see, through its own target, data it is supposed to be blind to. `purge` drops
-    that many dates from the end of every segment but the last, which is the same
-    correction `ensemble/cv.py` already applies between folds. It must be at least the
+    that many dates from the end of every segment but the last. It must be at least the
     label horizon; leaving it at 0 reproduces the old, leaky behaviour.
     """
     fractions = fractions or DEFAULT_SPLIT

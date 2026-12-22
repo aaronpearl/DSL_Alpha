@@ -1,12 +1,8 @@
-"""A.11 — a production command that reaches Tier 2.
+"""The strategy command reaches a Tier 2 verdict from stored alphas.
 
-`assess_strategy`, `fit_ensemble` and `run_backtest` were implemented, unit-tested and
-exported, and appeared nowhere outside `tests/` and `benchmarks/`. The documented
-search-to-strategy pipeline stopped after per-alpha validation, so the final stage of
-the pipeline was breaking the repository's own "every capability needs a caller" rule.
-
-These tests are reachability tests, not accuracy tests: the question is whether the
-system can produce a Tier 2 verdict end to end, not whether that verdict is favourable.
+These are wiring tests: whether every configuration is traded on the same days, in its
+stored direction, and counted. Whether the verdict is right is in
+`tests/evidence/test_final_strategy.py`.
 """
 
 from __future__ import annotations
@@ -16,6 +12,7 @@ import pandas as pd
 import pytest
 from conftest import make_context
 
+from data.panels import UNIVERSE_PROVENANCE
 from dsl import evaluate_alpha, parse
 from research import strategy
 
@@ -38,50 +35,89 @@ def stubbed(monkeypatch):
         {
             "alpha_hash": [f"{i:012x}" for i in range(len(ALPHAS))],
             "expression": ALPHAS,
+            "orientation": [1.0, -1.0, 1.0, 1.0],
         }
     )
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
     return FakeConn()
 
 
-def test_the_command_is_registered():
-    """A module nobody can invoke is the defect this step exists to fix.
+@pytest.fixture(scope="module")
+def long_history():
+    """Long enough that the validation segment holds the first training window and more."""
+    return make_context(seed=4, n_dates=4200)
 
-    It lives under `research`, the orchestration layer, rather than `library`, the
-    persistence one. The first attempt put it in `library` and the import-graph test
-    rejected it — correctly, and the rejection exposed that *no* layer was permitted to
-    compose ensemble, backtesting and validation, which is why Tier 2 had never been
-    wired at all.
-    """
+
+def test_the_command_is_registered():
     import research.__main__ as entry
 
     source = __import__("inspect").getsource(entry.main)
     assert "from .strategy import main as run_strategy" in source
 
 
-def test_the_chain_reaches_a_tier_two_verdict(stubbed):
-    """Search output -> ensemble -> backtest -> Tier 2, with nothing stubbed between."""
-    full = make_context(seed=4, n_dates=1400)
-    verdict, evidence = strategy.assess(stubbed, full, segment="validation", horizon=5)
+def test_the_chain_reaches_a_tier_two_verdict(stubbed, long_history):
+    """Stored alphas -> forecast -> backtest -> Tier 2, with nothing stubbed between."""
+    verdict, evidence = strategy.assess(stubbed, long_history, segment="validation", horizon=5)
 
     assert evidence["n_alphas"] == len(ALPHAS)
-    assert isinstance(verdict.accepted, bool), "Tier 2 must reach a decision"
-    # Whatever it decided, it must have decided it from real numbers.
     assert np.isfinite(verdict.net_sharpe), "no net Sharpe computed"
-    assert evidence["backtest"].returns.notna().any(), "the backtest produced nothing"
+    # The ensemble, the equal-weight mix, and every alpha on its own.
+    assert evidence["n_configurations"] == len(ALPHAS) + 2
+    assert verdict.n_configurations == len(ALPHAS) + 2
+    assert evidence["backtest"].universe_provenance == UNIVERSE_PROVENANCE
 
 
-def test_pbo_receives_every_configuration_considered(stubbed):
-    """PBO is a statement about a distribution; one column makes it meaningless."""
-    full = make_context(seed=4, n_dates=1400)
-    _, evidence = strategy.assess(stubbed, full, segment="validation", horizon=5)
-    # ensemble + equal weight + one per alpha.
-    assert evidence["n_configurations"] >= len(ALPHAS) + 2
+def test_every_configuration_is_judged_on_the_same_out_of_sample_days(stubbed, long_history):
+    _, evidence = strategy.assess(stubbed, long_history, segment="validation", horizon=5)
+    returns, fits = evidence["net_returns"], evidence["fits"]
+    scored = strategy._segment(long_history, "validation").score_index
+    assert returns.index[0] == fits["first_prediction"].iloc[0] == scored[504]
+    assert returns.index[-1] == scored[-1]
+    # Only the last signals of the segment, which are paid after it, have no return.
+    assert returns.iloc[:-2].notna().all().all()
+    assert returns.iloc[-2:].isna().all().all()
+    assert (fits["last_label_known"] < fits["first_prediction"]).all()
+    pd.testing.assert_series_equal(
+        returns["ensemble"], evidence["backtest"].returns, check_names=False
+    )
+
+
+def test_an_alpha_is_traded_in_its_stored_direction(stubbed):
+    ctx = strategy._segment(make_context(seed=4, n_dates=800), "validation")
+    signals = strategy.build_signals(stubbed, ctx, limit=10)
+    raw = evaluate_alpha(parse(ALPHAS[1]), ctx)
+    pd.testing.assert_frame_equal(signals[f"{1:012x}"], -raw)
+
+
+@pytest.mark.parametrize("direction", [None, float("nan"), 0.0])
+def test_an_alpha_without_a_stored_direction_is_an_error(stubbed, monkeypatch, direction):
+    rows = pd.DataFrame(
+        {"alpha_hash": ["abc"], "expression": [ALPHAS[0]], "orientation": [direction]}
+    )
+    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    ctx = strategy._segment(make_context(seed=4, n_dates=800), "validation")
+    with pytest.raises(ValueError, match="abc has no stored direction"):
+        strategy.build_signals(stubbed, ctx, limit=10)
+
+
+def test_the_latest_verdict_decides_the_direction(stubbed, monkeypatch):
+    """An alpha judged twice has two rows, newest first."""
+    rows = pd.DataFrame(
+        {
+            "alpha_hash": ["abc", "abc"],
+            "expression": [ALPHAS[0], ALPHAS[0]],
+            "orientation": [-1.0, 1.0],
+        }
+    )
+    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    ctx = strategy._segment(make_context(seed=4, n_dates=800), "validation")
+    signals = strategy.build_signals(stubbed, ctx, limit=10)
+    pd.testing.assert_frame_equal(signals["abc"], -evaluate_alpha(parse(ALPHAS[0]), ctx))
 
 
 def test_a_thin_pool_is_refused_rather_than_answered(stubbed, monkeypatch):
     """Tier 2 asks about a pool. Below a pool it would answer the Tier 1 question."""
-    one = pd.DataFrame({"alpha_hash": ["abc"], "expression": [ALPHAS[0]]})
+    one = pd.DataFrame({"alpha_hash": ["abc"], "expression": [ALPHAS[0]], "orientation": [1.0]})
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: one)
     full = make_context(seed=4, n_dates=1400)
     with pytest.raises(ValueError, match="judges a pool"):
@@ -108,6 +144,7 @@ def test_a_broken_stored_expression_does_not_stop_the_run(stubbed, monkeypatch, 
         {
             "alpha_hash": ["good1", "broken", "good2", "good3"],
             "expression": [ALPHAS[0], "ts_mean(close", ALPHAS[1], ALPHAS[2]],
+            "orientation": 1.0,
         }
     )
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)

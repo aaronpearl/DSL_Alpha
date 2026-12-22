@@ -22,7 +22,7 @@ from conftest import scoring_for
 from backtesting import PortfolioConfig, run_backtest
 from backtesting.returns import forward_returns
 from dsl import evaluate_alpha, parse
-from ensemble import fit_ensemble, forecast
+from ensemble import default_model, walk_forward_forecast
 from search import evolve
 from validation import score
 
@@ -62,13 +62,9 @@ def test_the_pipeline_runs_end_to_end(panel):
     assert isinstance(report.summary(), str)
 
     # 4. The ensemble combines them into one forecast.
-    combined = fit_ensemble(signals, validation, compute_importances=False)
-    # A subset, not necessarily all of them: an alpha whose lookback exceeds the
-    # segment has no values here and is dropped rather than handed to the booster.
-    assert combined.alpha_names, "at least one alpha must survive"
-    assert set(combined.alpha_names) <= set(signals)
-    predicted = forecast(combined, {n: signals[n] for n in combined.alpha_names}, validation)
+    predicted, fits = walk_forward_forecast(signals, validation, default_model, min_train=100)
     assert predicted.shape == (len(validation.index), len(validation.columns))
+    assert predicted.loc[fits["first_prediction"].iloc[0] :].notna().any(axis=1).all()
 
     # 5. The forecast is tradeable and the backtest returns a usable result.
     backtest = run_backtest(
@@ -93,8 +89,8 @@ def test_the_ensemble_forecast_obeys_the_root_contract(panel):
         text: evaluate_alpha(parse(text), validation)
         for text in ("cs_rank(ts_returns(close, 5))", "cs_rank(ts_mean(yz_var, 20))")
     }
-    combined = fit_ensemble(signals, validation, compute_importances=False)
-    predicted = forecast(combined, signals, validation)
+    predicted, _ = walk_forward_forecast(signals, validation, default_model, min_train=100)
+    assert predicted.notna().any(axis=None)
 
     for label in pd.unique(validation.sectors.to_numpy().ravel()):
         if pd.isna(label):

@@ -34,6 +34,7 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+from scipy.stats import rankdata
 
 from backtesting.metrics import deflated_sharpe_ratio, newey_west_tstat, sharpe
 
@@ -160,9 +161,13 @@ def probability_of_backtest_overfitting(
             continue
 
         best = int(np.nanargmax(in_sample))
-        # Where the in-sample winner ranks out of sample, as a fraction of the field.
-        ranks = np.argsort(np.argsort(out_sample))
-        rank = float(ranks[best]) / max(n_configs - 1, 1)
+        field = out_sample[np.isfinite(out_sample)]
+        if not np.isfinite(out_sample[best]) or field.size < 2:
+            continue
+        # Where the in-sample winner ranks out of sample among the configurations that
+        # have a score there, as a fraction of the field. Ties share their average rank.
+        below = rankdata(field)[np.isfinite(out_sample)[:best].sum()] - 1.0
+        rank = float(below) / (field.size - 1)
         # The logit of that relative rank. PBO is the share of paths where the winner
         # landed in the bottom half, i.e. where the logit is non-positive.
         rank = min(max(rank, 1e-6), 1 - 1e-6)
@@ -202,7 +207,8 @@ def assess_strategy(
     """Tier 2 on the net-of-cost return stream of the combined forecast.
 
     `net_returns` is after costs. Computing any of this on gross returns answers a
-    question about a strategy nobody can trade.
+    question about a strategy nobody can trade. A statistic that cannot be computed
+    rejects: a test that was not taken was not passed.
     """
     t = thresholds or Tier2Thresholds()
     verdict = StrategyVerdict(n_configurations=n_configurations)
@@ -224,19 +230,31 @@ def assess_strategy(
         kurtosis=float(cast(Any, net.kurtosis())) + 3.0,
         trial_sr_std=trial_sr_std,
     )
-    if not np.isfinite(verdict.deflated_sharpe) or verdict.deflated_sharpe < t.min_deflated_sharpe:
+    verdict.tstat = newey_west_tstat(net, lags=5)
+    for name, value in (
+        ("net Sharpe", verdict.net_sharpe),
+        ("deflated Sharpe", verdict.deflated_sharpe),
+        ("t-statistic", verdict.tstat),
+    ):
+        if not np.isfinite(value):
+            verdict.rejected_by = f"missing statistic: {name}"
+            return verdict
+
+    if verdict.deflated_sharpe < t.min_deflated_sharpe:
         verdict.rejected_by = "fails multiple-testing correction"
         return verdict
 
     if configuration_returns is not None:
         verdict.pbo, verdict.n_paths = probability_of_backtest_overfitting(configuration_returns)
-        if np.isfinite(verdict.pbo) and verdict.pbo > t.max_pbo:
-            verdict.rejected_by = "probability of backtest overfitting"
-            verdict.notes = f"PBO {verdict.pbo:.2f} over {verdict.n_paths} paths"
-            return verdict
+    if not np.isfinite(verdict.pbo) or verdict.n_paths == 0:
+        verdict.rejected_by = "missing statistic: probability of backtest overfitting"
+        return verdict
+    if verdict.pbo > t.max_pbo:
+        verdict.rejected_by = "probability of backtest overfitting"
+        verdict.notes = f"PBO {verdict.pbo:.2f} over {verdict.n_paths} paths"
+        return verdict
 
-    verdict.tstat = newey_west_tstat(net, lags=5)
-    if t.require_hlz and abs(verdict.tstat) < t.min_tstat:
+    if t.require_hlz and verdict.tstat < t.min_tstat:
         verdict.rejected_by = "below the Harvey-Liu-Zhu hurdle"
         verdict.notes = f"t = {verdict.tstat:+.2f}, needs {t.min_tstat:+.2f}"
         return verdict

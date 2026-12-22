@@ -259,6 +259,7 @@ def test_accepted_alphas_are_retrievable(conn):
             accepted=True,
             oos_icir=0.06,
             deflated_sharpe=0.97,
+            orientation=-1.0,
         ),
         snapshot,
         n_trials=1200,
@@ -278,6 +279,7 @@ def test_accepted_alphas_are_retrievable(conn):
     assert len(out) == 1
     assert out.iloc[0]["expression"] == "cs_rank(ts_returns(close, 5))"
     assert out.iloc[0]["n_trials"] == 1200
+    assert out.iloc[0]["orientation"] == -1.0, "the strategy test has to know which way to trade"
 
 
 def test_nan_metrics_are_stored_as_null(conn):

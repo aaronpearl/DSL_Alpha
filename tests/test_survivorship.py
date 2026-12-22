@@ -151,16 +151,6 @@ def test_an_unthreaded_caller_shows_unspecified_rather_than_nothing():
     assert "universe:   unspecified" in BacktestResult().report()
 
 
-def test_the_tier_two_command_threads_the_provenance():
-    """The orchestration layer supplies it; `backtesting` stays dependency-free."""
-    import inspect
-
-    from research import strategy
-
-    source = inspect.getsource(strategy.assess)
-    assert "universe_provenance=UNIVERSE_PROVENANCE" in source
-
-
 @pytest.mark.parametrize("field", ["Wikipedia", START_FLOOR, "delisting returns"])
 def test_the_provenance_string_names_what_matters(field):
     assert field in UNIVERSE_PROVENANCE

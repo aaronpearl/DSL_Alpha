@@ -503,7 +503,7 @@ def record_verdict(
 def accepted_alphas(conn: Connection, snapshot_id: int | None = None) -> pd.DataFrame:
     """Every alpha the pipeline has accepted, most recent first."""
     sql = """
-        SELECT a.alpha_hash, a.expression, a.complexity, a.lookback,
+        SELECT a.alpha_hash, a.expression, a.complexity, a.lookback, v.orientation,
                v.oos_icir, v.deflated_sharpe, v.permutation_p, v.alpha_tstat,
                v.factor_r2, v.dominant_factor, v.n_trials, v.created_at
         FROM verdict v JOIN alpha a USING (alpha_hash)
