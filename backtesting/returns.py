@@ -3,8 +3,8 @@
 This module is the leakage firewall. Forward returns are owned here and never appear
 in the DSL's feature namespace, so no expression can reference its own target.
 
-BLUEPRINT's timing contract: a signal is computed from data through the close of day
-*t*, the position is entered at the close of *t+1*, and the return runs from there. So
+The timing contract (`docs/CONFORMANCE.md` M6): a signal is computed from data through the
+close of day *t*, the position is entered at the close of *t+1*, and the return runs from there. So
 the return aligned to a signal on date *t* over horizon *h* is::
 
     fwd_h[t] = close[t + 1 + h] / close[t + 1] - 1
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-#: Sessions between observing the signal and being positioned. See BLUEPRINT.
+#: Sessions between observing the signal and being positioned. See `docs/CONFORMANCE.md` M6.
 EXECUTION_GAP = 1
 
 

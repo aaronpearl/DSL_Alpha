@@ -1,6 +1,6 @@
 """W15 — measure one row of the scaling curve, on the hardware being paid for.
 
-Every cost figure in `docs/BLUEPRINT.md` descends from a per-candidate scoring time and an
+Every campaign cost figure descends from a per-candidate scoring time and an
 assumed parallel efficiency, and until this ran neither had been observed on a rented
 machine. This produces both.
 

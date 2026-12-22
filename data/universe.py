@@ -235,7 +235,7 @@ def build_sector_table(
     sector silently breaks the sector-neutrality invariant for that name.
 
     Sectors carry `valid_from`/`valid_to` so the schema is time-varying from the
-    outset, but automatically-resolved rows span all of history — see BLUEPRINT.md
+    outset, but automatically-resolved rows span all of history — see `docs/spec/data.md`
     on the 2018 Communication Services discontinuity.
     """
     manual = _load_manual() if manual is None else manual

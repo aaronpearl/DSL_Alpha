@@ -1,6 +1,6 @@
 """Can the system actually produce each operator, end to end?
 
-CONFORMANCE.md §4. This is the test the repository keeps needing and keeps not having.
+CONFORMANCE.md §6. This is the test the repository keeps needing and keeps not having.
 
 A unit test asks *does this operator compute the right answer*. It passes for an operator
 that no expression can ever contain. Five operators — `trade_when`, `xor`, `and`, `or`,

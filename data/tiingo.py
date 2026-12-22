@@ -2,7 +2,7 @@
 
 The store holds exactly what the API returned, one parquet file per symbol. Raw OHLCV
 plus `divCash` and `splitFactor` are the source of truth; vendor `adjClose` is kept for
-cross-checking our own adjustment but is never the input to it. See BLUEPRINT: a
+cross-checking our own adjustment but is never the input to it. See `docs/spec/data.md`: a
 back-adjusted price at date *t* embeds corporate actions that had not happened at *t*,
 so any operator over price levels built on it is not point-in-time.
 

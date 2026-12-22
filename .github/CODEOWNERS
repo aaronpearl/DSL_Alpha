@@ -2,4 +2,5 @@
 *       @aaronpearl
 
 # Settled architecture decisions — review these especially carefully.
-/docs/BLUEPRINT.md    @aaronpearl
+/docs/CONFORMANCE.md  @aaronpearl
+/docs/DECISIONS.md    @aaronpearl

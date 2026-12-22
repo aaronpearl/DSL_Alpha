@@ -177,7 +177,7 @@ ALLOWED = {
     # `ensemble`, `backtesting`, `validation` added 2026-08-16: Tier 2 is a statement
     # about the combined net forecast, so composing it touches all three. No package
     # could, which is why the pipeline's final stage sat unwired while every component of
-    # it existed. See the 2026-08-16 amendment in CONFORMANCE.md section 3.
+    # it existed.
     "research": {
         "backtesting",
         "data",

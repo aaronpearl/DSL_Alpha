@@ -39,3 +39,6 @@ id_rsa*
 # belong to a machine rather than to the repository. They are copied off deliberately, not
 # committed.
 logs/
+
+# Files from MASTER_PLAN.md section 9 waiting to be installed. Deleted when RS-01 is done.
+.overhaul/
