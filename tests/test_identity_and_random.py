@@ -122,6 +122,15 @@ def test_no_expression_is_scored_twice(panel):
     assert len(texts) == len(set(texts))
 
 
+def test_a_rejected_formula_is_never_among_the_best():
+    """What is kept is stored, and a formula nobody could score has no direction to trade."""
+    ctx = make_context(seed=0, n_dates=300)
+    result = random_search(ctx, scoring_for(ctx), budget=40, seed=0, keep_best=60)
+    assert result.rejected > 0, "the draw rejected nothing, so this shows nothing"
+    assert result.best and all(i.fitness.viable for i in result.best)
+    assert len(result.best) + result.rejected == result.trials == 40
+
+
 def test_random_search_is_deterministic_under_a_seed(panel):
     ctx, fwd = panel
     a = random_search(ctx, scoring_for(ctx), budget=80, seed=5)
@@ -141,7 +150,7 @@ def test_it_finds_something_viable(panel):
     """A control that never produces a viable candidate cannot be a baseline."""
     ctx, fwd = panel
     result = random_search(ctx, scoring_for(ctx), budget=200, seed=2)
-    assert result.viable > 0
+    assert result.best
     assert np.isfinite(result.best[0].value)
 
 

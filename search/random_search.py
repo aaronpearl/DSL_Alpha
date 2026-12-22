@@ -58,10 +58,6 @@ class RandomSearchResult:
     def cache_size(self) -> int:
         return len(self.cache)
 
-    @property
-    def viable(self) -> int:
-        return sum(1 for i in self.best if i.fitness.viable)
-
 
 def random_search(
     ctx: Context,
@@ -122,7 +118,9 @@ def random_search(
             if fitness.rejected:
                 rejected += 1
             cache[canonical(expr)] = fitness
-            scored.append(Individual(expr, fitness))
+            # What is kept is stored, and a formula with no score has no direction.
+            if fitness.viable:
+                scored.append(Individual(expr, fitness))
 
         scored.sort(key=lambda i: i.value, reverse=True)
         del scored[keep_best:]
@@ -131,7 +129,7 @@ def random_search(
                 {
                     "trials": len(seen),
                     "best": scored[0].value if scored else float("nan"),
-                    "viable": sum(1 for i in scored if i.fitness.viable),
+                    "viable": len(scored),
                 }
             )
 
