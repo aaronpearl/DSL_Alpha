@@ -236,7 +236,7 @@ def test_intervals_are_missing_when_the_series_is_too_short():
 
 
 def test_walk_forward_folds_are_ordered_and_disjoint(close, noise_signal):
-    result = walk_forward(noise_signal, forward_returns(close, 5), n_folds=3, min_train=100)
+    result = walk_forward(noise_signal, forward_returns(close, 5), 5, n_folds=3, min_train=100)
     folds = result.folds
     assert len(folds) == 3
     assert (folds["test_start"].diff().dropna() > pd.Timedelta(0)).all()
@@ -244,35 +244,40 @@ def test_walk_forward_folds_are_ordered_and_disjoint(close, noise_signal):
 
 
 def test_walk_forward_retains_a_real_signal_out_of_sample(close):
-    result = walk_forward(oracle_signal(close), forward_returns(close, 5), n_folds=3, min_train=100)
+    result = walk_forward(
+        oracle_signal(close), forward_returns(close, 5), 5, n_folds=3, min_train=100
+    )
     assert result.mean_oos_ic > 0.9
     assert result.oos_hit_rate == 1.0
     assert result.decay_ratio == pytest.approx(1.0, abs=0.1)
 
 
 def test_walk_forward_does_not_retain_noise(close, noise_signal):
-    result = walk_forward(noise_signal, forward_returns(close, 5), n_folds=4, min_train=100)
+    result = walk_forward(noise_signal, forward_returns(close, 5), 5, n_folds=4, min_train=100)
     assert abs(result.mean_oos_ic) < 0.05
 
 
-def test_the_earlier_part_of_a_fold_knows_nothing_of_the_later_one(close):
-    """Its last label must be known before the test block opens."""
+@pytest.mark.parametrize("horizon", [1, 5, 10])
+def test_the_earlier_part_of_a_fold_knows_nothing_of_the_later_one(close, horizon):
+    """Its last label is known on the session before the test block opens: no later, or it
+    leaks, and no earlier, or a session is wasted."""
     signal = close.pct_change(5)
 
     def folds(prices):
-        labels = forward_returns(prices, 5)
-        return walk_forward(signal, labels, n_folds=3, min_train=100, horizon=5).folds
+        labels = forward_returns(prices, horizon)
+        return walk_forward(signal, labels, horizon, n_folds=3, min_train=100).folds
 
     before = folds(close)
     for k, start in before["test_start"].items():
         changed = close.copy()
         changed.loc[start:] *= np.linspace(0.5, 2.0, close.shape[1])
-        after = folds(changed)
-        assert after.loc[k, "is_mean_ic"] == before.loc[k, "is_mean_ic"]
+        assert folds(changed).loc[k, "is_mean_ic"] == before.loc[k, "is_mean_ic"]
+        known = close.index.get_loc(before.loc[k, "train_end"]) + 1 + horizon
+        assert known == close.index.get_loc(start) - 1
 
 
 def test_walk_forward_needs_enough_history(close, noise_signal):
-    result = walk_forward(noise_signal, forward_returns(close, 5), n_folds=5, min_train=10_000)
+    result = walk_forward(noise_signal, forward_returns(close, 5), 5, n_folds=5, min_train=10_000)
     assert len(result.folds) == 0
 
 

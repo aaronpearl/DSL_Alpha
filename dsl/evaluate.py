@@ -50,8 +50,9 @@ def coverage(signal: pd.DataFrame, ctx: Context) -> float:
     """
     known = np.logical_or.reduce(ctx.sector_mask_arrays)
     eligible = (known & ctx.panels["close"].notna().to_numpy())[ctx.warmup :]
-    covered = signal.notna().to_numpy()[ctx.warmup :]
-    return float(covered[eligible].mean()) if eligible.any() else 0.0
+    if not eligible.any():
+        raise EvaluationError("no session has a stock with a price and a sector")
+    return float(signal.notna().to_numpy()[ctx.warmup :][eligible].mean())
 
 
 def evaluate_alpha(expr: Expr, ctx: Context) -> pd.DataFrame:

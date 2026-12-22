@@ -630,6 +630,38 @@ def test_validation_checks_the_schema_and_never_changes_it(conn, monkeypatch):
     assert store.schema_version(conn) == current
 
 
+def test_a_database_that_was_never_set_up_says_what_to_run(conn):
+    from library import require_current_schema
+
+    conn.execute("CREATE SCHEMA never_set_up")
+    conn.execute("SET LOCAL search_path TO never_set_up")
+    try:
+        with pytest.raises(LibraryError, match="version 0.*run `python -m library migrate`"):
+            require_current_schema(conn)
+    finally:
+        conn.rollback()
+
+
+@pytest.mark.parametrize("stored", ["NULL", "'NaN'", "0"])
+def test_a_stored_alpha_with_no_direction_stops_the_run_by_name(conn, stored):
+    from library.validate import validate_library
+
+    ctx = _corr_context(n_dates=900)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3), ("ts_returns(close, 5)", 0.2)], trials=9)
+    conn.execute(f"UPDATE search_result SET ic_mean = {stored} WHERE fitness < 0.25")
+    conn.commit()
+    with pytest.raises(ValueError, match=r"no direction from training for: ts_returns\(close, 5\)"):
+        validate_library(
+            conn,
+            ctx,
+            pd.Timestamp("2024-01-02"),
+            factors=_factor_frame(ctx.index),
+            show_progress=False,
+        )
+    for table in ("verdict", "evaluation"):
+        assert conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"] == 0
+
+
 def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
     """Through the database and back, against the same alphas judged in memory."""
     from library.show import one_alpha
@@ -744,10 +776,8 @@ def test_trials_charged_are_search_trials_not_stored_alphas(conn):
 
 
 def test_orientation_and_selection_come_from_the_same_run(conn):
-    """`ic_mean` is signed. Taking max fitness and mean IC let them disagree, and an
-    alpha scoring +0.04 and -0.04 across two runs averaged to exactly zero — at which
-    point `validate` falls through to out-of-sample orientation and the closed leak
-    reopens for the alphas whose sign was least stable."""
+    """`ic_mean` is signed, so its average over runs that disagree is a direction nobody
+    measured: +0.04 and -0.04 would average to none at all."""
     from library.validate import candidates
 
     ctx = _corr_context(n_dates=300)

@@ -39,12 +39,12 @@ class WalkForwardResult:
 def walk_forward(
     signal: pd.DataFrame,
     fwd: pd.DataFrame,
+    horizon: int,
     n_folds: int = 5,
     min_train: int = 252,
     expanding: bool = True,
     min_names: int = 20,
     sectors: pd.DataFrame | None = None,
-    horizon: int = 1,
 ) -> WalkForwardResult:
     """Temporal forward stability: does the edge hold in successive later blocks?
 

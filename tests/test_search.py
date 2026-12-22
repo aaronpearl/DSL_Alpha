@@ -14,7 +14,7 @@ import pytest
 from conftest import scoring_for
 
 from backtesting.returns import forward_returns
-from dsl import Context, Type, canonical, parse
+from dsl import Context, EvaluationError, Type, canonical, parse
 from search import (
     Fitness,
     FitnessCache,
@@ -1554,3 +1554,9 @@ def test_history_before_a_segment_is_not_part_of_its_coverage():
     result = evaluate_fitness(parse("cs_rank(volume)"), later, scoring_for(later))
     assert later.warmup > 0
     assert result.coverage == pytest.approx(1.0)
+
+
+def test_a_panel_with_no_known_sector_is_an_error_not_a_thin_formula(ctx):
+    nowhere = Context(ctx.panels, ctx.market, ctx.sectors.where(ctx.sectors.isna()))
+    with pytest.raises(EvaluationError, match="no session has a stock with a price"):
+        evaluate_fitness(parse("cs_rank(volume)"), nowhere, scoring_for(nowhere))

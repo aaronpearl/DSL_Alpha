@@ -295,6 +295,7 @@ def main() -> None:
     args = parser.parse_args()
 
     conn = connect()
+    require_current_schema(conn)  # before minutes of loading
     print("loading panels...", flush=True)
     path = latest_snapshot()
     timing: dict[str, Any] = {}

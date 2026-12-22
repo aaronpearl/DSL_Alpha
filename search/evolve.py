@@ -100,12 +100,10 @@ def split_context(
     Each fraction is the share of the whole panel taken by that segment; the final
     segment takes whatever remains. The default gives training and validation.
 
-    Segments are contiguous and ordered, so no later data can leak into an earlier one
-    — but contiguity alone is not enough. A 5-day forward label computed on the last
-    training date is made of prices from the first days of validation, so the search
-    can see, through its own target, data it is supposed to be blind to. `purge` drops
-    that many dates from the end of every segment but the last. It must be at least the
-    label horizon; leaving it at 0 reproduces the old, leaky behaviour.
+    `purge` drops that many dates from the end of every segment but the last. Labels must
+    be built from the cut segment, as `build_scoring` does: its last ones are then empty
+    instead of made of the next segment's prices. Labels cut from the full panel would
+    need the wait to trade added to the horizon here.
     """
     fractions = fractions or (TRAIN_FRACTION,)
     if any(f <= 0 for f in fractions) or sum(fractions) >= 1:

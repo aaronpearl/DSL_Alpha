@@ -141,6 +141,10 @@ def create_schema(conn: Connection) -> None:
 
 
 def schema_version(conn: Connection) -> int:
+    """The last migration applied, or 0 for a database that was never set up."""
+    table = conn.execute("SELECT to_regclass('schema_migration') AS found").fetchone()
+    if table is None or table["found"] is None:
+        return 0
     row = conn.execute(
         "SELECT coalesce(max(version), 0) AS version FROM schema_migration"
     ).fetchone()

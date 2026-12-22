@@ -241,7 +241,10 @@ def build_library(
     signs = [float(ic) if ic is not None and np.isfinite(ic) else 0.0 for ic in in_sample_ic]
     undirected = [canonical(e) for e, sign in zip(candidates, signs, strict=True) if sign == 0]
     if undirected:
-        raise ValueError(f"no direction from training for: {'; '.join(undirected)}")
+        raise ValueError(
+            f"no direction from training for: {'; '.join(undirected)}. "
+            "The mean IC stored with it is missing or zero"
+        )
 
     thresholds = thresholds or Thresholds()
     for expr, sign in zip(candidates, signs, strict=True):
