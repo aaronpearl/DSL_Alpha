@@ -356,6 +356,18 @@ Before deleting, check whether `benchmarks/` or `research/` imports anything fro
 - `factor_residual_series` fits its betas on the whole training window. That is acceptable for ranking inside training. Say so in one line and never reuse it for a claim.
 - Coverage in `evaluate_fitness` averages over all 857 columns, though about 500 names are live on any day, so the best possible value is about 0.51. Measure it against eligible stock-days. Then recount the 231 "thin coverage" rejections of the saved run.
 
+### EV-08
+
+**Pick signals on earlier days than the strategy is judged on.** Added 2026-12-22, approved by the owner.
+
+*Problem.* `library validate` admits alphas on the validation segment, and `research strategy` judges the combined book on later sessions of that same segment. Each forecast is honest; the choice of alphas is not. **Measured** in the EV-04 review, picking the best 20 of 800 noise alphas on those days, six times: the model's book was still refused every time, and the equal-weight book, which D5 makes the primary test, would have passed every time.
+
+*Change.* Cut the development period into three: search, admission, judgement, with a purge of 6 sessions and an embargo at each cut. `library validate` reads the second and `research strategy` scores the third. The strategy test refuses an alpha admitted on a session it is about to judge.
+
+*Decide first.* The share of each period. More for admission finds weaker signals; more for judgement makes the final test able to pass a weaker book. Report how strong a planted edge must be to pass under two or three splits, then the owner picks.
+
+*Proof.* The 800-noise trial on six seeds: refused for equal weight and for the model. The planted edge of EV-04 is still accepted.
+
 ### GATE-A
 
 **Can the instrument tell signal from noise?** All must hold, in one run, recorded:
