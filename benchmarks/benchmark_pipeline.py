@@ -21,11 +21,12 @@ import numpy as np
 import pandas as pd
 
 from backtesting import PortfolioConfig, run_backtest
+from backtesting.metrics import rank_ic_within_sector
 from backtesting.returns import forward_returns
 from dsl import Context, evaluate_alpha, parse
 from search.fitness import evaluate_fitness
 from search.scoring import build_scoring
-from validation.resampling import permutation_test
+from validation.significance import significance
 
 
 @dataclass(frozen=True)
@@ -92,8 +93,8 @@ def run(quick: bool = False, snapshot: Path | None = None) -> dict[str, Any]:
         return sum(score.value if score.viable else -1.0 for score in scores)
 
     def validation_resampling() -> float:
-        result = permutation_test(signal, fwd, n_iter=5 if quick else 30, seed=11)
-        return result.p_value
+        ic = rank_ic_within_sector(signal, fwd, ctx.sectors, min_names=4)
+        return sum(high - low for low, high in significance(ic, 5).intervals.values())
 
     def portfolio_backtest() -> float:
         result = run_backtest(

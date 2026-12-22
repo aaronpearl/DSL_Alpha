@@ -20,8 +20,7 @@ from search import split_context
 from search.evolve import TRAIN_FRACTION
 from search.fitness import evaluate_fitness, factor_residual_series
 from validation.attribution import attribute
-from validation.gates import gate_attribution, gate_orientation
-from validation.pipeline import validate
+from validation.pipeline import Thresholds, build_library
 
 T, N, S = 1500, 120, 6
 DATES = pd.DatetimeIndex(list(pd.bdate_range("2018-01-01", periods=T)))
@@ -113,15 +112,15 @@ def test_the_search_pays_nothing_for_a_factor_clone(monkeypatch, tmp_path, world
     assert abs(result.residual_sharpe) < 0.5 * abs(raw)
 
 
-def attributed(ctx, factors):
-    verdict, _ = validate(
-        CLONE,
+def attributed(ctx, factors, formula=CLONE, **thresholds):
+    (verdict,) = build_library(
+        [formula],
         ctx,
         factors,
         n_trials=1,
-        in_sample_ic=0.01,
-        gates=(gate_orientation, gate_attribution),
-    )
+        in_sample_ic=[0.01],
+        thresholds=Thresholds(**thresholds),
+    ).verdicts
     assert verdict.attribution is not None
     return verdict
 
@@ -136,14 +135,12 @@ def test_the_gate_explains_a_factor_clone(world):
     assert misaligned < 0.1
 
 
-def test_the_whole_gate_sequence_rejects_a_factor_clone_because_of_the_factors(world):
-    """In the order `library validate` runs them, on a segment with its warm-up history."""
+def test_a_factor_clone_is_significant_and_rejected_because_of_the_factors(world):
+    """On a segment with its warm-up history, as `library validate` runs it."""
     ctx, factors = world
     validation = split_context(ctx)[1]
     assert validation.warmup > 0
-    verdict, _ = validate(
-        CLONE, validation, factors, n_trials=1, in_sample_ic=0.01, permutations=50
-    )
+    verdict = attributed(validation, factors)
     print(f"fold agreement {verdict.walk_forward_agreement:.2f}, stopped by: {verdict.rejected_by}")
     assert verdict.walk_forward_agreement == 1.0, "the edge has the same sign in every fold"
     assert verdict.rejected_by == "explained by known factors"
@@ -174,14 +171,8 @@ def test_a_formula_that_is_rarely_live_gets_a_named_rejection_not_a_crash(world)
     vix = pd.Series(20.0, index=DATES)
     vix.iloc[T - 60 : T - 20] = 40.0
     rare = Context(panels=ctx.panels, market={"vix": vix}, sectors=ctx.sectors)
-    verdict, _ = validate(
-        parse("where(gt(vix, 30), volume, div(volume, sub(volume, volume)))"),
-        rare,
-        factors.iloc[: T - 40],
-        n_trials=1,
-        in_sample_ic=0.01,
-        gates=(gate_orientation, gate_attribution),
-    )
+    formula = parse("where(gt(vix, 30), volume, div(volume, sub(volume, volume)))")
+    verdict = attributed(rare, factors.iloc[: T - 40], formula, min_oos_dates=20)
     print(f"{verdict.rejected_by}: {verdict.notes}")
     assert verdict.rejected_by == "too few sessions to attribute"
     assert verdict.attribution.n_obs < 30

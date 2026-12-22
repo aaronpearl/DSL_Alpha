@@ -81,9 +81,7 @@ def test_an_empty_secret_file_is_refused(tmp_path, monkeypatch):
 def test_the_dsn_is_resolved_when_asked_not_when_imported(monkeypatch):
     """`DEFAULT_DSN` was bound at import, so setting the variable later did nothing.
 
-    The module still *looked* configurable. This is the same defect that hid in
-    `load_calibrations`, where a path bound as a default argument meant redirecting it
-    silently had no effect.
+    The module still *looked* configurable.
     """
     monkeypatch.setenv("DSL_ALPHA_DSN", "postgresql:///set_after_import")
     assert default_dsn() == "postgresql:///set_after_import"

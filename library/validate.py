@@ -1,21 +1,14 @@
-"""Running the stored library through the acceptance gauntlet.
+"""Judging the stored library on the validation segment, which the search never loads.
 
 The search is deliberately permissive: it optimises in-sample fitness on the training
-segment and writes whatever it finds. Nothing it stores has been tested. This judges each
-stored alpha on the validation segment, which the search never loads.
+segment and writes whatever it finds. Nothing it stores has been tested.
 
-Measured on the first real library, in-sample ICIR of 0.145 became 0.042 out of sample:
-**71% of the apparent edge was fitted noise**, and four of the top forty reversed sign.
-That is the number this command exists to charge candidates against.
+The alphas of one run are judged as a set, because how many were tried decides how
+surprising the best of them is. Judging the same alphas in smaller runs is easier to pass
+and means less. Each run also spends a little of the segment's independence.
 
-This command is meant to be re-run: after a search, after adding a gate. Each run spends
-a little of the segment's independence.
-
-Order
------
-Candidates are offered best-first, because the redundancy gate judges each against those
-already accepted. Offered the other way round, a weak alpha would be accepted first and
-would then reject the stronger one that restates it.
+Candidates are offered best-first, so the similarity stored with each accepted alpha is to
+the stronger ones before it.
 """
 
 from __future__ import annotations
@@ -33,7 +26,7 @@ from data.factors import fetch_factors
 from dsl import Context, Expr, evaluate_alpha, parse
 from search.evolve import split_context
 from validation.attribution import segment_factors
-from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, Verdict, build_library
+from validation.pipeline import Thresholds, Verdict, build_library
 from validation.redundancy import PCAReport, effective_trials, pca_report
 
 from .progress import Progress, _duration
@@ -163,7 +156,6 @@ def validate_library(
     limit: int = 300,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
-    permutations: int = DEFAULT_PERMUTATIONS,
     factors: pd.DataFrame | None = None,
     show_progress: bool = True,
     timing: dict[str, Any] | None = None,
@@ -185,8 +177,8 @@ def validate_library(
         return pd.DataFrame()
 
     snapshot = record_snapshot(conn, full.panels, as_of)
-    # Before the first candidate, because verdicts are committed one at a time. Injectable
-    # so the suite never reaches the network.
+    # Before the first candidate, so that a bad file stops the run while it is cheap.
+    # Injectable so the suite never reaches the network.
     thresholds = thresholds or Thresholds()
     factors = fetch_factors() if factors is None else factors
     _, lost, sessions = segment_factors(factors, oos, thresholds.min_oos_dates)
@@ -235,18 +227,9 @@ def validate_library(
 
     rows: list[dict[str, Any]] = []
     bar = Progress(len(parsed), label="validating") if show_progress else None
-    accepted_count = 0
 
-    def persist(verdict: Verdict, signal: pd.DataFrame | None) -> None:
-        """Record each decision as it is made, rather than after the whole run."""
-        nonlocal accepted_count
-        position = len(rows) + 1
-        row = keep[position - 1]
-        if verdict.accepted:
-            accepted_count += 1
-        if bar:
-            bar.update(position, f"accepted {accepted_count}")
-
+    def persist(verdict: Verdict) -> None:
+        row = keep[len(rows)]
         try:
             record_verdict(
                 conn,
@@ -266,7 +249,7 @@ def validate_library(
                     name,
                     horizon,
                     ctx.index,
-                    _metrics(parsed[position - 1], ctx, horizon),
+                    _metrics(parsed[len(rows)], ctx, horizon),
                     commit=False,
                 )
             conn.commit()
@@ -287,16 +270,16 @@ def validate_library(
         n_trials=max(int(round(charged)), 1),
         horizon=horizon,
         thresholds=thresholds,
-        permutations=permutations,
         population=None,
         in_sample_ic=signs,
         trial_sr_std=trial_sr_std,
+        on_measured=bar.update if bar else None,
         on_verdict=persist,
     )
     elapsed = perf_counter() - started
 
     if bar:
-        bar.close(f"accepted {accepted_count}")
+        bar.close(f"accepted {len(result.accepted)}")
     if timing is not None:
         timing.update(
             {
@@ -314,11 +297,10 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(
         prog="python -m library validate",
-        description="Run stored alphas through the out-of-sample acceptance gates.",
+        description="Judge stored alphas on the validation segment, as one set.",
     )
     parser.add_argument("--limit", type=int, default=300, help="how many alphas to validate")
     parser.add_argument("--horizon", type=int, default=5)
-    parser.add_argument("--permutations", type=int, default=DEFAULT_PERMUTATIONS)
     parser.add_argument("--quiet", action="store_true", help="no progress bar")
     args = parser.parse_args()
 
@@ -332,7 +314,6 @@ def main() -> None:
         pd.Timestamp(path.name),
         limit=args.limit,
         horizon=args.horizon,
-        permutations=args.permutations,
         show_progress=not args.quiet,
         timing=timing,
     )
@@ -346,7 +327,10 @@ def main() -> None:
     pd.set_option("display.float_format", lambda v: f"{v:+.4f}")
     passed = report[report.accepted]
     print(f"\nvalidated {len(report)} alphas on the validation segment")
-    print(f"accepted {len(passed)}\n")
+    print(
+        f"accepted {len(passed)}; at most a tenth of those with a significant IC should be "
+        f"luck. {int(passed.strict.sum())} also pass the stricter rule\n"
+    )
     if not passed.empty:
         print(passed.drop(columns=["accepted", "rejected_by"]).to_string(index=False))
     print("\nwhere the rest stopped:")
@@ -358,8 +342,7 @@ def main() -> None:
             f"\nwhere the time went: {_duration(timing['seconds'])} total, "
             f"{timing['seconds_per_candidate']:.2f}s per candidate"
         )
-        # Only gates that ran appear. A gate absent from this table was never reached,
-        # which is a different statement from having cost nothing.
+        # Only checks that ran appear.
         shown = gates.copy()
         shown["share"] = shown["share"].map(lambda v: f"{v:.0%}")
         print(shown.to_string(float_format=lambda v: f"{v:.3f}"))

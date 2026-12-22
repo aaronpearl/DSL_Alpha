@@ -5,11 +5,10 @@ from data.factors import FactorError, factors_on_realization, fetch_factors
 
 from .attribution import Attribution, attribute, kalman_betas
 from .attribution_report import redundancy_attribution, summarise
-from .calibration import calibrate, shuffled_return_null
 from .ledger import GateLedger, GateOutcome, GateStatus, funnel
 from .monotone import MonotonicityReport, assess_monotonicity
 from .perturbation import PerturbationReport, assess_perturbation
-from .pipeline import LibraryResult, Thresholds, Verdict, build_library, validate
+from .pipeline import LibraryResult, Thresholds, Verdict, build_library, measure
 from .redundancy import (
     PCAReport,
     RedundancyReport,
@@ -28,14 +27,8 @@ from .reference import (
     score_references,
 )
 from .report import AlphaReport, score
-from .resampling import (
-    BootstrapResult,
-    PermutationResult,
-    WalkForwardResult,
-    block_bootstrap_ic,
-    permutation_test,
-    walk_forward,
-)
+from .resampling import WalkForwardResult, walk_forward
+from .significance import Significance, discoveries, significance, stationary_bootstrap
 from .strategy import (
     StrategyVerdict,
     Tier2Thresholds,
@@ -64,16 +57,14 @@ __all__ = [
     "Reference",
     "score_controls",
     "score_references",
-    "calibrate",
-    "shuffled_return_null",
     "AlphaReport",
     "correlation_matrix",
     "score",
-    "BootstrapResult",
-    "PermutationResult",
+    "Significance",
     "WalkForwardResult",
-    "block_bootstrap_ic",
-    "permutation_test",
+    "discoveries",
+    "significance",
+    "stationary_bootstrap",
     "walk_forward",
     "Attribution",
     "FactorError",
@@ -90,7 +81,7 @@ __all__ = [
     "factors_on_realization",
     "fetch_factors",
     "kalman_betas",
+    "measure",
     "pca_report",
     "screen_correlation",
-    "validate",
 ]

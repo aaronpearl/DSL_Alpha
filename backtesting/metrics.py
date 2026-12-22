@@ -6,12 +6,8 @@ IC-to-IR relationship; Bailey and Lopez de Prado for the deflated Sharpe ratio.
 
 One statistical point shapes several choices here. Scoring a 5-day forward return on
 every date means consecutive observations share four days of return, so the IC series
-is strongly autocorrelated and a naive t-statistic is badly overstated. Newey-West
-standard errors are the conventional patch and are computed here, but they are known to
-understate the problem at longer horizons — the literature reports t-statistics still
-inflated by roughly 80% at a 60-day overlap. So the parametric t-statistic is reported
-as a diagnostic, and the significance call belongs to the permutation and bootstrap
-tests in `validation`, which assume nothing about the distribution.
+is strongly autocorrelated and a naive t-statistic is badly overstated. `ic_tstat` allows
+for that; how often it is wrong is measured in `tests/evidence/test_false_alarms.py`.
 """
 
 from __future__ import annotations
@@ -22,6 +18,10 @@ import numpy as np
 import pandas as pd
 
 TRADING_DAYS = 252
+
+#: Sessions of dependence the t-statistic of a daily IC allows for. Overlapping labels
+#: explain only the first few; a slow signal bets on the same names for weeks.
+SIGNIFICANCE_LAGS = 20
 
 
 # --------------------------------------------------------------------------
@@ -94,9 +94,7 @@ def rank_ic_within_sector(
     measured IC by roughly sqrt(1-f) = 0.75.
 
     Measured on real alphas, within-sector IC is 1.16x to 1.35x the whole-universe
-    figure — bracketing the predicted 1.33. The system had been reading about
-    three-quarters of the IC its alphas actually had, and every acceptance threshold was
-    calibrated against that depressed number.
+    figure — bracketing the predicted 1.33.
 
     There is a second, subtler part. The per-sector L1 scaling divides each sector by a
     different constant. That is monotone *within* a sector but not *across* them, so
@@ -142,10 +140,7 @@ def rank_ic_within_sector(
 
 
 def newey_west_tstat(series: pd.Series, lags: int) -> float:
-    """t-statistic for a non-zero mean, with a Newey-West HAC correction.
-
-    Reported as a diagnostic, not as the significance test — see the module docstring.
-    """
+    """t-statistic for a non-zero mean, with a Newey-West HAC correction."""
     x = series.dropna().to_numpy(dtype=float)
     n = len(x)
     if n < 3:
@@ -159,6 +154,11 @@ def newey_west_tstat(series: pd.Series, lags: int) -> float:
     if variance <= 0:
         return float("nan")
     return float(x.mean() / np.sqrt(variance / n))
+
+
+def ic_tstat(ic: pd.Series, horizon: int) -> float:
+    """The t-statistic of a mean daily IC. Labels longer than the usual lags set their own."""
+    return newey_west_tstat(ic, lags=max(SIGNIFICANCE_LAGS, horizon))
 
 
 def ic_summary(ic: pd.Series, horizon: int) -> dict[str, float]:
@@ -178,8 +178,7 @@ def ic_summary(ic: pd.Series, horizon: int) -> dict[str, float]:
         "icir": icir,
         # Rescaled to a year of independent observations at this horizon.
         "icir_ann": icir * np.sqrt(TRADING_DAYS / horizon) if np.isfinite(icir) else float("nan"),
-        # Overlap runs `horizon` sessions, so that is the minimum HAC lag.
-        "t_stat": newey_west_tstat(clean, lags=horizon),
+        "t_stat": ic_tstat(clean, horizon),
         "hit_rate": float((clean > 0).mean()),
         "n_dates": float(n),
     }

@@ -1,26 +1,12 @@
-"""The acceptance gates, one function each.
+"""What is checked about one candidate, and what is only written down.
 
-Split out of `pipeline.py` because Tier 1 and Tier 2 need *different orderings of the
-same checks*, and a hardcoded sequence inside one 150-line function cannot provide that.
-Each gate reads and writes a shared `Assessment` and returns a rejection reason or the
-empty string, so an ordering is data rather than control flow.
+Requirements come first and stop at the first failure: enough scored sessions, an IC that
+is a number, a direction that held. Everything after them is measured for each candidate
+that met them and rejects nothing here. Whether an IC is significant depends on how many
+others were tried, so that is decided for the whole set in `pipeline.build_library`.
 
-The ordering still matters and is still cheap-first: an alpha that fails on coverage
-should not cost a thousand permutations to find out. What changes is that the ordering is
-now a tuple a caller can choose.
-
-## Why two tiers
-
-Judging alphas one at a time when the value of a pool is collective is what produces a
-library of thousands and zero acceptances. Tier 1 asks *"is this noise?"* — a question
-about one alpha, answered permissively. Tier 2 asks *"would I trade this?"* — a question
-about the **combined, net-of-cost ensemble**, answered strictly, where the trial count is
-small, the effect size is larger, and the number is the one that would actually be
-deployed.
-
-The deflated Sharpe ratio is the clearest case. At a bar of roughly 2.0 annualised it
-answers "would I trade this alpha alone?", which nobody intends to do. It belongs at Tier
-2 and is absent from `TIER1_GATES`.
+The deflated Sharpe ratio asks "would I trade this alone?", which nobody intends. It is
+charged to the combined strategy, and appears here only in `STRICT_REQUIREMENTS`.
 """
 
 from __future__ import annotations
@@ -46,57 +32,55 @@ from backtesting.returns import alpha_returns, forward_returns
 from dsl import Context, Expr, evaluate_alpha
 
 from .attribution import attribute, segment_factors
-from .redundancy import PCAReport, effective_trials, screen_correlation
-from .resampling import permutation_test, walk_forward
+from .redundancy import PCAReport, effective_trials
+from .resampling import walk_forward
 from .sensitivity import window_sensitivity
+from .significance import significance
 
-#: Buckets the cross-section is cut into for the monotonicity gate.
+#: Buckets the cross-section is cut into to measure monotonicity.
 N_QUANTILES = 5
 
 
 @dataclass
 class Assessment:
-    """Everything the gates share, filled in as they run.
+    """Everything the checks share, filled in as they run.
 
-    A gate may read anything here and write to `verdict` and to the cached fields it
-    computes. Nothing else is shared, so a gate can be reordered or removed without
-    silently changing another one.
+    A check may read anything here and write to `verdict` and to the cached fields it
+    computes. Nothing else is shared, so one can be reordered or removed without
+    silently changing another.
     """
 
     expr: Expr
     ctx: Context
     verdict: Any
     thresholds: Any
+    factors: pd.DataFrame
     horizon: int = 5
     n_trials: int = 1
     trial_sr_std: float | None = None
     population: PCAReport | None = None
     in_sample_ic: float | None = None
-    accepted: dict[str, pd.DataFrame] = field(default_factory=dict)
-    factors: pd.DataFrame | None = None
-    permutations: int = 1000
     seed: int = 0
 
-    # Filled in by `prepare`, which every ordering runs first.
+    # Filled in by `prepare`, which always runs first.
     signal: pd.DataFrame | None = None
     fwd: pd.DataFrame | None = None
     summary: dict[str, Any] = field(default_factory=dict)
     daily: pd.Series | None = None
     oriented: pd.Series | None = None
 
-    #: Seconds each gate spent on this candidate, in the order they ran. **Gates that
-    #: never ran are absent, not zero** — the same distinction `GateStatus.NOT_REACHED`
-    #: exists to draw. An ordering stops at the first rejection, so most gates never run
-    #: on most candidates, and recording 0.0 for them would report the expensive gates as
-    #: cheap by averaging in the candidates that never reached them.
+    #: Seconds each check spent on this candidate, in the order they ran. One that never
+    #: ran is absent, not zero: averaging in zeros would make it look cheap.
     seconds: dict[str, float] = field(default_factory=dict)
 
 
+#: Returns why the candidate is rejected, or the empty string.
 Gate = Callable[[Assessment], str]
+Measurement = Callable[[Assessment], None]
 
 
 def prepare(a: Assessment) -> str:
-    """Evaluate the signal and its IC. Every ordering runs this first."""
+    """Evaluate the signal, its IC and how sure that IC is."""
     try:
         a.signal = evaluate_alpha(a.expr, a.ctx)
     except Exception as exc:  # noqa: BLE001 - a broken candidate is a rejection
@@ -114,6 +98,7 @@ def prepare(a: Assessment) -> str:
     a.verdict.oos_ic_universe = float(rank_ic(a.signal, a.fwd).mean())
     a.verdict.oos_icir = a.summary["icir"]
     a.verdict.oos_ic_mean = a.summary["mean"]
+    a.verdict.significance = significance(ic, a.horizon, seed=a.seed)
     return ""
 
 
@@ -123,10 +108,10 @@ def gate_coverage(a: Assessment) -> str:
     return ""
 
 
-def gate_ic(a: Assessment) -> str:
-    icir = a.summary["icir"]
-    if not np.isfinite(icir) or abs(icir) < a.thresholds.min_abs_icir:
-        return "weak out-of-sample ic"
+def gate_finite(a: Assessment) -> str:
+    """An IC that is the same every day has no spread, and so no t-statistic."""
+    if not np.isfinite([a.summary["mean"], a.verdict.significance.tstat]).all():
+        return "ic is not a number"
     return ""
 
 
@@ -157,12 +142,7 @@ def gate_orientation(a: Assessment) -> str:
 
 
 def gate_deflated_sharpe(a: Assessment) -> str:
-    """The multiple-testing correction.
-
-    **Not in `TIER1_GATES`.** At a bar of roughly 2.0 annualised it answers "would I
-    trade this alpha alone?", which is not what a pool of weak alphas is for. It belongs
-    on the combined ensemble, where the trial count is small and the effect size larger.
-    """
+    """The multiple-testing correction for one alpha traded alone."""
     charged = (
         effective_trials(a.n_trials, a.population)
         if a.population is not None
@@ -186,49 +166,27 @@ def gate_deflated_sharpe(a: Assessment) -> str:
     return ""
 
 
-def gate_monotonicity(a: Assessment) -> str:
-    """The edge should be an ordering across the cross-section, not one extreme bucket."""
+def measure_attribution(a: Assessment) -> None:
+    """What the known risk premia leave. `pipeline.unexplained` reads the answer."""
+    assert a.oriented is not None
+    aligned, *_ = segment_factors(a.factors, a.ctx, a.thresholds.min_oos_dates)
+    a.verdict.attribution = attribute(a.oriented, aligned)
+
+
+def measure_monotonicity(a: Assessment) -> None:
+    """Whether the edge is an ordering across the cross-section or one extreme bucket."""
     assert a.signal is not None and a.fwd is not None
     quantiles = quantile_returns(a.signal, a.fwd, N_QUANTILES).mean()
-    a.verdict.monotonicity = float(monotonicity(quantiles) * np.sign(a.summary["mean"]))
-    if (
-        np.isfinite(a.verdict.monotonicity)
-        and a.verdict.monotonicity < a.thresholds.min_monotonicity
-    ):
-        return "not monotone across quantiles"
-    return ""
+    a.verdict.monotonicity = float(monotonicity(quantiles) * a.verdict.orientation)
 
 
-def gate_permutation(a: Assessment) -> str:
-    assert a.signal is not None and a.fwd is not None
-    # Sectors are not optional here: without them the null describes a whole-universe
-    # statistic while gate_ic decides on the within-sector one.
-    result = permutation_test(a.signal, a.fwd, a.ctx.sectors, n_iter=a.permutations, seed=a.seed)
-    a.verdict.permutation_p = result.p_value
-    if result.p_value > a.thresholds.max_permutation_p:
-        return "permutation test"
-    return ""
-
-
-def gate_window_sensitivity(a: Assessment) -> str:
+def measure_window_sensitivity(a: Assessment) -> None:
     assert a.fwd is not None
-    a.verdict.sensitivity = window_sensitivity(
-        a.expr,
-        a.ctx,
-        a.fwd,
-        min_retention=a.thresholds.min_window_retention,
-        min_sign_agreement=a.thresholds.min_sign_agreement,
-    )
-    if a.verdict.sensitivity.fragile:
-        a.verdict.notes = a.verdict.sensitivity.summary()
-        return "window-sensitive"
-    return ""
+    a.verdict.sensitivity = window_sensitivity(a.expr, a.ctx, a.fwd)
 
 
-def gate_walk_forward(a: Assessment) -> str:
+def measure_walk_forward(a: Assessment) -> None:
     assert a.signal is not None and a.fwd is not None
-    # The horizon is not optional: it sets both the purge between folds and the
-    # annualisation of oos_icir, and defaulting it to 1 silently inflated the latter.
     # Folds are cut over the scored sessions only. The warm-up prefix has no signal, so a
     # fold inside it has no IC and counts as a disagreement.
     scored = a.ctx.score_index
@@ -241,87 +199,36 @@ def gate_walk_forward(a: Assessment) -> str:
     )
     a.verdict.walk_forward_agreement = result.oos_hit_rate
     a.verdict.walk_forward_decay = result.decay_ratio
-    if (
-        np.isfinite(result.oos_hit_rate)
-        and result.oos_hit_rate < a.thresholds.min_walk_forward_agreement
-    ):
-        a.verdict.notes = f"sign held in {result.oos_hit_rate:.0%} of folds"
-        return "unstable across folds"
-    return ""
 
 
-def gate_attribution(a: Assessment) -> str:
-    if a.factors is None:
-        return ""
-    assert a.oriented is not None
-    aligned, *_ = segment_factors(a.factors, a.ctx, a.thresholds.min_oos_dates)
-    a.verdict.attribution = attribute(a.oriented, aligned)
-    if not np.isfinite(a.verdict.attribution.alpha_tstat):
-        a.verdict.notes = f"{a.verdict.attribution.n_obs} sessions have a return and factors"
-        return "too few sessions to attribute"
-    if a.verdict.attribution.explained_by_factors(a.thresholds.min_alpha_tstat):
-        a.verdict.notes = f"dominant: {a.verdict.attribution.dominant_factor()}"
-        return "explained by known factors"
-    return ""
+#: What a candidate must have before its IC means anything.
+REQUIREMENTS: tuple[Gate, ...] = (gate_coverage, gate_finite, gate_orientation)
 
+#: The same, for an alpha that would be traded alone.
+STRICT_REQUIREMENTS: tuple[Gate, ...] = (*REQUIREMENTS, gate_deflated_sharpe)
 
-def gate_redundancy(a: Assessment) -> str:
-    assert a.signal is not None
-    a.verdict.redundancy = screen_correlation(a.signal, a.accepted, a.thresholds.max_correlation)
-    if a.verdict.redundancy.redundant:
-        a.verdict.notes = f"closest: {a.verdict.redundancy.closest}"
-        return "redundant"
-    return ""
-
-
-#: Tier 1 — pool admission. The question is "is this noise?", not "would I trade this
-#: alone?". Cheap gates first; the deflated Sharpe is deliberately absent.
-TIER1_GATES: tuple[Gate, ...] = (
-    gate_coverage,
-    gate_ic,
-    gate_orientation,
-    gate_monotonicity,
-    gate_permutation,
-    gate_window_sensitivity,
-    gate_walk_forward,
-    gate_attribution,
-    gate_redundancy,
-)
-
-#: The full per-alpha sequence, including the multiple-testing correction. Kept so the
-#: stricter per-alpha behaviour remains available and comparable, and so the change from
-#: one to the other is a choice a caller makes rather than a rewrite.
-STRICT_GATES: tuple[Gate, ...] = (
-    gate_coverage,
-    gate_ic,
-    gate_orientation,
-    gate_deflated_sharpe,
-    gate_monotonicity,
-    gate_permutation,
-    gate_window_sensitivity,
-    gate_walk_forward,
-    gate_attribution,
-    gate_redundancy,
+#: Measured for every candidate that met the requirements.
+MEASUREMENTS: tuple[Measurement, ...] = (
+    measure_attribution,
+    measure_monotonicity,
+    measure_window_sensitivity,
+    measure_walk_forward,
 )
 
 
 def run_gates(a: Assessment, gates: tuple[Gate, ...]) -> str:
-    """Run an ordering until one fires. Returns the rejection reason, or "" if none did.
+    """Run the requirements until one fails, then the measurements if none did.
 
-    Each gate is timed as it runs. This is how the ordering gets checked against its own
-    premise: the sequence is meant to be cheap-first, and nothing has ever measured
-    whether it is. A gate that turns out to cost more than every gate after it combined
-    is in the wrong place, and that is only visible once the seconds are recorded.
+    Returns the rejection reason, or the empty string. Each step is timed as it runs.
     """
-    started = perf_counter()
-    reason = prepare(a)
-    a.seconds["prepare"] = perf_counter() - started
-    if reason:
-        return reason
-    for gate in gates:
+    for gate in (prepare, *gates):
         started = perf_counter()
         reason = gate(a)
         a.seconds[gate.__name__] = perf_counter() - started
         if reason:
             return reason
+    for measurement in MEASUREMENTS:
+        started = perf_counter()
+        measurement(a)
+        a.seconds[measurement.__name__] = perf_counter() - started
     return ""

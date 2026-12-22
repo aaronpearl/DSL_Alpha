@@ -58,7 +58,7 @@ def test_the_pipeline_runs_end_to_end(panel):
         signals[str(expr)] = signal
 
     # 3. The evaluation harness scores one, from the expression.
-    report = score(alphas[0], validation, permutations=20, bootstrap_iter=20)
+    report = score(alphas[0], validation)
     assert isinstance(report.summary(), str)
 
     # 4. The ensemble combines them into one forecast.

@@ -284,17 +284,10 @@ def _validation_setup():
 
 
 def test_every_gate_that_ran_reports_its_seconds():
-    from validation.pipeline import validate
+    from validation.pipeline import measure
 
     ctx, factors = _validation_setup()
-    verdict, _ = validate(
-        parse("ts_returns(close, 5)"),
-        ctx,
-        factors,
-        n_trials=10,
-        in_sample_ic=+0.01,
-        permutations=20,
-    )
+    verdict = measure(parse("ts_returns(close, 5)"), ctx, factors, n_trials=10, in_sample_ic=+0.01)
     assert verdict.gate_seconds, "a candidate that reached any gate must record its cost"
     assert "prepare" in verdict.gate_seconds
     assert all(seconds >= 0 for seconds in verdict.gate_seconds.values())
@@ -304,25 +297,22 @@ def test_every_gate_that_ran_reports_its_seconds():
 def test_a_gate_that_never_ran_is_absent_not_zero():
     """The ledger's distinction, applied to the clock.
 
-    With a single-gate ordering, every other gate in the pipeline was never reached. If
-    they appeared at zero seconds, the mean cost of the expensive late gates would be
-    computed over candidates that never reached them — which is how a pipeline comes to
-    believe its slowest gate is free.
+    A candidate that fails the first requirement reaches nothing after it. If the rest
+    appeared at zero seconds, the mean cost of the expensive late steps would be computed
+    over candidates that never reached them.
     """
-    from validation.gates import gate_coverage
-    from validation.pipeline import validate
+    from validation.pipeline import Thresholds, measure
 
     ctx, factors = _validation_setup()
-    verdict, _ = validate(
+    verdict = measure(
         parse("ts_returns(close, 5)"),
         ctx,
         factors,
         n_trials=10,
         in_sample_ic=+0.01,
-        gates=(gate_coverage,),
+        thresholds=Thresholds(min_oos_dates=10_000),
     )
     assert set(verdict.gate_seconds) == {"prepare", "gate_coverage"}
-    assert "gate_permutation" not in verdict.gate_seconds
 
 
 def test_the_timing_table_finds_a_deliberately_slow_gate():

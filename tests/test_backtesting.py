@@ -30,12 +30,7 @@ from backtesting import (
 )
 from backtesting.metrics import decay_profile, newey_west_tstat
 from dsl import parse
-from validation import (
-    block_bootstrap_ic,
-    permutation_test,
-    score,
-    walk_forward,
-)
+from validation import score, significance, walk_forward
 
 N_DATES, N_NAMES = 400, 60
 
@@ -214,42 +209,27 @@ def test_signal_half_life_is_short_for_noise_and_long_when_persistent(close, noi
 def test_null_alpha_is_not_significant(close, noise_signal):
     """If noise passes, nothing this system reports can be believed.
 
-    A pure-noise signal must land near zero IC with a permutation p-value that does not
-    reject, and a bootstrap interval that straddles zero.
+    A pure-noise signal must land near zero IC with a p-value that does not reject, and
+    bootstrap intervals that straddle zero.
     """
-    fwd = forward_returns(close, 5)
-    ic = rank_ic(noise_signal, fwd, 10)
-
-    perm = permutation_test(noise_signal, fwd, n_iter=200, min_names=10, seed=1)
-    assert perm.p_value > 0.05, "noise was declared significant"
-
-    boot = block_bootstrap_ic(ic, block=20, n_iter=300, seed=1)
-    assert boot.lower < 0 < boot.upper, "bootstrap interval excluded zero for noise"
+    result = significance(rank_ic(noise_signal, forward_returns(close, 5), 10), 5)
+    assert result.p_value > 0.05, "noise was declared significant"
+    for block, (low, high) in result.intervals.items():
+        assert low < 0 < high, f"the {block}-day interval excluded zero for noise"
 
 
-def test_permutation_test_detects_a_real_signal(close):
-    fwd = forward_returns(close, 5)
-    perm = permutation_test(oracle_signal(close), fwd, n_iter=200, min_names=10, seed=1)
-    assert perm.p_value <= 1 / 200
-    assert perm.observed > 0.9
-    assert abs(perm.null_mean) < 0.05
+def test_a_real_signal_is_significant(close, noise_signal):
+    # Noise is added because a perfect forecast has the same IC every day, and no t.
+    signal = oracle_signal(close) + 0.1 * noise_signal
+    ic = rank_ic(signal, forward_returns(close, 5), 10)
+    result = significance(ic, 5)
+    assert result.p_value < 1e-6
+    assert all(low < ic.mean() < high for low, high in result.intervals.values())
 
 
-def test_permutation_p_value_has_a_resolution_floor(close):
-    perm = permutation_test(
-        oracle_signal(close), forward_returns(close, 5), n_iter=50, min_names=10
-    )
-    assert perm.p_value >= 1 / 50
-
-
-def test_bootstrap_interval_brackets_the_mean(close):
-    ic = rank_ic(oracle_signal(close), forward_returns(close, 5), 10)
-    boot = block_bootstrap_ic(ic, block=20, n_iter=300, seed=1)
-    assert boot.lower <= boot.mean <= boot.upper
-
-
-def test_bootstrap_reports_nothing_when_the_series_is_too_short():
-    assert block_bootstrap_ic(pd.Series([0.1, 0.2]), block=20).n_iter == 0
+def test_intervals_are_missing_when_the_series_is_too_short():
+    result = significance(pd.Series([0.1, 0.2, 0.15]), 5)
+    assert np.isnan(list(result.intervals.values())).all()
 
 
 # --- walk-forward ------------------------------------------------------------
@@ -330,15 +310,13 @@ def test_score_reports_every_section(dsl_context):
         dsl_context,
         horizons=(1, 5),
         primary=5,
-        permutations=25,
-        bootstrap_iter=50,
         walk_forward_folds=2,
     )
     assert report.expression == "cs_rank(ts_returns(close, 5))"
     assert report.complexity == 3
     assert np.isfinite(report.ic["mean"])
-    assert report.permutation is not None and report.bootstrap is not None
-    assert "IC(5d)" in report.summary()
+    assert report.significance.tstat == pytest.approx(report.ic["t_stat"])
+    assert "IC(5d)" in report.summary() and "60-day blocks" in report.summary()
 
 
 def test_score_respects_the_execution_gap(dsl_context):
@@ -350,8 +328,6 @@ def test_score_respects_the_execution_gap(dsl_context):
         dsl_context,
         horizons=(5,),
         primary=5,
-        permutations=0,
-        bootstrap_iter=0,
         walk_forward_folds=0,
     )
     signal = __import__("dsl").evaluate_alpha(parse("cs_rank(ts_returns(close, 5))"), dsl_context)

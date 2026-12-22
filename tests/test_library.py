@@ -608,7 +608,6 @@ def test_validation_records_a_verdict_for_every_candidate(conn):
         ctx,
         pd.Timestamp("2024-01-02"),
         factors=_factor_frame(ctx.index),
-        permutations=20,
         show_progress=False,
     )
 
@@ -617,6 +616,39 @@ def test_validation_records_a_verdict_for_every_candidate(conn):
     assert stored == 3, "every candidate must leave a verdict, accepted or not"
     reasons = set(report[~report.accepted].rejected_by)
     assert reasons, "on random data nothing should clear the gates"
+
+
+def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
+    """Through the database and back, against the same alphas judged in memory."""
+    from library.show import one_alpha
+    from library.validate import validate_library
+    from search import split_context
+    from validation import build_library
+
+    ctx = _corr_context(n_dates=1500)
+    formulas = ["ts_mean(close, 20)", "ts_returns(close, 5)", "ts_slope(volume, 10)"]
+    scored = [(text, 0.3 - 0.1 * i) for i, text in enumerate(formulas)]
+    _record_run(conn, ctx, scored, trials=500, ic_mean=0.01)
+    # Ten sessions of the segment have no factor row.
+    factors = _factor_frame(ctx.index).drop(index=ctx.index[1200:1210])
+    validate_library(conn, ctx, pd.Timestamp("2024-01-02"), factors=factors, show_progress=False)
+
+    _, oos = split_context(ctx, purge=5)
+    expected = build_library(
+        [parse(text) for text in formulas], oos, factors, n_trials=1, in_sample_ic=[0.01] * 3
+    ).verdicts
+    assert any(v.attribution for v in expected), "no candidate got as far as the factors"
+    for verdict in expected:
+        (row,) = one_alpha(conn, verdict.alpha_hash)["verdicts"].to_dict("records")
+        assert row["rejected_by"] == verdict.rejected_by
+        assert row["ic_tstat"] == pytest.approx(verdict.significance.tstat)
+        assert row["p_value"] == pytest.approx(verdict.significance.p_value)
+        assert row["strict_discovery"] is verdict.strict_discovery
+        assert set(row["ic_intervals"]) == {"10", "20", "60"}
+        assert tuple(row["ic_intervals"]["20"]) == pytest.approx(verdict.significance.intervals[20])
+        if verdict.attribution:
+            assert row["attributed_sessions"] == verdict.attribution.n_obs > 300
+            assert row["factor_days_lost"] == verdict.attribution.n_missing_factors == 10
 
 
 def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys):
@@ -633,7 +665,6 @@ def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys)
             ctx,
             pd.Timestamp("2024-01-02"),
             factors=frame,
-            permutations=5,
             show_progress=False,
         )
 
@@ -661,7 +692,6 @@ def test_validation_records_both_segments_so_decay_is_visible(conn):
         ctx,
         pd.Timestamp("2024-01-02"),
         factors=_factor_frame(ctx.index),
-        permutations=20,
         show_progress=False,
     )
 
@@ -727,15 +757,11 @@ def test_candidate_limit_is_applied_after_global_fitness_ordering(conn):
 
 
 def test_the_two_validation_paths_cannot_diverge():
-    """`build_library` and `validate_library` had drifted: production passed the
-    in-sample orientation and the empirical trial dispersion, the tested path did not.
-    They are one loop now, which this asserts structurally."""
+    """One acceptance loop: `validate_library` drives `build_library`."""
     import inspect
 
     from library.validate import validate_library
 
     source = inspect.getsource(validate_library)
     assert "build_library(" in source, "validate_library must drive the shared loop"
-    assert "validate(" not in source.replace("validate_library", ""), (
-        "validate_library must not call validate() directly again"
-    )
+    assert "measure(" not in source, "deciding needs the whole set, so it happens there"

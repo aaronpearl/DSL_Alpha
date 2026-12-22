@@ -21,9 +21,9 @@ from validation import (
     build_library,
     correlation_matrix,
     kalman_betas,
+    measure,
     pca_report,
     screen_correlation,
-    validate,
 )
 
 N = 900
@@ -179,23 +179,23 @@ def _signal(rng, n_dates=200, n_names=40, base=None, noise=1.0):
     return pd.DataFrame(values, index=idx, columns=cols)
 
 
-def test_a_near_duplicate_is_flagged_redundant():
+def test_a_near_duplicate_names_the_one_it_restates():
     rng = np.random.default_rng(0)
     original = _signal(rng)
     twin = _signal(rng, base=original, noise=0.05)
-    report = screen_correlation(twin, {"original": original}, threshold=0.7)
-    assert report.redundant and report.closest == "original"
+    report = screen_correlation(twin, {"other": _signal(rng), "original": original})
+    assert report.closest == "original"
     assert report.max_correlation > 0.9
 
 
-def test_an_independent_alpha_is_not_redundant():
+def test_an_independent_alpha_is_far_from_the_others():
     rng = np.random.default_rng(0)
-    report = screen_correlation(_signal(rng), {"other": _signal(rng)}, threshold=0.7)
-    assert not report.redundant
+    assert screen_correlation(_signal(rng), {"other": _signal(rng)}).max_correlation < 0.1
 
 
-def test_the_first_alpha_is_never_redundant():
-    assert not screen_correlation(_signal(np.random.default_rng(0)), {}).redundant
+def test_the_first_alpha_has_nothing_to_be_compared_with():
+    report = screen_correlation(_signal(np.random.default_rng(0)), {})
+    assert np.isnan(report.max_correlation) and not report.closest
 
 
 def test_pca_sees_through_a_population_of_one_idea():
@@ -239,51 +239,30 @@ def test_multiple_testing_gate_tightens_with_trial_count():
 
 
 def test_pipeline_rejects_a_weak_alpha(dsl_context, factors):
-    verdict, _ = validate(
-        parse("cs_rank(close)"), dsl_context, factors, n_trials=5000, permutations=20
-    )
+    (verdict,) = build_library(
+        [parse("cs_rank(close)")], dsl_context, factors, n_trials=5000
+    ).verdicts
     assert not verdict.accepted
-    assert verdict.rejected_by
+    assert verdict.rejected_by == "not significant"
 
 
 def test_pipeline_records_why_it_rejected(dsl_context, factors):
-    strict = Thresholds(min_oos_dates=10_000)
-    verdict, _ = validate(
-        parse("cs_rank(ts_returns(close, 5))"),
+    (verdict,) = build_library(
+        [parse("cs_rank(ts_returns(close, 5))")],
         dsl_context,
         factors,
         n_trials=100,
-        thresholds=strict,
-        permutations=10,
-    )
+        thresholds=Thresholds(min_oos_dates=10_000),
+    ).verdicts
     assert verdict.rejected_by == "insufficient holdout"
 
 
 def test_build_library_reports_rejection_reasons(dsl_context, factors):
     candidates = [parse("cs_rank(close)"), parse("cs_rank(ts_returns(close, 5))")]
-    result = build_library(candidates, dsl_context, factors, n_trials=5000, permutations=10)
+    result = build_library(candidates, dsl_context, factors, n_trials=5000)
     assert len(result.verdicts) == 2
     assert not result.rejection_reasons().empty
     assert set(result.table().columns) >= {"expression", "accepted", "rejected_by"}
-
-
-def test_library_grows_only_with_accepted_alphas(dsl_context, factors):
-    lenient = Thresholds(
-        min_abs_icir=0.0,
-        min_deflated_sharpe=0.0,
-        max_permutation_p=1.0,
-        min_alpha_tstat=0.0,
-        min_oos_dates=10,
-    )
-    result = build_library(
-        [parse("cs_rank(ts_returns(close, 5))")],
-        dsl_context,
-        factors,
-        n_trials=1,
-        thresholds=lenient,
-        permutations=10,
-    )
-    assert len(result.signals) == len(result.accepted)
 
 
 # --- effective trial count ---------------------------------------------------
@@ -350,7 +329,7 @@ def test_an_expression_with_no_windows_has_no_opinion(dsl_context):
     fwd = forward_returns(dsl_context.panels["close"], 5)
     report = window_sensitivity(parse("sub(close, open)"), dsl_context, fwd)
     assert report.n_neighbours == 0
-    assert not report.fragile
+    assert np.isnan(report.retention) and np.isnan(report.sign_agreement)
 
 
 def test_a_smooth_alpha_sits_on_a_plateau(dsl_context):
@@ -362,25 +341,6 @@ def test_a_smooth_alpha_sits_on_a_plateau(dsl_context):
     assert report.n_neighbours > 0
     assert np.isfinite(report.retention)
     assert 0.0 <= report.sign_agreement <= 1.0
-
-
-def test_the_gate_rejects_when_the_neighbourhood_disagrees(dsl_context):
-    """Thresholds drive the verdict, so an impossible bar must stop everything."""
-    from validation.sensitivity import window_sensitivity
-
-    fwd = forward_returns(dsl_context.panels["close"], 5)
-    strict = window_sensitivity(
-        parse("ts_slope(close, 20)"),
-        dsl_context,
-        fwd,
-        min_retention=10.0,  # no alpha can retain ten times its own IC
-        min_sign_agreement=0.0,
-    )
-    assert strict.fragile
-    lenient = window_sensitivity(
-        parse("ts_slope(close, 20)"), dsl_context, fwd, min_retention=0.0, min_sign_agreement=0.0
-    )
-    assert not lenient.fragile
 
 
 def test_scaling_never_produces_a_degenerate_window():
@@ -415,13 +375,11 @@ def test_orientation_comes_from_the_in_sample_sign():
     It is one binary degree of freedom chosen on the holdout — mild individually, and
     exactly the class of decision every other gate in this pipeline exists to prevent.
     """
-    from validation.pipeline import validate
-
     ctx, factors = _oos_setup()
     expr = parse("ts_returns(close, 5)")
 
-    positive, _ = validate(expr, ctx, factors, n_trials=10, in_sample_ic=+0.01, permutations=20)
-    negative, _ = validate(expr, ctx, factors, n_trials=10, in_sample_ic=-0.01, permutations=20)
+    positive = measure(expr, ctx, factors, n_trials=10, in_sample_ic=+0.01)
+    negative = measure(expr, ctx, factors, n_trials=10, in_sample_ic=-0.01)
     assert positive.orientation == +1.0
     assert negative.orientation == -1.0
 
@@ -431,16 +389,15 @@ def test_an_alpha_that_reverses_out_of_sample_is_rejected_not_flipped():
     from backtesting.metrics import rank_ic
     from backtesting.returns import forward_returns
     from dsl import evaluate_alpha
-    from validation.pipeline import validate
 
     ctx, factors = _oos_setup()
     expr = parse("ts_returns(close, 5)")
     oos_ic = rank_ic(evaluate_alpha(expr, ctx), forward_returns(ctx.panels["close"], 5)).mean()
 
     # Claim the opposite sign in sample, so the out-of-sample result contradicts it.
-    verdict, _ = validate(
-        expr, ctx, factors, n_trials=10, in_sample_ic=-np.sign(oos_ic), permutations=20
-    )
+    (verdict,) = build_library(
+        [expr], ctx, factors, n_trials=10, in_sample_ic=[-np.sign(oos_ic)]
+    ).verdicts
     assert verdict.rejected_by == "sign flipped out of sample"
     assert not verdict.accepted
     assert not verdict.sign_agrees
@@ -448,19 +405,14 @@ def test_an_alpha_that_reverses_out_of_sample_is_rejected_not_flipped():
 
 def test_orienting_without_an_in_sample_sign_costs_double_the_trials():
     """If the flip is taken on the test segment anyway, it has to be charged for."""
-    from validation.gates import STRICT_GATES
-    from validation.pipeline import validate
+    from validation.gates import STRICT_REQUIREMENTS as STRICT
 
     ctx, factors = _oos_setup()
     expr = parse("ts_returns(close, 5)")
-    # The deflated Sharpe is a Tier-2 question and is absent from the default ordering,
-    # so the trial charge only exists on the strict per-alpha path.
-    priced, _ = validate(
-        expr, ctx, factors, n_trials=100, in_sample_ic=None, permutations=20, gates=STRICT_GATES
-    )
-    known, _ = validate(
-        expr, ctx, factors, n_trials=100, in_sample_ic=+0.01, permutations=20, gates=STRICT_GATES
-    )
+    # The deflated Sharpe is a question about a strategy and is absent from the default
+    # requirements, so the trial charge only exists on the strict per-alpha path.
+    priced = measure(expr, ctx, factors, n_trials=100, in_sample_ic=None, gates=STRICT)
+    known = measure(expr, ctx, factors, n_trials=100, in_sample_ic=+0.01, gates=STRICT)
     assert priced.n_trials_charged == pytest.approx(2 * known.n_trials_charged)
 
 
@@ -509,26 +461,6 @@ def test_a_measured_dispersion_changes_the_verdict():
     assert lenient > strict
 
 
-# --- the walk-forward result is now gated on --------------------------------
-
-
-def test_an_alpha_that_cannot_hold_its_sign_across_folds_is_rejected():
-    from validation.pipeline import Thresholds, validate
-
-    ctx, factors = _oos_setup()
-    impossible = Thresholds(min_walk_forward_agreement=1.01)
-    verdict, _ = validate(
-        parse("ts_returns(close, 5)"),
-        ctx,
-        factors,
-        n_trials=2,
-        thresholds=impossible,
-        in_sample_ic=+0.01,
-        permutations=20,
-    )
-    assert verdict.rejected_by in {"unstable across folds", "weak out-of-sample ic"}
-
-
 # --- shrinkage stops noise inflating the independent-idea count -------------
 
 
@@ -556,60 +488,6 @@ def test_shrinkage_is_a_no_op_when_observations_are_plentiful():
     assert shrink_correlation(corr, n_obs=100_000).to_numpy() == pytest.approx(
         corr.to_numpy(), abs=1e-4
     )
-
-
-# --- thresholds are measured, not chosen -------------------------------------
-
-
-def test_a_calibration_records_where_it_came_from():
-    """A threshold without its provenance is a round number with better manners."""
-    from data.thresholds import Calibration
-    from validation.calibration import calibrate
-
-    samples = np.array([0.01, 0.02, 0.05, 0.08, 0.12, 0.15])
-    c = calibrate(samples, "abs_icir", "test null", snapshot="2026-01-01", segment="train")
-    assert isinstance(c, Calibration)
-    assert c.value == pytest.approx(np.percentile(samples, 95))
-    assert c.null and c.snapshot and c.computed_at
-    assert set(c.quantiles) == {"p50", "p75", "p90", "p95", "p99"}
-
-
-def test_calibrating_on_nothing_is_an_error_not_a_silent_default():
-    from validation.calibration import calibrate
-
-    with pytest.raises(ValueError, match="no usable samples"):
-        calibrate(np.array([]), "abs_icir", "empty null")
-
-
-def test_the_recorded_threshold_is_the_one_the_gates_use():
-    """Computing a calibration nobody reads is the failure mode this repo has hit four
-    times. Assert the wiring, not just the arithmetic."""
-    from data.thresholds import calibrated_or_default, is_calibrated
-    from validation.pipeline import Thresholds
-
-    if not is_calibrated("abs_icir"):
-        pytest.skip("no calibration recorded in this checkout")
-    # The search's own screen was removed along with the quantile term it existed to
-    # avoid paying for, so the out-of-sample gate is the only reader left.
-    assert Thresholds().min_abs_icir == pytest.approx(calibrated_or_default("abs_icir", -1.0))
-
-
-def test_an_uncalibrated_threshold_falls_back_rather_than_failing():
-    from data.thresholds import calibrated_or_default
-
-    assert calibrated_or_default("no_such_statistic", 0.42) == 0.42
-
-
-def test_the_shuffled_return_null_destroys_the_signal_relationship(dsl_context):
-    """If block-resampling the returns left real IC intact, the null would be no null."""
-    from dsl import evaluate_alpha
-    from validation.calibration import shuffled_return_null
-
-    signal = evaluate_alpha(parse("cs_rank(ts_returns(close, 5))"), dsl_context)
-    samples = shuffled_return_null(signal, dsl_context, n_iter=15, seed=0)
-    assert samples.size > 0
-    assert np.isfinite(samples).all()
-    assert (samples >= 0).all(), "the null is on |ICIR|"
 
 
 # --- what the redundancy is made of ------------------------------------------
@@ -654,64 +532,38 @@ def test_attribution_is_empty_when_nothing_is_redundant(dsl_context):
     assert "nothing to attribute" in summarise(attribution)
 
 
-# --- two tiers ----------------------------------------------------------------
+# --- requirements and measurements --------------------------------------------
 
 
-def test_tier1_does_not_ask_whether_you_would_trade_it_alone():
-    """Judging alphas one at a time when the value of a pool is collective is what
-    produces a library of thousands and zero acceptances. At a bar of ~2.0 annualised the
-    deflated Sharpe asks 'would I trade this alone?', which nobody intends to."""
-    from validation.gates import STRICT_GATES, TIER1_GATES, gate_deflated_sharpe
+def test_the_deflated_sharpe_is_asked_only_of_an_alpha_traded_alone():
+    from validation.gates import REQUIREMENTS, STRICT_REQUIREMENTS, gate_deflated_sharpe
 
-    assert gate_deflated_sharpe not in TIER1_GATES
-    assert gate_deflated_sharpe in STRICT_GATES
-    assert len(TIER1_GATES) == len(STRICT_GATES) - 1
-
-
-def test_the_orderings_share_their_gates():
-    """Two tiers, one set of checks. Separate implementations would drift."""
-    from validation.gates import STRICT_GATES, TIER1_GATES
-
-    assert set(TIER1_GATES) < set(STRICT_GATES)
-
-
-def test_gates_run_cheapest_first():
-    """An alpha failing on coverage must not cost a thousand permutations to find out."""
-    from validation.gates import TIER1_GATES, gate_coverage, gate_ic, gate_permutation
-
-    order = list(TIER1_GATES)
-    assert order.index(gate_coverage) < order.index(gate_ic)
-    assert order.index(gate_ic) < order.index(gate_permutation)
-
-
-def test_an_ordering_is_data_not_control_flow():
-    """The point of the split: a caller chooses the sequence."""
-    from validation.gates import TIER1_GATES, gate_coverage
-
-    ctx, factors = _oos_setup()
-    only_coverage, _ = validate(
-        parse("ts_returns(close, 5)"),
-        ctx,
-        factors,
-        n_trials=10,
-        in_sample_ic=+0.01,
-        gates=(gate_coverage,),
-    )
-    # With one cheap gate and nothing else, anything with enough dates is admitted.
-    assert only_coverage.accepted or only_coverage.rejected_by == "insufficient holdout"
-    assert len(TIER1_GATES) > 1
-
-
-def test_tier1_admits_more_than_the_strict_path(dsl_context):
-    """The whole point of the split — the permissive tier has to be permissive."""
-    from validation.gates import STRICT_GATES
+    assert set(STRICT_REQUIREMENTS) - set(REQUIREMENTS) == {gate_deflated_sharpe}
 
     ctx, factors = _oos_setup()
     expr = parse("ts_returns(close, 5)")
-    tier1, _ = validate(expr, ctx, factors, n_trials=5000, in_sample_ic=+0.01, permutations=20)
-    strict, _ = validate(
-        expr, ctx, factors, n_trials=5000, in_sample_ic=+0.01, permutations=20, gates=STRICT_GATES
+    alone = measure(
+        expr, ctx, factors, n_trials=5000, in_sample_ic=+0.01, gates=STRICT_REQUIREMENTS
     )
-    # With a large trial count the strict path fails the correction; Tier 1 does not ask.
-    if strict.rejected_by == "fails multiple-testing correction":
-        assert tier1.rejected_by != "fails multiple-testing correction"
+    pooled = measure(expr, ctx, factors, n_trials=5000, in_sample_ic=+0.01)
+    assert alone.rejected_by == "fails multiple-testing correction"
+    assert pooled.rejected_by == ""
+
+
+def test_one_candidate_is_never_accepted_on_its_own():
+    """Its p-value means nothing until it is known how many others were tried."""
+    ctx, factors = _oos_setup()
+    verdict = measure(parse("ts_returns(close, 5)"), ctx, factors, n_trials=1, in_sample_ic=+0.01)
+    assert not verdict.rejected_by and not verdict.accepted
+
+
+def test_a_signal_with_no_ic_is_rejected_by_name(monkeypatch):
+    """Without this a missing number would reach the decision, where it cannot be compared."""
+    from validation import gates
+
+    ctx, factors = _oos_setup()
+    monkeypatch.setattr(gates, "rank_ic_within_sector", lambda *a: pd.Series(0.01, index=ctx.index))
+    (verdict,) = build_library(
+        [parse("cs_rank(close)")], ctx, factors, 1, in_sample_ic=[1.0]
+    ).verdicts
+    assert verdict.rejected_by == "ic is not a number"

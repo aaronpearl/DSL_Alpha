@@ -21,6 +21,7 @@ work or where the search is wasting itself.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -60,9 +61,7 @@ def default_dsn() -> str:
     """The configured DSN, resolved when asked rather than when imported.
 
     Binding this at import made the environment variable unsettable by anything that ran
-    later — a test, a CLI flag, an entrypoint — while still *appearing* configurable. The
-    same shape hid a defect in `load_calibrations`, where the path bound as a default
-    argument meant redirecting it silently did nothing.
+    later — a test, a CLI flag, an entrypoint — while still *appearing* configurable.
     """
     return os.environ.get("DSL_ALPHA_DSN", "postgresql:///dsl_alpha")
 
@@ -287,8 +286,6 @@ def record_search_run(
     generation_seconds: list[float | None] | None = None,
 ) -> int:
     """Persist a search run and every candidate it kept, and what it cost to find them."""
-    import json
-
     if fitness_version is None:
         raise LibraryError("fitness_version is required for every search run")
     run = conn.execute(
@@ -436,22 +433,29 @@ def record_verdict(
     alpha_hash = record_alpha(conn, parse(verdict.expression))
     attribution = verdict.attribution
     redundancy = verdict.redundancy
+    significance = verdict.significance
+    intervals = {
+        block: [_f(low), _f(high)]
+        for block, (low, high) in (significance.intervals if significance else {}).items()
+    }
     sensitivity = getattr(verdict, "sensitivity", None)
     conn.execute(
         """
         INSERT INTO verdict
             (alpha_hash, snapshot_id, segment, run_id, accepted, rejected_by, n_trials, oos_icir,
-             deflated_sharpe, permutation_p, alpha_tstat, factor_r2, dominant_factor,
-             max_correlation, notes, window_retention, window_sign_agreement,
+             deflated_sharpe, alpha_tstat, factor_r2, dominant_factor, max_correlation,
+             notes, window_retention, window_sign_agreement,
              walk_forward_agreement, spread_sharpe, n_trials_charged,
-             orientation, sign_agrees, walk_forward_decay, monotonicity, eval_seconds)
+             orientation, sign_agrees, walk_forward_decay, monotonicity, eval_seconds,
+             ic_tstat, p_value, ic_intervals, strict_discovery, attributed_sessions,
+             factor_days_lost)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id, segment) DO UPDATE SET
             accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
             n_trials = EXCLUDED.n_trials,
             oos_icir = EXCLUDED.oos_icir, deflated_sharpe = EXCLUDED.deflated_sharpe,
-            permutation_p = EXCLUDED.permutation_p, alpha_tstat = EXCLUDED.alpha_tstat,
+            permutation_p = NULL, alpha_tstat = EXCLUDED.alpha_tstat,
             factor_r2 = EXCLUDED.factor_r2, dominant_factor = EXCLUDED.dominant_factor,
             max_correlation = EXCLUDED.max_correlation, notes = EXCLUDED.notes,
             window_retention = EXCLUDED.window_retention,
@@ -462,7 +466,12 @@ def record_verdict(
             orientation = EXCLUDED.orientation, sign_agrees = EXCLUDED.sign_agrees,
             walk_forward_decay = EXCLUDED.walk_forward_decay,
             monotonicity = EXCLUDED.monotonicity,
-            eval_seconds = EXCLUDED.eval_seconds
+            eval_seconds = EXCLUDED.eval_seconds,
+            ic_tstat = EXCLUDED.ic_tstat, p_value = EXCLUDED.p_value,
+            ic_intervals = EXCLUDED.ic_intervals,
+            strict_discovery = EXCLUDED.strict_discovery,
+            attributed_sessions = EXCLUDED.attributed_sessions,
+            factor_days_lost = EXCLUDED.factor_days_lost
         """,
         (
             alpha_hash,
@@ -474,7 +483,6 @@ def record_verdict(
             n_trials,
             _f(verdict.oos_icir),
             _f(verdict.deflated_sharpe),
-            _f(verdict.permutation_p),
             _f(attribution.alpha_tstat) if attribution else None,
             _f(attribution.r_squared) if attribution else None,
             attribution.dominant_factor() if attribution else None,
@@ -490,6 +498,12 @@ def record_verdict(
             _f(getattr(verdict, "walk_forward_decay", None)),
             _f(getattr(verdict, "monotonicity", None)),
             _f(getattr(verdict, "eval_seconds", None)),
+            _f(significance.tstat) if significance else None,
+            _f(significance.p_value) if significance else None,
+            json.dumps(intervals) if intervals else None,
+            verdict.strict_discovery,
+            attribution.n_obs if attribution else None,
+            attribution.n_missing_factors if attribution else None,
         ),
     )
     if commit:
@@ -500,7 +514,7 @@ def accepted_alphas(conn: Connection, snapshot_id: int | None = None) -> pd.Data
     """Every alpha the pipeline has accepted, most recent first."""
     sql = """
         SELECT a.alpha_hash, a.expression, a.complexity, a.lookback, v.orientation,
-               v.oos_icir, v.deflated_sharpe, v.permutation_p, v.alpha_tstat,
+               v.oos_icir, v.ic_tstat, v.p_value, v.deflated_sharpe, v.alpha_tstat,
                v.factor_r2, v.dominant_factor, v.n_trials, v.created_at
         FROM verdict v JOIN alpha a USING (alpha_hash)
         WHERE v.accepted

@@ -1243,8 +1243,7 @@ def test_fitness_records_the_arithmetic_that_produced_it():
 
 
 def test_monotonicity_is_no_longer_a_search_term():
-    """It moved to Tier-1 validation, where it is estimated on more data and can be a
-    binary reject rather than a discount computed against the wrong object."""
+    """It describes raw returns, so it cannot discount a score built on a residual."""
     import inspect
 
     from search.fitness import evaluate_fitness

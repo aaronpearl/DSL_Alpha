@@ -33,13 +33,8 @@ whichever object `scored_on` names:
   residual dropped the magnitude by an order of magnitude while they kept their scale, so
   every candidate scored negative and the search silently began ranking by cheapness.
 
-**Monotonicity and the ICIR screen used to live here and have gone.** Quantile spread is
-defined against returns, so it cannot follow the magnitude term onto a residual return
-series; it is now a Tier-1 validation gate, estimated on more data, where a binary reject
-is a cleaner statement than a discount computed on the wrong object. The screen existed
-only to avoid paying for the quantile computation, and with no quantile term there is
-nothing to avoid — it had also become harmful, running *before* the residual replaced
-`icir` and so assigning worst-case terms to exactly the alphas this scoring prefers.
+**Monotonicity is not here.** Quantile spread is defined against returns, so it cannot
+follow the magnitude term onto a residual return series. Validation measures it.
 
 Fitness is computed on the training window only.
 """
@@ -397,21 +392,7 @@ def evaluate_fitness(
     churn = churn if np.isfinite(churn) else 1.0
 
     # Predictive power, discounted by how unevenly it is spread across the training
-    # window.
-    #
-    # Monotonicity used to sit here as a third multiplier and has moved to Tier-1
-    # validation. Quantile spread is defined against *returns*, so it cannot be computed
-    # on a residual return series without residualising the forward-return panel too —
-    # and a binary reject estimated on more data is a cleaner statement than a continuous
-    # discount computed on the wrong object. The stability term does most of the work it
-    # was added for.
-    #
-    # The ICIR screen went with it. Its purpose was to avoid paying for the quantile
-    # computation on hopeless candidates; with no quantile term there is nothing to
-    # avoid, and it had become actively harmful — it ran *before* the residual replaced
-    # `icir`, so an alpha with a weak raw IC and a strong residual, which is the ideal
-    # candidate under this scoring, was assigned worst-case terms. A subsidy to
-    # factor-loaded alphas.
+    # window. No quantile term: it would describe raw returns, not the residual scored here.
     edge = magnitude * (1.0 - stability_weight + stability_weight * stability)
 
     # Churn and size are charged as *fractions of the edge*, not subtracted from it.

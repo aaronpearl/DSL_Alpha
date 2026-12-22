@@ -83,7 +83,7 @@ class DoorOpened(Exception):
         "library.show",
         "library.validate",
         "research.__main__",
-        "research.calibrate",
+        "research.search_space",
         "research.strategy",
         "benchmarks.bakeoff",
     ],
