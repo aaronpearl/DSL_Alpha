@@ -493,3 +493,23 @@ def test_timing_overhead_is_negligible_against_a_scored_candidate():
         time.perf_counter()
     per_call = (time.perf_counter() - started) / 10_000
     assert per_call < 1e-5
+
+
+# --- the batch must be able to fill the pool ----------------------------------
+
+
+@pytest.mark.parametrize("workers", [1, 4, 8, 16, 32, 64, 128])
+def test_a_batch_can_reach_every_worker(workers):
+    """The pool is handed chunks, so a chunk that is too large leaves workers idle."""
+    evaluator = ParallelEvaluator("unused", processes=workers)
+    batch = 16 * workers
+    assert batch // evaluator.chunksize(batch) >= workers
+
+
+def test_chunksize_is_never_zero_or_larger_than_the_batch():
+    """`n // (4 * workers)` is zero for small batches."""
+    for workers in (1, 8, 64, 256):
+        evaluator = ParallelEvaluator("unused", processes=workers)
+        for n in (1, 3, 7, 64, 1000):
+            size = evaluator.chunksize(n)
+            assert 1 <= size <= n, f"chunksize({n}) at {workers} workers was {size}"

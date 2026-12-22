@@ -177,8 +177,7 @@ def context_bytes(ctx: Context) -> int:
 #: 10 GiB ceiling projected "1 worker x 0.58 GB + parent = ~4.4 GB" and was `OOMKilled`
 #: anyway. A projection wrong by 2.3x is not a safety margin.
 #:
-#: Set it from a measured run to size a campaign for the machine it runs on instead of by
-#: a constant measured somewhere else.
+#: Set it from the peak memory of one worker, watched during a short run on this machine.
 WORKER_BYTES_VAR = "DSL_ALPHA_WORKER_GIB"
 
 
@@ -217,12 +216,6 @@ def projected_bytes(context_bytes: int, processes: int) -> int:
 
 def affordable_processes(context_bytes: int | None = None) -> int | None:
     """How many workers memory alone allows, ignoring the core count.
-
-    Split out of `default_processes` because the two callers want different things and
-    silently taking the minimum served only one of them. A campaign must not exceed either
-    limit, so it takes the minimum. A *benchmark* deliberately probes past the core count —
-    that is a legitimate measurement of a machine — but probing past RAM is not a
-    measurement, it is an `OOMKilled` with no traceback and a rented hour already spent.
 
     Returns None when the machine will not say what it has, which is not the same as zero:
     the caller must decide whether to proceed unguarded rather than be told "none fit".

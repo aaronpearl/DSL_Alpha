@@ -744,8 +744,7 @@ def test_a_stop_request_is_a_flag_not_an_immediate_death():
     """`stop_grace_period: 120s` bought nothing, because nothing caught SIGTERM.
 
     Measured on the real stack before this existed: `docker stop --time 120` returned in
-    **0 seconds**, the container exited **143**, and no checkpoint was written. Both
-    documents described a mechanism that did not exist.
+    **0 seconds**, the container exited **143**, and no checkpoint was written.
     """
     import os
     import signal
@@ -846,8 +845,7 @@ def test_a_measured_worker_peak_overrides_the_projection(monkeypatch):
 
     5.8 measured on this laptop, 11.1 for the same panel in a Linux container — and a
     campaign given a 10 GiB ceiling projected "~4.4 GB" and was `OOMKilled` anyway. A
-    projection wrong by 2.3x is not a safety margin, so the benchmark's measured `workerGiB`
-    can be handed to the campaign that follows it.
+    projection wrong by 2.3x is not a safety margin, so a measured peak can replace it.
     """
     import search.parallel as parallel
 

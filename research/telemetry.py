@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import re
 import threading
-from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
@@ -182,19 +181,6 @@ class EventSink:
                 return None
             self._next_id += 1
             return event
-
-    def read(self, after: int = 0) -> Iterator[dict[str, Any]]:
-        """Events with an id greater than `after`, for a reader catching up."""
-        if not self.path.exists():
-            return
-        with self.path.open() as handle:
-            for line in handle:
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
-                    continue  # a partial final line during a concurrent write
-                if record.get("event_id", 0) > after:
-                    yield record
 
 
 def type_name(exc: BaseException) -> str:

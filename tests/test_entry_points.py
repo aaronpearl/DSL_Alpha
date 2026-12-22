@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -231,3 +232,15 @@ def test_an_unevaluable_draw_is_skipped_rather_than_scored(ctx, monkeypatch):
 
 def random_alpha_null_size(calibration, ctx) -> int:
     return calibration.random_alpha_null(ctx, horizon=5, n_iter=5, seed=0).size
+
+
+# --- the lock files that CI installs and audits --------------------------------
+
+
+@pytest.mark.parametrize("name", ["requirements-lock.txt", "requirements-runtime.lock"])
+def test_every_locked_requirement_carries_a_hash(name):
+    lines = (Path(__file__).parent.parent / name).read_text().splitlines()
+    pinned = [i for i, line in enumerate(lines) if "==" in line and not line.startswith((" ", "#"))]
+    assert pinned, f"{name} pins nothing"
+    bare = [lines[i] for i in pinned if "--hash=sha256:" not in lines[i + 1]]
+    assert not bare, f"pinned without a hash: {bare}"

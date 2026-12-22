@@ -98,5 +98,5 @@ jobs:
       - run: cp .secrets.baseline /tmp/baseline.before
       - run: >-
           detect-secrets scan --baseline .secrets.baseline --no-verify
-          --exclude-files '(^|/)(\.git/|skills-lock\.json$|\.secrets\.baseline$)'
+          --exclude-files '(^|/)(\.git/|\.secrets\.baseline$)'
       - run: python .github/check_secrets_baseline.py

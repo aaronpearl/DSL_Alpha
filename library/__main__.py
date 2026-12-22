@@ -8,7 +8,7 @@ python -m library prune --dry-run       what would be collapsed as duplicates
 python -m library prune                 collapse them
 python -m library validate              score stored alphas out of sample
 python -m library reset                 empty the library
-python -m library migrate               apply schema changes as the owner role
+python -m library migrate               apply schema changes
 """
 
 from __future__ import annotations

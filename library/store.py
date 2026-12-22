@@ -46,11 +46,9 @@ MIGRATIONS_PATH = Path(__file__).parent / "migrations"
 
 #: Environment variable naming a file whose contents are the database password.
 #:
-#: Container secrets arrive as files, not strings — and that is the safer shape: a
-#: password interpolated into `DSL_ALPHA_DSN` is visible in `docker inspect`, in the
-#: process table, in Compose's rendered config and in any log line that prints the DSN
-#: before redaction. The file is read at connection time and passed as a separate libpq
-#: parameter, so it never becomes part of a string anything else might echo.
+#: A password written into `DSL_ALPHA_DSN` is visible in the process table and in any log
+#: line that prints the DSN before redaction. The file is read at connection time and passed
+#: as a separate libpq parameter, so it never becomes part of a string anything else echoes.
 PASSWORD_FILE_VAR = "DSL_ALPHA_PASSWORD_FILE"
 
 
@@ -90,13 +88,7 @@ def _password_from_file() -> str | None:
 
 
 def connect(dsn: str | None = None) -> Connection:
-    """Open a connection, taking the password from a secret file when one is configured.
-
-    PostgreSQL in Compose receives its password through `POSTGRES_PASSWORD_FILE` while the
-    DSN carried none and nothing bridged the two, so `pg_isready` reported the database
-    healthy while every application connection was rejected — a health check that actively
-    concealed the fault.
-    """
+    """Open a connection, taking the password from a secret file when one is configured."""
     dsn = default_dsn() if dsn is None else dsn
     parameters: dict[str, Any] = {}
     password = _password_from_file()
@@ -171,7 +163,7 @@ def require_current_schema(conn: Connection) -> int:
     if actual != required:
         raise LibraryError(
             f"database schema is version {actual}, expected {required}; "
-            "run `python -m library migrate` with the migration-owner role"
+            "run `python -m library migrate`"
         )
     return actual
 
