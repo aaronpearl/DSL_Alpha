@@ -3,10 +3,10 @@
 This turns a forecast into a strategy: positions, trades, costs and a net return series.
 It is the first stage where anything is claimed about money rather than about prediction.
 
-The timing contract is BLUEPRINT's, and it is the whole reason the engine exists as a
-separate layer. A signal computed from data through the close of day *t* is traded at the
-close of *t+1* and earns the return from *t+1* to *t+2*. Nothing here may consult a price
-the signal could not have seen.
+The timing contract is M6 in `docs/CONFORMANCE.md`, and it is the whole reason the engine
+exists as a separate layer. A signal computed from data through the close of day *t* is
+traded at the close of *t+1* and earns the return from *t+1* to *t+2*. Nothing here may
+consult a price the signal could not have seen.
 
 Rebalancing is sequential rather than vectorised, because it has to be. Positions drift
 with returns between rebalances, and a turnover cap makes today's holdings depend on

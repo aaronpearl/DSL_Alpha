@@ -12,7 +12,7 @@ put it in `library/`, where the import-graph test correctly rejected it. That re
 was the more interesting finding: **no layer was permitted to compose ensemble,
 backtesting and validation**, which is precisely why this stage had never been wired. The
 contract mandated a pipeline ending at Tier 2 while forbidding the only edge that could
-deliver one. See the 2026-08-16 amendment in §3.
+deliver one.
 
 The chain, in one command:
 

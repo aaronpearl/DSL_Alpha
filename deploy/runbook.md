@@ -50,7 +50,7 @@ worker ceiling it derives from them, so this does not have to be done by hand.
 
 ## Rent, benchmark, then decide
 
-Every cost figure in `docs/BLUEPRINT.md` rests on `t_c ≈ 1.3 s`
+Every campaign cost figure rests on `t_c ≈ 1.3 s`
 measured on a laptop and an assumed parallel efficiency of 0.75. **Neither has been
 observed on rented hardware.** Replace both before authorising a campaign:
 
