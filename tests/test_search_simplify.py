@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from conftest import scoring_for
 
 from backtesting.metrics import rank_ic
 from backtesting.returns import forward_returns
@@ -70,9 +71,14 @@ def test_the_folded_form_really_is_the_same_alpha_up_to_sign(dsl_context):
 def test_the_search_rejects_a_sign_duplicate(dsl_context):
     from search.fitness import evaluate_fitness
 
-    fwd = forward_returns(dsl_context.panels["close"], 5)
-    assert evaluate_fitness(parse("ts_slope(neg(close), 20)"), dsl_context, fwd).rejected == (
-        "sign duplicate"
-    )
+    forward_returns(dsl_context.panels["close"], 5)
+    assert evaluate_fitness(
+        parse("ts_slope(neg(close), 20)"), dsl_context, scoring_for(dsl_context)
+    ).rejected == ("sign duplicate")
     # The form it folds to is exactly what the search should keep instead.
-    assert evaluate_fitness(parse("ts_slope(close, 20)"), dsl_context, fwd).rejected == ""
+    assert (
+        evaluate_fitness(
+            parse("ts_slope(close, 20)"), dsl_context, scoring_for(dsl_context)
+        ).rejected
+        == ""
+    )

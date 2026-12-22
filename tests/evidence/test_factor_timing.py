@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 import statsmodels.api as sm
 
-from backtesting.returns import alpha_returns, forward_returns
+from backtesting.returns import alpha_returns
 from data.factors import FACTOR_COLUMNS, FactorError
 from dsl import Context, evaluate_alpha, parse
 from research import runner
@@ -59,7 +59,7 @@ def search_inputs(monkeypatch, tmp_path, ctx, factors):
     seen = {}
 
     def capture(*args, **kwargs):
-        seen.update(kwargs["fitness_kwargs"])
+        seen["scoring"] = args[1]
         raise PoolReached
 
     split = runner.split_context
@@ -79,14 +79,13 @@ def search_inputs(monkeypatch, tmp_path, ctx, factors):
             snapshot=tmp_path / "2026-01-01",
             checkpoint_dir=tmp_path,
         )
-    return seen.pop("train"), seen
+    return seen["train"], seen["scoring"]
 
 
 def r_squared_in_search(train, scoring):
-    daily = forward_returns(train.panels["close"], 1)
     signal = evaluate_alpha(CLONE, train)
-    earned = alpha_returns(signal, daily)
-    residual = factor_residual_series(signal, daily, scoring["factors"])
+    earned = alpha_returns(signal, scoring.daily)
+    residual = factor_residual_series(signal, scoring.daily, scoring.factors)
     assert residual is not None
     return 1.0 - residual.var() / earned.loc[residual.index].var()
 
@@ -106,11 +105,8 @@ def test_the_search_explains_a_factor_clone(monkeypatch, tmp_path, world):
 def test_the_search_pays_nothing_for_a_factor_clone(monkeypatch, tmp_path, world):
     ctx, factors = world
     train, scoring = search_inputs(monkeypatch, tmp_path, ctx, factors)
-    close = train.panels["close"]
-    result = evaluate_fitness(
-        CLONE, train, forward_returns(close, 5), daily_fwd=forward_returns(close, 1), **scoring
-    )
-    earned = alpha_returns(evaluate_alpha(CLONE, train), forward_returns(close, 1))
+    result = evaluate_fitness(CLONE, train, scoring)
+    earned = alpha_returns(evaluate_alpha(CLONE, train), scoring.daily)
     raw = earned.mean() / earned.std()
     print(f"clone daily Sharpe: raw {raw:+.4f}, after factors {result.residual_sharpe:+.4f}")
     assert abs(result.residual_sharpe) < 0.5 * abs(raw)
@@ -196,7 +192,7 @@ def test_days_without_factor_data_are_counted(monkeypatch, tmp_path, world, capl
     train_end = int(T * 0.6) - 5
     with caplog.at_level(logging.WARNING):
         search_inputs(monkeypatch, tmp_path, ctx, factors.iloc[: train_end - 40])
-    assert "no factor data for 42 of 895 training sessions" in caplog.text
+    assert "no factor data for 40 of 895 training sessions" in caplog.text
 
     verdict = attributed(ctx, factors.iloc[: T - 40])
     # 40 missing sessions, of which each explains the signal dated two sessions before it.

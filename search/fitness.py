@@ -7,9 +7,9 @@ Optimising IC alone would have selected it, and thousands of its relatives. A se
 against a single number finds whatever degenerate corner of expression space maximises
 that number.
 
-**The magnitude term.** By default `|ICIR|` — predictive power per unit of its own
-instability. When a factor matrix is supplied, which production always does, it is
-instead the per-period Sharpe ratio of the alpha's return stream *after* the known factors are
+**The magnitude term.** `Scoring.objective` names it. `raw_ic` is `|ICIR|`: predictive
+power per unit of its own instability. `factor_residual`, the default for a campaign, is
+the per-period Sharpe ratio of the alpha's return stream *after* the known factors are
 regressed out, so the search is paid only for what the known premia do not already
 explain. These are different statistics on different objects and their scales differ by
 an order of magnitude, so `Fitness.scored_on` records which one produced `value`. Nothing
@@ -59,10 +59,9 @@ from backtesting.metrics import (
 from backtesting.returns import alpha_returns
 from dsl import Context, Expr, Op, canonical, evaluate_alpha, size, walk
 
+from .scoring import FITNESS_VERSION, MIN_SCORED_DATES, Scoring
 from .simplify import fold_negations
 
-#: Below this many scored dates the estimate is noise, whatever it says.
-MIN_SCORED_DATES = 100
 #: Below this coverage the alpha is defined on too little of the cross-section.
 MIN_COVERAGE = 0.20
 
@@ -111,17 +110,6 @@ STABILITY_WEIGHT = 0.9
 #: of nor behind a measured one. See `block_stability` for why 1.0 was wrong.
 UNMEASURED_STABILITY = 0.5
 
-#: Bumped when the scoring arithmetic changes in a way that makes stored fitness values
-#: incomparable. Version 1 *subtracted* `turnover_penalty * churn` and
-#: `complexity_penalty * complexity`; version 2 multiplies by `(1 - discount * ...)`,
-#: scores the factor residual rather than the raw ICIR, and measures IC within sector.
-#: Version 3 joins factor returns on the session the return is earned and adds the
-#: short-term-reversal factor, so its residuals are different numbers from version 2's.
-#: Those parameters kept their names and their values across the change, so nothing in a
-#: stored config, checkpoint or CLI invocation marked which arithmetic produced a row.
-FITNESS_VERSION = 3
-
-
 #: Cells sampled from a signal to fingerprint it. Enough to estimate a correlation,
 #: cheap enough to carry for every individual in every generation.
 FINGERPRINT_SIZE = 1024
@@ -164,7 +152,7 @@ class Fitness:
     rejected: str = ""
     fingerprint: np.ndarray | None = None
     #: Per-period Sharpe ratio of the return stream left after the known factors are
-    #: removed. NaN when no factor matrix was supplied. Named for what it is: an
+    #: removed. NaN when the objective is `raw_ic`. Named for what it is: an
     #: information ratio of an IC series and a Sharpe ratio of a return series are
     #: different statistics with different scales.
     residual_sharpe: float = float("nan")
@@ -304,22 +292,24 @@ def block_stability(series: pd.Series, n_blocks: int = STABILITY_BLOCKS) -> tupl
 def evaluate_fitness(
     expr: Expr,
     ctx: Context,
-    fwd: pd.DataFrame,
+    scoring: Scoring,
     n_quantiles: int = 5,
     complexity_discount: float = 0.01,
     turnover_discount: float = 0.30,
     max_complexity: int = 30,
-    factors: np.ndarray | None = None,
-    daily_fwd: pd.DataFrame | None = None,
     stability_weight: float = STABILITY_WEIGHT,
 ) -> Fitness:
     """Score one candidate on the in-sample window.
+
+    `scoring` is the run's single definition of the target; see `search/scoring.py`. A
+    mistake in it is raised, never returned as a rejected formula.
 
     The absolute ICIR is used, so an alpha that predicts reliably in the wrong
     direction is as valuable as one that predicts in the right direction — the sign is
     free to flip at the portfolio stage and discarding those would waste half the
     search space.
     """
+    scoring.require(ctx)
     complexity = size(expr)
     if complexity > max_complexity:
         return Fitness(value=-np.inf, complexity=complexity, rejected="too complex")
@@ -351,7 +341,7 @@ def evaluate_fitness(
 
     # Within sector: the signal has no cross-sector variation by construction, so a
     # whole-universe correlation puts all of it in the denominator as noise.
-    ic = rank_ic_within_sector(signal, fwd, ctx.sectors)
+    ic = rank_ic_within_sector(signal, scoring.labels, ctx.sectors)
     scored = int(ic.notna().sum())
     if scored < MIN_SCORED_DATES:
         return Fitness(
@@ -366,9 +356,6 @@ def evaluate_fitness(
     if not np.isfinite(std) or std <= 0:
         return Fitness(value=-np.inf, complexity=complexity, rejected="degenerate ic")
     icir = mean / std
-    # The default magnitude term. Replaced below by the factor residual when a factor
-    # matrix is supplied; `scored_on` records which, so a stored row is self-describing.
-    magnitude = abs(icir)
 
     # What the score is built from. Everything that discounts it below is computed on
     # this same object. The previous version took the magnitude from the factor residual
@@ -378,14 +365,11 @@ def evaluate_fitness(
     residual_sharpe = float("nan")
     scored_series = ic
 
-    if factors is not None and daily_fwd is not None:
-        # Fail closed. Asking for factor-orthogonal scoring and silently receiving raw
-        # ICIR when the residual cannot be built is the worst of both: the run reports a
-        # mode it did not use, and the resulting rows mix two statistics whose scales
-        # differ by an order of magnitude, under one column. A candidate whose residual
-        # is undefined has not been scored in the requested mode, so it is rejected with
-        # a reason that names the cause rather than the candidate.
-        residual = factor_residual_series(signal, daily_fwd, factors)
+    if scoring.factors is not None:
+        # A candidate whose residual is undefined has not been scored in the requested
+        # mode, so it is rejected. Falling back to its ICIR would put two statistics
+        # whose scales differ by an order of magnitude under one column.
+        residual = factor_residual_series(signal, scoring.daily, scoring.factors)
         if residual is None:
             return Fitness(value=-np.inf, complexity=complexity, rejected="no factor residual")
         if not np.isfinite(residual.std(ddof=1)) or float(residual.std(ddof=1)) <= 0:

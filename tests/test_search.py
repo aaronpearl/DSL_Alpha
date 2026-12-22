@@ -11,6 +11,7 @@ from collections import Counter
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import scoring_for
 
 from backtesting.returns import forward_returns
 from dsl import Context, Type, canonical, parse
@@ -118,32 +119,34 @@ def test_operators_leave_the_parent_untouched(rng):
 
 
 def test_fitness_rejects_oversized_trees(dsl_context):
-    fwd = forward_returns(dsl_context.panels["close"], 5)
-    f = evaluate_fitness(parse("cs_rank(close)"), dsl_context, fwd, max_complexity=1)
+    forward_returns(dsl_context.panels["close"], 5)
+    f = evaluate_fitness(
+        parse("cs_rank(close)"), dsl_context, scoring_for(dsl_context), max_complexity=1
+    )
     assert not f.viable and f.rejected == "too complex"
 
 
 def test_fitness_penalises_complexity(dsl_context):
-    fwd = forward_returns(dsl_context.panels["close"], 5)
+    forward_returns(dsl_context.panels["close"], 5)
     expr = parse("cs_rank(ts_returns(close, 5))")
-    lenient = evaluate_fitness(expr, dsl_context, fwd, complexity_discount=0.0)
-    strict = evaluate_fitness(expr, dsl_context, fwd, complexity_discount=0.5)
+    lenient = evaluate_fitness(expr, dsl_context, scoring_for(dsl_context), complexity_discount=0.0)
+    strict = evaluate_fitness(expr, dsl_context, scoring_for(dsl_context), complexity_discount=0.5)
     assert strict.value < lenient.value
 
 
 def test_fitness_penalises_turnover(dsl_context):
-    fwd = forward_returns(dsl_context.panels["close"], 5)
+    forward_returns(dsl_context.panels["close"], 5)
     expr = parse("cs_rank(ts_returns(close, 5))")
-    free = evaluate_fitness(expr, dsl_context, fwd, turnover_discount=0.0)
-    charged = evaluate_fitness(expr, dsl_context, fwd, turnover_discount=2.0)
+    free = evaluate_fitness(expr, dsl_context, scoring_for(dsl_context), turnover_discount=0.0)
+    charged = evaluate_fitness(expr, dsl_context, scoring_for(dsl_context), turnover_discount=2.0)
     assert charged.value < free.value
 
 
 def test_fitness_is_sign_agnostic(dsl_context):
     """A reliably inverted alpha is as useful as a direct one; the sign is free."""
-    fwd = forward_returns(dsl_context.panels["close"], 5)
-    direct = evaluate_fitness(parse("cs_rank(ts_returns(close, 5))"), dsl_context, fwd)
-    inverse = evaluate_fitness(parse("cs_rank(neg(ts_returns(close, 5)))"), dsl_context, fwd)
+    scoring = scoring_for(dsl_context)
+    direct = evaluate_fitness(parse("cs_rank(ts_returns(close, 5))"), dsl_context, scoring)
+    inverse = evaluate_fitness(parse("cs_rank(neg(ts_returns(close, 5)))"), dsl_context, scoring)
     assert direct.icir == pytest.approx(-inverse.icir, abs=1e-9)
     assert abs(direct.value - inverse.value) < 0.2
 
@@ -217,8 +220,8 @@ def test_tournament_prefers_higher_fitness(rng):
 
 def test_evolution_improves_and_stays_reproducible(dsl_context):
     kwargs = dict(generations=4, population_size=16, seed=11, keep_best=8)
-    first = evolve(dsl_context, **kwargs)
-    again = evolve(dsl_context, **kwargs)
+    first = evolve(dsl_context, scoring_for(dsl_context), **kwargs)
+    again = evolve(dsl_context, scoring_for(dsl_context), **kwargs)
     assert [canonical(i.expr) for i in first.best] == [canonical(i.expr) for i in again.best]
     assert first.history["best"].iloc[-1] >= first.history["best"].iloc[0]
     assert first.trials > 0
@@ -226,13 +229,17 @@ def test_evolution_improves_and_stays_reproducible(dsl_context):
 
 
 def test_evolution_reuses_the_cache(dsl_context):
-    result = evolve(dsl_context, generations=4, population_size=16, seed=2)
+    result = evolve(
+        dsl_context, scoring_for(dsl_context), generations=4, population_size=16, seed=2
+    )
     assert result.cache_hits > 0, "a GA regenerates identical trees; they must be cached"
     assert result.trials < 4 * 16
 
 
 def test_result_table_is_reportable(dsl_context):
-    table = evolve(dsl_context, generations=2, population_size=12, seed=5).table(top=3)
+    table = evolve(
+        dsl_context, scoring_for(dsl_context), generations=2, population_size=12, seed=5
+    ).table(top=3)
     assert set(table.columns) >= {"expression", "fitness", "icir", "monotonicity", "nodes"}
 
 
@@ -275,7 +282,9 @@ def planted_context(make_ctx) -> Context:
 def test_search_recovers_a_planted_signal(planted_context):
     """Proof the search finds structure, not just that it runs without error."""
     is_ctx, _ = split_context(planted_context, 0.7)
-    result = evolve(is_ctx, generations=8, population_size=30, seed=4, keep_best=10)
+    result = evolve(
+        is_ctx, scoring_for(is_ctx), generations=8, population_size=30, seed=4, keep_best=10
+    )
 
     assert result.best, "no viable alpha survived"
     best = result.best[0]
@@ -327,12 +336,12 @@ def _noise_decay_ratio(make_ctx, seed: int) -> float | None:
     ctx = Context(panels=panels, market=base.market, sectors=base.sectors, min_names_per_sector=5)
 
     is_ctx, oos_ctx = split_context(ctx, 0.6)
-    result = evolve(is_ctx, generations=6, population_size=24, seed=seed)
+    result = evolve(is_ctx, scoring_for(is_ctx), generations=6, population_size=24, seed=seed)
     if not result.best:
         return None
 
     best = result.best[0]
-    oos = evaluate_fitness(best.expr, oos_ctx, forward_returns(oos_ctx.panels["close"], 5))
+    oos = evaluate_fitness(best.expr, oos_ctx, scoring_for(oos_ctx))
     if not np.isfinite(oos.icir) or not np.isfinite(best.fitness.icir):
         return None
     if abs(best.fitness.icir) == 0:
@@ -463,7 +472,13 @@ def test_a_short_elite_list_still_produces_a_full_generation():
     sys.path.insert(0, "tests")
     from conftest import make_context
 
-    result = evolve(make_context(seed=4, n_dates=400), generations=2, population_size=20, seed=1)
+    result = evolve(
+        ctx := make_context(seed=4, n_dates=400),
+        scoring_for(ctx),
+        generations=2,
+        population_size=20,
+        seed=1,
+    )
     assert result.trials > 20
 
 
@@ -574,9 +589,11 @@ def test_a_no_op_root_is_rejected_without_being_evaluated(dsl_context):
     """
     from search.fitness import NO_OP_ROOTS, evaluate_fitness
 
-    fwd = forward_returns(dsl_context.panels["close"], 5)
+    forward_returns(dsl_context.panels["close"], 5)
     for name in sorted(NO_OP_ROOTS):
-        result = evaluate_fitness(parse(f"{name}(ts_returns(close, 5))"), dsl_context, fwd)
+        result = evaluate_fitness(
+            parse(f"{name}(ts_returns(close, 5))"), dsl_context, scoring_for(dsl_context)
+        )
         assert result.rejected == "redundant root", name
         assert not result.viable
 
@@ -586,8 +603,10 @@ def test_cs_rank_is_not_treated_as_a_no_op(dsl_context):
     from search.fitness import NO_OP_ROOTS, evaluate_fitness
 
     assert "cs_rank" not in NO_OP_ROOTS
-    fwd = forward_returns(dsl_context.panels["close"], 5)
-    result = evaluate_fitness(parse("cs_rank(ts_returns(close, 5))"), dsl_context, fwd)
+    forward_returns(dsl_context.panels["close"], 5)
+    result = evaluate_fitness(
+        parse("cs_rank(ts_returns(close, 5))"), dsl_context, scoring_for(dsl_context)
+    )
     assert result.rejected == ""
     assert np.isfinite(result.value)
 
@@ -691,9 +710,8 @@ def test_elites_never_consume_the_whole_population():
     sys.path.insert(0, "tests")
     from conftest import make_context
 
-    result = evolve(
-        make_context(seed=3, n_dates=400), generations=3, population_size=12, elite=40, seed=1
-    )
+    ctx = make_context(seed=3, n_dates=400)
+    result = evolve(ctx, scoring_for(ctx), generations=3, population_size=12, elite=40, seed=1)
     assert result.trials > 12, "offspring must still be generated"
     assert result.cache_hits >= 0
 
@@ -745,26 +763,32 @@ def test_a_tree_that_branches_too_often_is_rejected(dsl_context):
     """Branching is what carves history into cases; enough of it memorises them."""
     from search.fitness import MAX_BRANCHING, branching_nodes, evaluate_fitness
 
-    fwd = forward_returns(dsl_context.panels["close"], 5)
+    forward_returns(dsl_context.panels["close"], 5)
     over = parse(
         "where(gt(close, open), where(gt(high, low), "
         "where(lt(volume, close), close, open), open), 0.0)"
     )
     assert branching_nodes(over) > MAX_BRANCHING
-    assert evaluate_fitness(over, dsl_context, fwd).rejected == "too many branches"
+    assert (
+        evaluate_fitness(over, dsl_context, scoring_for(dsl_context)).rejected
+        == "too many branches"
+    )
 
 
 def test_a_condition_built_from_too_many_connectives_is_rejected(dsl_context):
     """One connective is a usable regime filter; two is a boolean tree carving episodes."""
     from search.fitness import MAX_CONNECTIVES, connective_nodes, evaluate_fitness
 
-    fwd = forward_returns(dsl_context.panels["close"], 5)
+    forward_returns(dsl_context.panels["close"], 5)
     over = parse(
         "where(and(gt(close, open), or(lt(high, low), gt(volume, close))), "
         "ts_returns(close, 5), 0.0)"
     )
     assert connective_nodes(over) > MAX_CONNECTIVES
-    assert evaluate_fitness(over, dsl_context, fwd).rejected == "condition too complex"
+    assert (
+        evaluate_fitness(over, dsl_context, scoring_for(dsl_context)).rejected
+        == "condition too complex"
+    )
 
 
 def test_comparisons_are_not_charged_against_the_branching_budget(dsl_context):
@@ -772,19 +796,19 @@ def test_comparisons_are_not_charged_against_the_branching_budget(dsl_context):
     only come from a comparison, so `trade_when(gt(..), x, lt(..))` cost three of two."""
     from search.fitness import MAX_BRANCHING, branching_nodes, evaluate_fitness
 
-    fwd = forward_returns(dsl_context.panels["close"], 5)
+    forward_returns(dsl_context.panels["close"], 5)
     expr = parse("trade_when(gt(vix, 20.0), ts_returns(close, 5), lt(vix, 12.0))")
     assert branching_nodes(expr) == 1 <= MAX_BRANCHING
-    assert evaluate_fitness(expr, dsl_context, fwd).rejected == ""
+    assert evaluate_fitness(expr, dsl_context, scoring_for(dsl_context)).rejected == ""
 
 
 def test_a_single_regime_condition_is_still_allowed(dsl_context):
     """The cap exists to stop carving, not to ban conditioning."""
     from search.fitness import evaluate_fitness
 
-    fwd = forward_returns(dsl_context.panels["close"], 5)
+    forward_returns(dsl_context.panels["close"], 5)
     modest = parse("where(gt(vix, 20.0), ts_returns(close, 5), ts_returns(close, 20))")
-    assert evaluate_fitness(modest, dsl_context, fwd).rejected == ""
+    assert evaluate_fitness(modest, dsl_context, scoring_for(dsl_context)).rejected == ""
 
 
 def test_arithmetic_depth_is_not_charged_as_conditional(dsl_context):
@@ -876,11 +900,7 @@ def test_a_perfectly_explained_alpha_does_not_produce_an_infinite_score(dsl_cont
     own = np.nansum(signal.to_numpy() * daily.to_numpy(), axis=1).reshape(-1, 1)
 
     result = evaluate_fitness(
-        parse("ts_returns(close, 5)"),
-        dsl_context,
-        forward_returns(dsl_context.panels["close"], 5),
-        factors=own,
-        daily_fwd=daily,
+        parse("ts_returns(close, 5)"), dsl_context, scoring_for(dsl_context, aligned=own)
     )
     assert np.isfinite(result.value)
 
@@ -952,15 +972,15 @@ def test_the_cost_penalties_do_not_swamp_a_small_edge():
     from search.fitness import evaluate_fitness
 
     ctx = make_context(seed=6, n_dates=700)
-    fwd = forward_returns(ctx.panels["close"], 5)
-    daily = forward_returns(ctx.panels["close"], 1)
+    forward_returns(ctx.panels["close"], 5)
+    forward_returns(ctx.panels["close"], 1)
     rng = np.random.default_rng(0)
     factors = rng.normal(0, 0.008, (len(ctx.index), 3))
 
     real = evaluate_fitness(
-        parse("cs_rank(ts_slope(close, 20))"), ctx, fwd, factors=factors, daily_fwd=daily
+        parse("cs_rank(ts_slope(close, 20))"), ctx, scoring_for(ctx, aligned=factors)
     )
-    trivial = evaluate_fitness(parse("cmf"), ctx, fwd, factors=factors, daily_fwd=daily)
+    trivial = evaluate_fitness(parse("cmf"), ctx, scoring_for(ctx, aligned=factors))
 
     assert real.value >= 0.0, "an alpha with an edge must not score negative"
     assert trivial.value >= 0.0
@@ -979,11 +999,15 @@ def test_cost_is_charged_as_a_share_of_the_edge():
     from conftest import make_context
 
     ctx = make_context(seed=7, n_dates=600)
-    fwd = forward_returns(ctx.panels["close"], 5)
+    forward_returns(ctx.panels["close"], 5)
     expr = parse("cs_rank(ts_returns(close, 5))")
 
-    cheap = evaluate_fitness(expr, ctx, fwd, turnover_discount=0.0, complexity_discount=0.0)
-    charged = evaluate_fitness(expr, ctx, fwd, turnover_discount=0.3, complexity_discount=0.01)
+    cheap = evaluate_fitness(
+        expr, ctx, scoring_for(ctx), turnover_discount=0.0, complexity_discount=0.0
+    )
+    charged = evaluate_fitness(
+        expr, ctx, scoring_for(ctx), turnover_discount=0.3, complexity_discount=0.01
+    )
 
     assert cheap.value >= charged.value >= 0.0
 
@@ -1000,7 +1024,9 @@ def test_a_run_stops_rather_than_swapping_the_machine():
 
     ctx = make_context(seed=2, n_dates=400)
     # A floor nothing can satisfy, so the guard must fire on the first check.
-    result = evolve_fn(ctx, generations=5, population_size=12, memory_floor=10**15)
+    result = evolve_fn(
+        ctx, scoring_for(ctx), generations=5, population_size=12, memory_floor=10**15
+    )
     assert result.stopped_because == "memory"
     # Not convergence: the search was still learning and was interrupted, so restarting
     # from scratch on this basis would throw away a working population.
@@ -1015,7 +1041,12 @@ def test_a_normal_run_is_not_stopped_by_the_guard():
 
     from search import evolve as evolve_fn
 
-    result = evolve_fn(make_context(seed=2, n_dates=400), generations=2, population_size=12)
+    result = evolve_fn(
+        ctx := make_context(seed=2, n_dates=400),
+        scoring_for(ctx),
+        generations=2,
+        population_size=12,
+    )
     assert result.stopped_because != "memory"
 
 
@@ -1071,14 +1102,14 @@ def test_the_scored_quantity_is_recorded_on_the_result():
     from search.fitness import evaluate_fitness
 
     ctx = make_context(seed=8, n_dates=700)
-    fwd = forward_returns(ctx.panels["close"], 5)
-    daily = forward_returns(ctx.panels["close"], 1)
+    forward_returns(ctx.panels["close"], 5)
+    forward_returns(ctx.panels["close"], 1)
     rng = np.random.default_rng(0)
     factors = rng.normal(0, 0.008, (len(ctx.index), 3))
     expr = parse("cs_rank(ts_returns(close, 5))")
 
-    plain = evaluate_fitness(expr, ctx, fwd)
-    residual = evaluate_fitness(expr, ctx, fwd, factors=factors, daily_fwd=daily)
+    plain = evaluate_fitness(expr, ctx, scoring_for(ctx))
+    residual = evaluate_fitness(expr, ctx, scoring_for(ctx, aligned=factors))
 
     assert plain.scored_on == "icir"
     assert np.isnan(plain.residual_sharpe)
@@ -1153,8 +1184,8 @@ def test_stability_is_computed_on_the_scored_object():
     ctx, fwd, daily, factors = _factor_setup()
     expr = parse("cs_rank(ts_returns(close, 5))")
 
-    plain = evaluate_fitness(expr, ctx, fwd)
-    residual = evaluate_fitness(expr, ctx, fwd, factors=factors, daily_fwd=daily)
+    plain = evaluate_fitness(expr, ctx, scoring_for(ctx))
+    residual = evaluate_fitness(expr, ctx, scoring_for(ctx, aligned=factors))
 
     assert plain.scored_on == "icir"
     assert residual.scored_on == "residual_sharpe"
@@ -1213,8 +1244,9 @@ def test_fitness_records_the_arithmetic_that_produced_it():
     from search.fitness import FITNESS_VERSION, evaluate_fitness
 
     ctx, fwd, _, _ = _factor_setup()
-    result = evaluate_fitness(parse("cs_rank(ts_returns(close, 5))"), ctx, fwd)
-    assert result.fitness_version == FITNESS_VERSION >= 2
+    result = evaluate_fitness(parse("cs_rank(ts_returns(close, 5))"), ctx, scoring_for(ctx))
+    assert result.fitness_version == FITNESS_VERSION
+    assert FITNESS_VERSION >= 3, "scores with the old factor timing are version 2"
 
 
 def test_monotonicity_is_no_longer_a_search_term():

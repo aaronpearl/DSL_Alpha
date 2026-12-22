@@ -10,8 +10,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from backtesting.returns import forward_returns
 from data.derived import with_derived
 from dsl import Context
+from search.scoring import Scoring
 
 N_DATES = 120
 # Sized to resemble a real sector cross-section. With only a handful of names per
@@ -72,6 +74,18 @@ def make_context(seed: int = 0, n_dates: int = N_DATES, min_names: int = 5) -> C
         columns=tickers,
     )
     return Context(panels=panels, market=market, sectors=sectors, min_names_per_sector=min_names)
+
+
+def scoring_for(ctx: Context, horizon: int = 5, aligned: np.ndarray | None = None) -> Scoring:
+    """A run's scoring inputs. `aligned` holds one factor row per date of `ctx`."""
+    close = ctx.panels["close"]
+    return Scoring(
+        objective="raw_ic" if aligned is None else "factor_residual",
+        horizon=horizon,
+        labels=forward_returns(close, horizon),
+        daily=forward_returns(close, 1),
+        factors=aligned,
+    )
 
 
 @pytest.fixture

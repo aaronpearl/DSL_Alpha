@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from conftest import scoring_for
 
 from benchmarks.bakeoff import DISTINCT_RHO, Bakeoff, EngineResult, count_distinct, run_pair
 
@@ -73,10 +74,7 @@ def test_an_empty_bakeoff_says_so_rather_than_dividing_by_zero():
 @pytest.mark.integration
 def test_both_engines_run_on_the_same_budget(dsl_context):
     """Reachability. The engines must actually be comparable, not merely both callable."""
-    from backtesting.returns import forward_returns
-
-    fwd = forward_returns(dsl_context.panels["close"], 5)
-    rows = run_pair(dsl_context, fwd, budget=40, seed=0, population=20)
+    rows = run_pair(dsl_context, scoring_for(dsl_context), budget=40, seed=0, population=20)
 
     assert {r.engine for r in rows} == {"genetic", "random"}
     for row in rows:

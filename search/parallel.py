@@ -15,7 +15,8 @@ leaving the number to be assumed again.
 Expressions cross the process boundary as canonical text rather than as objects. The
 text is the alpha's identity anyway, it pickles trivially, and re-parsing it in the
 worker is free next to the evaluation. Each worker loads the pinned panel snapshot once
-at start-up, so the panel is never sent over the wire.
+at start-up. What the formulas are scored against is not rebuilt there: the run's one
+`Scoring` object is sent to every worker, so a worker cannot score something else.
 """
 
 from __future__ import annotations
@@ -26,19 +27,15 @@ from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
-from typing import Any
-
-import pandas as pd
 
 from dsl import Context, Expr, canonical, parse
 
 from .fitness import Fitness, evaluate_fitness
+from .scoring import Scoring
 
 #: Per-worker state, populated once by the initializer.
 _CONTEXT: Context | None = None
-_FORWARD: pd.DataFrame | None = None
-_KWARGS: dict[str, Any] = {}
-_DAILY_FORWARD: pd.DataFrame | None = None
+_SCORING: Scoring | None = None
 
 
 #: Share of *currently free* memory the pool may take. Not a share of total: the machine
@@ -287,27 +284,15 @@ def memory_plan(context_bytes: int, processes: int) -> str:
     )
 
 
-def _init_worker(
-    snapshot: str, horizon: int, train_fraction: float, kwargs: dict[str, Any]
-) -> None:
-    """Load the panel once per worker, then slice it to the training segment."""
-    global _CONTEXT, _FORWARD, _KWARGS
-    from backtesting.returns import forward_returns
+def _init_worker(snapshot: str, scoring: Scoring) -> None:
+    """Load the panel once per worker and cut it to the dates the run is scored on."""
+    global _CONTEXT, _SCORING
     from data.panels_io import load_context
 
-    from .evolve import split_context
+    from .evolve import slice_context
 
-    global _DAILY_FORWARD
-
-    full = load_context(Path(snapshot))
-    _CONTEXT = split_context(full, train_fraction, purge=horizon)[0]
-    _FORWARD = forward_returns(_CONTEXT.panels["close"], horizon)
-    _KWARGS = kwargs
-    # The one-day forward panel is needed to build each alpha's return stream for the
-    # factor regression. Recomputing it per worker is far cheaper than pickling a panel
-    # of this size to every one of them at start-up.
-    if kwargs.get("factors") is not None:
-        _DAILY_FORWARD = forward_returns(_CONTEXT.panels["close"], 1)
+    _CONTEXT = slice_context(load_context(Path(snapshot)), 0, len(scoring.labels))
+    _SCORING = scoring
 
 
 def _score_one(text: str) -> tuple[str, Fitness, float]:
@@ -315,20 +300,18 @@ def _score_one(text: str) -> tuple[str, Fitness, float]:
 
     The third element is the seconds spent inside the worker. It is the only way to
     separate "this machine is slow" from "the pool was idle waiting for one straggler",
-    and that distinction is what decides whether more cores would help. A failed
+    and that distinction is what decides whether more cores would help. A rejected
     candidate is timed too — a rejection that takes four seconds still occupies a worker
     for four seconds.
+
+    Nothing is caught here. `evaluate_fitness` already turns a formula that cannot be
+    evaluated into a rejection, on every route; anything else it raises is a fault in the
+    run, and recording it as a bad formula would hide it.
     """
     started = time.perf_counter()
-    try:
-        if _CONTEXT is None or _FORWARD is None:
-            raise RuntimeError("parallel worker was not initialized")
-        kwargs: dict[str, Any] = dict(_KWARGS)
-        if _DAILY_FORWARD is not None:
-            kwargs["daily_fwd"] = _DAILY_FORWARD
-        fitness = evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **kwargs)
-    except Exception as exc:  # noqa: BLE001 - one bad candidate must not kill the pool
-        fitness = Fitness(value=float("-inf"), rejected=type(exc).__name__)
+    if _CONTEXT is None or _SCORING is None:
+        raise RuntimeError("parallel worker was not initialized")
+    fitness = evaluate_fitness(parse(text), _CONTEXT, _SCORING)
     return text, fitness, time.perf_counter() - started
 
 
@@ -347,17 +330,13 @@ class ParallelEvaluator:
     def __init__(
         self,
         snapshot: Path,
-        horizon: int = 5,
-        train_fraction: float = 0.6,
+        scoring: Scoring,
         processes: int | None = None,
         context_bytes: int | None = None,
-        fitness_kwargs: dict[str, Any] | None = None,
     ) -> None:
         self.snapshot = Path(snapshot)
-        self.horizon = horizon
-        self.train_fraction = train_fraction
+        self.scoring = scoring
         self.processes = processes or default_processes(context_bytes)
-        self.fitness_kwargs = fitness_kwargs or {}
         self._pool: ProcessPoolExecutor | None = None
         #: Seconds each candidate of the most recent batch spent being scored. Read by
         #: the caller immediately after `score`; kept here rather than returned so the
@@ -372,7 +351,7 @@ class ParallelEvaluator:
             max_workers=self.processes,
             mp_context=mp.get_context("spawn"),
             initializer=_init_worker,
-            initargs=(str(self.snapshot), self.horizon, self.train_fraction, self.fitness_kwargs),
+            initargs=(str(self.snapshot), self.scoring),
         )
         return self
 
@@ -392,19 +371,16 @@ class ParallelEvaluator:
         if not expressions:
             return {}
         texts = [canonical(e) for e in expressions]
-        if self._pool is None:  # fall back to in-process, for tests and small runs
-            results = [_score_one(t) for t in texts]
-        else:
-            try:
-                results = list(
-                    self._pool.map(_score_one, texts, chunksize=self.chunksize(len(texts)))
-                )
-            except BrokenProcessPool as broken:
-                raise WorkerLost(
-                    "a scoring worker died — almost always the kernel OOM killer taking it, "
-                    "since each worker holds its own copy of the panel. Lower the pool width "
-                    "or raise the memory limit."
-                ) from broken
+        if self._pool is None:
+            raise RuntimeError("the pool is not running; use `with ParallelEvaluator(...)`")
+        try:
+            results = list(self._pool.map(_score_one, texts, chunksize=self.chunksize(len(texts))))
+        except BrokenProcessPool as broken:
+            raise WorkerLost(
+                "a scoring worker died — almost always the kernel OOM killer taking it, "
+                "since each worker holds its own copy of the panel. Lower the pool width "
+                "or raise the memory limit."
+            ) from broken
         self.last_seconds = [seconds for _, _, seconds in results]
         return {text: fitness for text, fitness, _ in results}
 

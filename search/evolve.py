@@ -31,7 +31,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from backtesting.returns import forward_returns
 from dsl import Context, Expr, canonical, expr_hash
 
 from . import grammar as productive_grammar
@@ -40,6 +39,7 @@ from .generate import initial_population as retry_initial_population
 from .generate import random_alpha as retry_random_alpha
 from .operators import crossover, mutate
 from .parallel import MEMORY_FLOOR, memory_is_critical
+from .scoring import Scoring
 from .simplify import skeleton
 
 #: Which grammar builds new expressions. "productive" samples only productions that can
@@ -441,9 +441,9 @@ def tournament(
 
 def evolve(
     ctx: Context,
+    scoring: Scoring,
     generations: int = 20,
     population_size: int = 2000,
-    horizon: int = 5,
     elite: int | None = None,
     elite_fraction: float = 0.02,
     crossover_rate: float = 0.50,
@@ -454,7 +454,6 @@ def evolve(
     keep_best: int = 25,
     crowding_penalty: float = 0.25,
     verbose: bool = False,
-    fitness_kwargs: dict[str, Any] | None = None,
     memory_floor: int = MEMORY_FLOOR,
     crowding_prior: Sequence[np.ndarray] = (),
     evaluator: Any = None,
@@ -477,6 +476,8 @@ def evolve(
     each generation after elites is filled by crossover, mutation, and a share of fresh
     random trees, which keeps diversity from collapsing onto one lineage.
 
+    `scoring` is the target, built once for the whole run by `build_scoring`.
+
     `evaluator` scores a whole generation at once, which is what makes a process pool
     worth having. `seed_population` starts the search from known-good expressions rather
     than from noise, so successive runs compound instead of each beginning again.
@@ -495,19 +496,13 @@ def evolve(
     rng = np.random.default_rng(seed)
     if initial_rng_state is not None:
         rng.bit_generator.state = initial_rng_state
-    fwd = forward_returns(ctx.panels["close"], horizon)
     cache = FitnessCache()
     if initial_cache:
         cache.restore(initial_cache)
     initial_trials = cache.trials
-    kwargs = dict(fitness_kwargs or {})
-    # The factor regression needs a one-day forward panel; derive it once here rather
-    # than making every caller remember to supply it alongside the factor matrix.
-    if kwargs.get("factors") is not None and "daily_fwd" not in kwargs:
-        kwargs["daily_fwd"] = forward_returns(ctx.panels["close"], 1)
 
     def score(expr: Expr) -> Fitness:
-        return cache.get(expr, lambda e: evaluate_fitness(e, ctx, fwd, **kwargs))
+        return cache.get(expr, lambda e: evaluate_fitness(e, ctx, scoring))
 
     #: What the last `score_batch` cost. A generation's wall time is uninterpretable
     #: without it: a batch that was 90% cache hits is fast because of the cache, not

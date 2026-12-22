@@ -17,6 +17,7 @@ import time
 
 import numpy as np
 import pytest
+from conftest import scoring_for
 
 from dsl import canonical, parse
 from search.evolve import evolve
@@ -34,7 +35,15 @@ def small(make_ctx):
 
 def test_every_completed_generation_reports_what_it_cost(small):
     """The measurement the whole change exists for: a generation has a price."""
-    result = evolve(small, generations=3, population_size=16, seed=1, patience=None, verbose=False)
+    result = evolve(
+        small,
+        scoring_for(small),
+        generations=3,
+        population_size=16,
+        seed=1,
+        patience=None,
+        verbose=False,
+    )
 
     assert not result.history.empty
     for column in ("seconds", "score_seconds", "breed_seconds", "scored", "cached"):
@@ -48,7 +57,15 @@ def test_every_completed_generation_reports_what_it_cost(small):
 
 def test_the_phases_add_up_to_no_more_than_the_generation(small):
     """Scoring and breeding are disjoint parts of the same wall clock."""
-    result = evolve(small, generations=2, population_size=16, seed=2, patience=None, verbose=False)
+    result = evolve(
+        small,
+        scoring_for(small),
+        generations=2,
+        population_size=16,
+        seed=2,
+        patience=None,
+        verbose=False,
+    )
     timed = result.history.dropna(subset=["seconds"])
     total = timed["score_seconds"] + timed["breed_seconds"]
     # Equality up to the cost of the bookkeeping between the two phases.
@@ -63,9 +80,18 @@ def test_cache_hits_are_counted_apart_from_fresh_scoring(small):
     every per-candidate cost derived from the run is deflated by however much the search
     happened to repeat itself.
     """
-    first = evolve(small, generations=3, population_size=16, seed=3, patience=None, verbose=False)
+    first = evolve(
+        small,
+        scoring_for(small),
+        generations=3,
+        population_size=16,
+        seed=3,
+        patience=None,
+        verbose=False,
+    )
     replay = evolve(
         small,
+        scoring_for(small),
         generations=3,
         population_size=16,
         seed=3,
@@ -83,7 +109,15 @@ def test_cache_hits_are_counted_apart_from_fresh_scoring(small):
 
 def test_the_starting_population_is_timed_apart_from_generation_zero(small):
     """A one-off cost folded into the first generation makes it look permanently slower."""
-    result = evolve(small, generations=2, population_size=16, seed=4, patience=None, verbose=False)
+    result = evolve(
+        small,
+        scoring_for(small),
+        generations=2,
+        population_size=16,
+        seed=4,
+        patience=None,
+        verbose=False,
+    )
     assert result.setup_seconds > 0
     assert np.isfinite(result.setup_seconds)
 
@@ -97,6 +131,7 @@ def test_a_generation_that_stopped_early_has_no_timing_rather_than_zero(small):
     """
     result = evolve(
         small,
+        scoring_for(small),
         generations=12,
         population_size=10,
         seed=5,
@@ -117,8 +152,24 @@ def test_timing_does_not_change_the_search(small):
     Two runs at the same seed must agree on every result, and the timings are the only
     thing allowed to differ between them.
     """
-    first = evolve(small, generations=3, population_size=16, seed=9, patience=None, verbose=False)
-    second = evolve(small, generations=3, population_size=16, seed=9, patience=None, verbose=False)
+    first = evolve(
+        small,
+        scoring_for(small),
+        generations=3,
+        population_size=16,
+        seed=9,
+        patience=None,
+        verbose=False,
+    )
+    second = evolve(
+        small,
+        scoring_for(small),
+        generations=3,
+        population_size=16,
+        seed=9,
+        patience=None,
+        verbose=False,
+    )
 
     assert [canonical(i.expr) for i in first.best] == [canonical(i.expr) for i in second.best]
     assert [i.value for i in first.best] == [i.value for i in second.best]
@@ -131,7 +182,15 @@ def test_timings_survive_a_checkpoint(small, tmp_path):
     """A rented box that is interrupted must not lose the cost of what it already did."""
     from research.runner import LoopState, load_checkpoint, save_checkpoint
 
-    result = evolve(small, generations=2, population_size=12, seed=6, patience=None, verbose=False)
+    result = evolve(
+        small,
+        scoring_for(small),
+        generations=2,
+        population_size=12,
+        seed=6,
+        patience=None,
+        verbose=False,
+    )
     history = result.history.reset_index().to_dict("records")
     state = LoopState(evolution_history=history)
     save_checkpoint("timed", state, {}, [], tmp_path)
@@ -144,6 +203,7 @@ def test_timings_survive_a_checkpoint(small, tmp_path):
     # And a resumed run keeps them rather than starting the history over.
     resumed = evolve(
         small,
+        scoring_for(small),
         generations=3,
         population_size=12,
         seed=6,
@@ -161,11 +221,13 @@ def test_timings_survive_a_checkpoint(small, tmp_path):
 
 def test_the_evaluator_reports_what_each_candidate_cost(tmp_path, dsl_context):
     """Per-candidate cost is what separates a slow machine from an idle pool."""
+    from data.panels_io import load_context
     from tests.test_research_loop import write_snapshot
 
     snapshot = write_snapshot(tmp_path / "2026-01-01", dsl_context)
-    evaluator = ParallelEvaluator(snapshot, horizon=5)
-    scored = evaluator.score([parse("cs_rank(close)"), parse("cs_rank(ts_returns(close, 5))")])
+    scoring = scoring_for(load_context(snapshot))
+    with ParallelEvaluator(snapshot, scoring, processes=1) as evaluator:
+        scored = evaluator.score([parse("cs_rank(close)"), parse("cs_rank(ts_returns(close, 5))")])
 
     assert len(scored) == 2
     assert len(evaluator.last_seconds) == 2
@@ -174,7 +236,7 @@ def test_the_evaluator_reports_what_each_candidate_cost(tmp_path, dsl_context):
 
 def test_efficiency_is_the_share_of_the_pool_that_was_busy():
     """The number the build plan assumes is 0.75 and has never measured."""
-    evaluator = ParallelEvaluator("unused", processes=4)
+    evaluator = ParallelEvaluator("unused", None, processes=4)
     evaluator.last_seconds = [1.0, 1.0, 1.0, 1.0]
     # Four seconds of work, one second of wall clock, four workers: fully busy.
     assert evaluator.efficiency(1.0) == pytest.approx(1.0)
@@ -184,18 +246,19 @@ def test_efficiency_is_the_share_of_the_pool_that_was_busy():
 
 def test_efficiency_is_unmeasured_rather_than_zero_without_a_batch():
     """Nothing scored means nothing measured. Zero would read as a stalled machine."""
-    evaluator = ParallelEvaluator("unused", processes=4)
+    evaluator = ParallelEvaluator("unused", None, processes=4)
     assert np.isnan(evaluator.efficiency(1.0))
 
 
-def test_a_failed_candidate_is_still_timed(tmp_path, dsl_context):
+def test_a_rejected_candidate_is_still_timed(monkeypatch, dsl_context):
     """A rejection that takes four seconds still occupied a worker for four seconds."""
-    from search.parallel import _score_one
+    import search.parallel as parallel
 
-    text, fitness, seconds = _score_one("cs_rank(close)")
-    # No worker was initialised, so this fails — and still reports its cost.
-    assert fitness.rejected
-    assert seconds >= 0
+    monkeypatch.setattr(parallel, "_CONTEXT", dsl_context)
+    monkeypatch.setattr(parallel, "_SCORING", scoring_for(dsl_context))
+    _, fitness, seconds = parallel._score_one("cs_zscore(close)")
+    assert fitness.rejected == "redundant root"
+    assert seconds > 0
 
 
 # --- per validation ----------------------------------------------------------
@@ -503,7 +566,7 @@ def test_timing_overhead_is_negligible_against_a_scored_candidate():
 @pytest.mark.parametrize("workers", [1, 4, 8, 16, 32, 64, 128])
 def test_a_batch_can_reach_every_worker(workers):
     """The pool is handed chunks, so a chunk that is too large leaves workers idle."""
-    evaluator = ParallelEvaluator("unused", processes=workers)
+    evaluator = ParallelEvaluator("unused", None, processes=workers)
     batch = 16 * workers
     assert batch // evaluator.chunksize(batch) >= workers
 
@@ -511,7 +574,7 @@ def test_a_batch_can_reach_every_worker(workers):
 def test_chunksize_is_never_zero_or_larger_than_the_batch():
     """`n // (4 * workers)` is zero for small batches."""
     for workers in (1, 8, 64, 256):
-        evaluator = ParallelEvaluator("unused", processes=workers)
+        evaluator = ParallelEvaluator("unused", None, processes=workers)
         for n in (1, 3, 7, 64, 1000):
             size = evaluator.chunksize(n)
             assert 1 <= size <= n, f"chunksize({n}) at {workers} workers was {size}"

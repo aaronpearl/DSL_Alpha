@@ -17,6 +17,7 @@ import pathlib
 
 import pandas as pd
 import pytest
+from conftest import scoring_for
 
 from backtesting import PortfolioConfig, run_backtest
 from backtesting.returns import forward_returns
@@ -45,7 +46,7 @@ def test_the_pipeline_runs_end_to_end(panel):
     train, validation, _ = split_context(panel)
 
     # 1. Search produces expressions.
-    result = evolve(train, generations=2, population_size=16, seed=3)
+    result = evolve(train, scoring_for(train), generations=2, population_size=16, seed=3)
     assert result.best, "the search must return candidates"
     alphas = [ind.expr for ind in result.best[:3]]
 

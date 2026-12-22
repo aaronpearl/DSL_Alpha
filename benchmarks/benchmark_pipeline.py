@@ -24,6 +24,7 @@ from backtesting import PortfolioConfig, run_backtest
 from backtesting.returns import forward_returns
 from dsl import Context, evaluate_alpha, parse
 from search.fitness import evaluate_fitness
+from search.scoring import build_scoring
 from validation.resampling import permutation_test
 
 
@@ -72,6 +73,7 @@ def run(quick: bool = False, snapshot: Path | None = None) -> dict[str, Any]:
     close = ctx.panels["close"]
     volume = ctx.panels["volume"]
     fwd = forward_returns(close, 5)
+    scoring = build_scoring(ctx, "raw_ic", 5)
     expression = parse("cs_rank(ts_returns(close, 20))")
 
     def operator_evaluation() -> float:
@@ -86,7 +88,7 @@ def run(quick: bool = False, snapshot: Path | None = None) -> dict[str, Any]:
             parse("cs_rank(ts_mean(volume, 20))"),
             parse("cs_rank(ts_std(close, 10))"),
         )
-        scores = [evaluate_fitness(candidate, ctx, fwd) for candidate in candidates]
+        scores = [evaluate_fitness(candidate, ctx, scoring) for candidate in candidates]
         return sum(score.value if score.viable else -1.0 for score in scores)
 
     def validation_resampling() -> float:

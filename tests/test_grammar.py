@@ -13,6 +13,7 @@ from itertools import product
 
 import numpy as np
 import pytest
+from conftest import scoring_for
 
 from dsl import OPERATORS, Const, Expr, Feature, Op, Type, TypeError_, walk
 from search import random_alpha as retry_alpha
@@ -189,7 +190,14 @@ def test_both_grammars_are_selectable_and_run(dsl_context):
 
     forward_returns(dsl_context.panels["close"], 5)
     for name in GRAMMARS:
-        result = evolve(dsl_context, generations=1, population_size=8, seed=1, grammar=name)
+        result = evolve(
+            dsl_context,
+            scoring_for(dsl_context),
+            generations=1,
+            population_size=8,
+            seed=1,
+            grammar=name,
+        )
         assert result.trials > 0, name
 
 
@@ -199,4 +207,10 @@ def test_an_unknown_grammar_is_refused():
     from search import evolve
 
     with pytest.raises(ValueError, match="unknown grammar"):
-        evolve(make_context(seed=0, n_dates=200), generations=1, population_size=4, grammar="nope")
+        evolve(
+            ctx := make_context(seed=0, n_dates=200),
+            scoring_for(ctx),
+            generations=1,
+            population_size=4,
+            grammar="nope",
+        )

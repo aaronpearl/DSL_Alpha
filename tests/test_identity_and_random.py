@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from conftest import make_context
+from conftest import make_context, scoring_for
 
 from backtesting.returns import forward_returns
 from dsl import canonical, parse
@@ -110,44 +110,44 @@ def test_budget_counts_distinct_expressions_not_proposals(panel):
     """Counting proposals would let a generator look efficient by repeating itself, and
     would make the trial count an accident of the duplicate rate."""
     ctx, fwd = panel
-    result = random_search(ctx, fwd, budget=200, seed=0)
+    result = random_search(ctx, scoring_for(ctx), budget=200, seed=0)
     assert result.trials == 200
     assert result.duplicates > 0, "no duplicates at all suggests the counter is not wired"
 
 
 def test_no_expression_is_scored_twice(panel):
     ctx, fwd = panel
-    result = random_search(ctx, fwd, budget=150, seed=1)
+    result = random_search(ctx, scoring_for(ctx), budget=150, seed=1)
     texts = [canonical(i.expr) for i in result.best]
     assert len(texts) == len(set(texts))
 
 
 def test_random_search_is_deterministic_under_a_seed(panel):
     ctx, fwd = panel
-    a = random_search(ctx, fwd, budget=80, seed=5)
-    b = random_search(ctx, fwd, budget=80, seed=5)
+    a = random_search(ctx, scoring_for(ctx), budget=80, seed=5)
+    b = random_search(ctx, scoring_for(ctx), budget=80, seed=5)
     assert [canonical(i.expr) for i in a.best] == [canonical(i.expr) for i in b.best]
     assert a.trials == b.trials
 
 
 def test_a_different_seed_explores_differently(panel):
     ctx, fwd = panel
-    a = random_search(ctx, fwd, budget=80, seed=5)
-    b = random_search(ctx, fwd, budget=80, seed=6)
+    a = random_search(ctx, scoring_for(ctx), budget=80, seed=5)
+    b = random_search(ctx, scoring_for(ctx), budget=80, seed=6)
     assert [canonical(i.expr) for i in a.best] != [canonical(i.expr) for i in b.best]
 
 
 def test_it_finds_something_viable(panel):
     """A control that never produces a viable candidate cannot be a baseline."""
     ctx, fwd = panel
-    result = random_search(ctx, fwd, budget=200, seed=2)
+    result = random_search(ctx, scoring_for(ctx), budget=200, seed=2)
     assert result.viable > 0
     assert np.isfinite(result.best[0].value)
 
 
 def test_rejections_are_counted_separately_from_trials(panel):
     ctx, fwd = panel
-    result = random_search(ctx, fwd, budget=200, seed=3)
+    result = random_search(ctx, scoring_for(ctx), budget=200, seed=3)
     assert result.rejected > 0
     assert result.rejected <= result.trials
 
@@ -155,19 +155,19 @@ def test_rejections_are_counted_separately_from_trials(panel):
 def test_both_grammars_are_usable(panel):
     ctx, fwd = panel
     for grammar in ("productive", "retry"):
-        result = random_search(ctx, fwd, budget=60, seed=0, grammar=grammar)
+        result = random_search(ctx, scoring_for(ctx), budget=60, seed=0, grammar=grammar)
         assert result.trials == 60, grammar
 
 
 def test_an_unknown_grammar_is_refused(panel):
     ctx, fwd = panel
     with pytest.raises(ValueError, match="unknown grammar"):
-        random_search(ctx, fwd, budget=10, grammar="nope")
+        random_search(ctx, scoring_for(ctx), budget=10, grammar="nope")
 
 
 def test_keep_best_bounds_what_is_retained(panel):
     ctx, fwd = panel
-    result = random_search(ctx, fwd, budget=200, seed=4, keep_best=10)
+    result = random_search(ctx, scoring_for(ctx), budget=200, seed=4, keep_best=10)
     assert len(result.best) == 10
     values = [i.value for i in result.best]
     assert values == sorted(values, reverse=True)
