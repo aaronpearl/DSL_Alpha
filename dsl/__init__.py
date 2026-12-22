@@ -1,7 +1,7 @@
 """The alpha DSL: expression representation, typing, evaluation, serialization."""
 
 from .context import MIN_NAMES_PER_SECTOR, Context, ContextError
-from .evaluate import EvaluationError, evaluate, evaluate_alpha
+from .evaluate import EvaluationError, coverage, evaluate, evaluate_alpha
 from .expr import (
     Const,
     Expr,
@@ -34,6 +34,7 @@ __all__ = [
     "TypeError_",
     "canonical",
     "evaluate",
+    "coverage",
     "evaluate_alpha",
     "expr_hash",
     "max_lookback",

@@ -27,7 +27,9 @@ from dsl import Context
 #: stored config, checkpoint or CLI invocation marked which arithmetic produced a row.
 #: Version 3 joins factor returns on the session the return is earned and adds the
 #: short-term-reversal factor, so its residuals are different numbers from version 2's.
-FITNESS_VERSION = 3
+#: Version 4 measures coverage against the eligible stock-days, so formulas that version 3
+#: rejected as thin now have a score.
+FITNESS_VERSION = 4
 
 #: Below this many scored dates the estimate is noise, whatever it says.
 MIN_SCORED_DATES = 100

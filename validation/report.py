@@ -37,7 +37,7 @@ from backtesting.metrics import (
     spread_series,
 )
 from backtesting.returns import forward_returns
-from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash, max_lookback, size
+from dsl import Context, Expr, canonical, coverage, evaluate_alpha, expr_hash, max_lookback, size
 
 from .resampling import WalkForwardResult, walk_forward
 from .significance import Significance, significance
@@ -162,7 +162,7 @@ def score(
         signal_half_life=signal_half_life(signal),
         breadth=breadth,
         implied_ir=information_ratio_from_ic(summary["mean"], breadth),
-        coverage=float(signal.notna().mean().mean()),
+        coverage=coverage(signal, ctx),
         significance=significance(primary_ic, primary, seed=seed),
     )
 

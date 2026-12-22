@@ -7,6 +7,7 @@ trims the warm-up region the expression's own lookback makes unusable.
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from .context import Context
@@ -38,6 +39,19 @@ def evaluate(expr: Expr, ctx: Context) -> Value:
     args = [evaluate(child, ctx) for child in expr.children]
     kwargs = dict(zip(sig.params, expr.params, strict=True))
     return impl(*args, ctx=ctx, **kwargs)
+
+
+def coverage(signal: pd.DataFrame, ctx: Context) -> float:
+    """Share of the eligible stock-days on which the signal has a value.
+
+    Eligible means a scored session, a known sector and a price. The panel also has a
+    column for every name that ever left the index, about half of them on any day, and no
+    signal can cover those.
+    """
+    known = np.logical_or.reduce(ctx.sector_mask_arrays)
+    eligible = (known & ctx.panels["close"].notna().to_numpy())[ctx.warmup :]
+    covered = signal.notna().to_numpy()[ctx.warmup :]
+    return float(covered[eligible].mean()) if eligible.any() else 0.0
 
 
 def evaluate_alpha(expr: Expr, ctx: Context) -> pd.DataFrame:

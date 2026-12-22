@@ -52,12 +52,12 @@ from backtesting.metrics import (
     rank_ic_within_sector,
 )
 from backtesting.returns import alpha_returns
-from dsl import Context, Expr, Op, canonical, evaluate_alpha, size, walk
+from dsl import Context, Expr, Op, canonical, coverage, evaluate_alpha, size, walk
 
 from .scoring import FITNESS_VERSION, MIN_SCORED_DATES, Scoring
 from .simplify import fold_negations
 
-#: Below this coverage the alpha is defined on too little of the cross-section.
+#: Below this share of the eligible stock-days the alpha is defined on too few of them.
 MIN_COVERAGE = 0.20
 
 #: Root operators whose effect the evaluator's sector-neutral normalisation already
@@ -311,10 +311,10 @@ def evaluate_fitness(
     except Exception as exc:  # noqa: BLE001 - a bad candidate must not stop the run
         return Fitness(value=-np.inf, complexity=complexity, rejected=type(exc).__name__)
 
-    coverage = float(signal.notna().mean().mean())
-    if coverage < MIN_COVERAGE:
+    covered = coverage(signal, ctx)
+    if covered < MIN_COVERAGE:
         return Fitness(
-            value=-np.inf, complexity=complexity, coverage=coverage, rejected="thin coverage"
+            value=-np.inf, complexity=complexity, coverage=covered, rejected="thin coverage"
         )
 
     # Within sector: the signal has no cross-sector variation by construction, so a
@@ -325,7 +325,7 @@ def evaluate_fitness(
         return Fitness(
             value=-np.inf,
             complexity=complexity,
-            coverage=coverage,
+            coverage=covered,
             n_dates=scored,
             rejected="too few dates",
         )
@@ -403,7 +403,7 @@ def evaluate_fitness(
         icir=icir,
         turnover=churn,
         complexity=complexity,
-        coverage=coverage,
+        coverage=covered,
         n_dates=scored,
     )
 

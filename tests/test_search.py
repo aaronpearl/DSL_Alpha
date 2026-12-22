@@ -1511,3 +1511,46 @@ def test_normalising_the_seed_catalogue_does_not_collapse_it():
     seeds = seed_expressions()
     assert len(seeds) == len(SEED_EXPRESSIONS), "every seed must survive normalisation"
     assert len({canonical(e) for e in seeds}) == len(seeds), "and they must stay distinct"
+
+
+# --- coverage is a share of what could have been covered ----------------------
+
+
+def turnover_of_names(n_dates=600):
+    """Three sets of names, each in the index for a third of the time."""
+    rng = np.random.default_rng(2)
+    dates = pd.DatetimeIndex(list(pd.bdate_range("2004-01-01", periods=n_dates)))
+    names = [f"A{i:03d}" for i in range(180)]
+    third = n_dates // 3
+    live = pd.DataFrame(False, index=dates, columns=names)
+    for i in range(3):
+        live.iloc[i * third : (i + 1) * third, i::3] = True
+    moves = rng.normal(0, 0.02, live.shape)
+    panels = {
+        "close": pd.DataFrame(100 * np.exp(moves.cumsum(axis=0)), dates, names).where(live),
+        "volume": pd.DataFrame(rng.lognormal(13, 0.5, live.shape), dates, names).where(live),
+    }
+    sectors = pd.DataFrame([[f"S{i // 3 % 4}" for i in range(180)]] * n_dates, dates, names)
+    return Context(panels, {}, sectors.where(live))
+
+
+def test_a_formula_defined_on_every_live_name_has_full_coverage():
+    """Against every column it scored 0.33, because names that had left were counted."""
+    ctx = turnover_of_names()
+    result = evaluate_fitness(parse("cs_rank(volume)"), ctx, scoring_for(ctx))
+    assert result.coverage == pytest.approx(1.0)
+
+
+def test_names_outside_the_index_do_not_make_a_formula_thin():
+    """Live on half of each name's days. That is a sixth of all cells: under the 20% bar."""
+    ctx = turnover_of_names()
+    result = evaluate_fitness(parse("cs_rank(ts_mean(close, 100))"), ctx, scoring_for(ctx))
+    assert result.coverage == pytest.approx(0.5, abs=0.02)
+    assert result.rejected == ""
+
+
+def test_history_before_a_segment_is_not_part_of_its_coverage():
+    _, later = split_context(turnover_of_names(), 0.5)
+    result = evaluate_fitness(parse("cs_rank(volume)"), later, scoring_for(later))
+    assert later.warmup > 0
+    assert result.coverage == pytest.approx(1.0)
