@@ -255,6 +255,22 @@ def test_walk_forward_does_not_retain_noise(close, noise_signal):
     assert abs(result.mean_oos_ic) < 0.05
 
 
+def test_the_earlier_part_of_a_fold_knows_nothing_of_the_later_one(close):
+    """Its last label must be known before the test block opens."""
+    signal = close.pct_change(5)
+
+    def folds(prices):
+        labels = forward_returns(prices, 5)
+        return walk_forward(signal, labels, n_folds=3, min_train=100, horizon=5).folds
+
+    before = folds(close)
+    for k, start in before["test_start"].items():
+        changed = close.copy()
+        changed.loc[start:] *= np.linspace(0.5, 2.0, close.shape[1])
+        after = folds(changed)
+        assert after.loc[k, "is_mean_ic"] == before.loc[k, "is_mean_ic"]
+
+
 def test_walk_forward_needs_enough_history(close, noise_signal):
     result = walk_forward(noise_signal, forward_returns(close, 5), n_folds=5, min_train=10_000)
     assert len(result.folds) == 0

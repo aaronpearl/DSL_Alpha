@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from backtesting.metrics import ic_summary, rank_ic, rank_ic_within_sector
+from backtesting.returns import EXECUTION_GAP
 
 
 @dataclass(frozen=True)
@@ -56,14 +57,7 @@ def walk_forward(
     the block that follows. A rolling window instead holds the earlier length fixed,
     which is the better choice when the aim is to detect regime dependence.
 
-    **Two corrections.** The earlier section used to run right up to the test boundary,
-    so with an `h`-day label its last `h` observations were built from prices inside the
-    test block — the same seam leak `split_context` purges between segments, reintroduced
-    between folds. It is now purged by `horizon`.
-
-    And `oos_icir` was annualised with `ic_summary(oos_ic, 1)` regardless of the real
-    horizon, which overstates it by `sqrt(horizon)` — a factor of 2.2 at the default
-    5-day label. The configured horizon is now passed through.
+    `horizon` is the length of the labels in `fwd`.
     """
     index = signal.index
     n = len(index)
@@ -79,9 +73,9 @@ def walk_forward(
         test_start = min_train + k * fold_size
         test_end = test_start + fold_size if k < n_folds - 1 else n
         train_start = 0 if expanding else max(0, test_start - min_train)
-        # Purge the label window: an h-day forward return computed on the last measured
-        # date is made of prices from the first days of the test block.
-        train_end = max(train_start, test_start - horizon)
+        # A label is known only after the wait to trade and the holding period, so the
+        # last ones before the boundary are made of prices from the test block.
+        train_end = max(train_start, test_start - (EXECUTION_GAP + horizon))
 
         train = slice(train_start, train_end)
         test = slice(test_start, test_end)
