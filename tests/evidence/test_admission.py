@@ -1,0 +1,218 @@
+"""Which signals of a set are let into the pool, on panels whose answer is known.
+
+Everything here goes through `build_library`, the loop behind `python -m library validate`.
+Twenty unrelated signals, 200 names, 1,100 sessions. The first few predict; the rest do not.
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+from scipy.signal import lfilter
+
+from data.factors import FACTOR_COLUMNS
+from dsl import FEATURES, Context, Type, parse
+from validation.attribution import Attribution
+from validation.gates import measure_attribution
+from validation.pipeline import Thresholds, Verdict, build_library, decide
+from validation.significance import Significance
+
+T, N, SECTORS = 1100, 200, 10
+DATES = pd.DatetimeIndex(list(pd.bdate_range("2004-01-01", periods=T)))
+NAMES = [f"A{i:03d}" for i in range(N)]
+FIELDS = [n for n, kind in FEATURES.items() if kind is Type.PANEL and n not in ("close", "volume")]
+FIELDS = FIELDS[:20]
+COPIES = [i < 10 for i in range(20)]
+
+
+def slow_signal(rng, persistence):
+    """One value per name and day, each day mostly the day before."""
+    shocks = rng.normal(size=(T, N)) * np.sqrt(1.0 - persistence**2)
+    shocks[0] = rng.normal(size=N)
+    return lfilter([1.0], [1.0, -persistence], shocks, axis=0)
+
+
+def market(moves, fields, factors):
+    """A context whose prices make these daily moves, and the factor file beside it."""
+
+    def frame(values):
+        return pd.DataFrame(values, index=DATES, columns=NAMES)
+
+    ctx = Context(
+        panels={
+            "close": frame(100.0 * np.exp(np.cumsum(moves, axis=0))),
+            "volume": frame(1e8),
+            **{name: frame(values) for name, values in fields.items()},
+        },
+        market={"vix": pd.Series(20.0, index=DATES)},
+        sectors=frame([[f"S{i % SECTORS}" for i in range(N)]] * T),
+    )
+    return ctx, pd.DataFrame(factors, index=DATES, columns=FACTOR_COLUMNS)
+
+
+def world(seed, real, edge=0.0075, persistence=0.95):
+    """Prices driven by the first `real` signals; `edge` is each one's daily return in vols."""
+    rng = np.random.default_rng(seed)
+    fields, drift = {}, np.zeros((T, N))
+    for i, name in enumerate(FIELDS):
+        fields[name] = slow_signal(rng, persistence)
+        if i < real:
+            drift[2:] += edge * fields[name][:-2]
+    moves = 0.015 * (rng.normal(size=(T, N)) + drift)
+    return market(moves, fields, rng.normal(0.0, 0.008, (T, len(FACTOR_COLUMNS))))
+
+
+def priced_factor_world(seed):
+    """Half the fields copy one characteristic that a known factor pays for; half are noise.
+
+    The copies predict returns and add nothing to the factor, so nothing here should get in.
+    """
+    rng = np.random.default_rng(seed)
+    characteristic, premium = slow_signal(rng, 0.99), rng.normal(0.13, 1.0, T)
+    fields = {
+        name: slow_signal(rng, 0.95) * (0.4 if copy else 1.0) + (characteristic if copy else 0.0)
+        for name, copy in zip(FIELDS, COPIES, strict=True)
+    }
+    moves = 0.015 * rng.normal(size=(T, N))
+    moves[2:] += 0.004 * premium[2:, None] * characteristic[:-2]
+    factors = rng.normal(0.0, 0.008, (T, len(FACTOR_COLUMNS)))
+    factors[:, 0] = 0.008 * premium
+    return market(moves, fields, factors)
+
+
+def admitted(ctx, factors, formulas):
+    result = build_library(formulas, ctx, factors, n_trials=1, in_sample_ic=[0.01] * len(formulas))
+    print(result.table().drop(columns="expression").round(3).to_string())
+    return result
+
+
+def candidate(p_value, alpha_t=5.0, reason=""):
+    """A measured candidate: how sure its IC is, and how sure the gain beyond the factors."""
+    return Verdict(
+        expression="x",
+        alpha_hash="x",
+        rejected_by=reason,
+        significance=Significance(tstat=3.0, p_value=p_value),
+        attribution=Attribution(0.001, 0.25, alpha_tstat=alpha_t, r_squared=0.0, n_obs=900),
+    )
+
+
+def judged(first, others=(), earlier=()):
+    """The verdict on one candidate, decided together with `others`."""
+    decide([first, *others], Thresholds(), earlier)
+    return first
+
+
+SIGNALS = [parse(f"cs_rank({name})") for name in FIELDS]
+#: Each field again as it was 80 days before, by when it has forgotten its old values.
+TWICE = SIGNALS + [parse(f"cs_rank(ts_delay({name}, 80))") for name in FIELDS]
+
+
+def test_real_signals_get_in_and_worthless_ones_stay_out():
+    ctx, factors = world(seed=0, real=10)
+    verdicts = admitted(ctx, factors, SIGNALS).verdicts
+    found = sum(v.accepted for v in verdicts[:10])
+    false = sum(v.accepted for v in verdicts[10:])
+    print(f"found {found} of 10 real signals, let in {false} of 10 worthless ones")
+    assert found >= 7
+    assert false <= 1
+
+
+def test_a_restatement_is_measured_but_not_turned_away():
+    """Whether two signals say the same is a fact about the pool, not a reason to reject one."""
+    ctx, factors = world(seed=0, real=1, edge=0.02)
+    twin = parse(f"cs_rank(add({FIELDS[0]}, {FIELDS[0]}))")
+    first, second = admitted(ctx, factors, [SIGNALS[0], twin]).verdicts
+    assert first.accepted and second.accepted
+    assert second.redundancy.max_correlation == pytest.approx(1.0)
+
+
+def test_the_same_signal_is_harder_to_believe_when_more_were_tried():
+    assert judged(candidate(0.03)).accepted
+    alone_among_many = judged(candidate(0.03), others=[candidate(0.5) for _ in range(30)])
+    assert alone_among_many.rejected_by == "not significant"
+
+
+def test_candidates_that_failed_early_still_count_as_tried():
+    """Otherwise a run full of flipped signs would make the survivors look better."""
+    failed = [candidate(0.001, reason="sign flipped out of sample") for _ in range(30)]
+    assert judged(candidate(0.03), others=failed).rejected_by == "not significant"
+
+
+def test_candidates_judged_in_earlier_runs_still_count_as_tried():
+    """Otherwise judging them one at a time would let in what judging them together does not."""
+    assert judged(candidate(0.03), earlier=[0.5] * 30).rejected_by == "not significant"
+
+
+def test_signals_the_factors_explain_do_not_make_the_rest_easier_to_believe():
+    """Their ICs are real, so counting those as finds would loosen the bar for the others."""
+    clones = [candidate(1e-9, alpha_t=0.3) for _ in range(40)]
+    worthless = [candidate(0.04, alpha_t=2.1), *(candidate(0.5, alpha_t=0.5) for _ in range(39))]
+    decide([*clones, *worthless], Thresholds())
+    assert {v.rejected_by for v in clones} == {"explained by known factors"}
+    assert {v.rejected_by for v in worthless} == {"not significant"}
+
+
+def test_a_gain_the_factors_leave_must_be_as_sure_as_the_ic():
+    """A t-statistic of 2.1 is enough for one alpha alone and not for one of forty."""
+    others = [candidate(0.5) for _ in range(39)]
+    verdict = judged(candidate(1e-9, alpha_t=2.1), others)
+    assert verdict.rejected_by == "not significant beyond the factors"
+    assert judged(candidate(1e-9, alpha_t=2.1)).accepted
+
+
+def test_a_verdict_says_what_it_was_held_to():
+    first = judged(candidate(0.03), others=[candidate(0.5) for _ in range(3)], earlier=[0.9])
+    assert (first.decision_p, first.judged_with) == (0.03, 5)
+    assert first.p_bar == pytest.approx(0.10 / 5)
+
+
+def test_the_stricter_rule_is_reported_and_does_not_decide():
+    verdict = judged(candidate(0.05), others=[candidate(0.05) for _ in range(9)])
+    assert verdict.accepted and not verdict.strict_discovery
+
+
+def test_a_missing_factor_result_is_a_rejection():
+    verdict = Verdict("x", "x", significance=Significance(tstat=9.0, p_value=1e-9))
+    decide([verdict], Thresholds())
+    assert verdict.rejected_by == "too few sessions to attribute"
+
+
+@pytest.mark.slow
+def test_at_most_a_tenth_of_the_signals_let_in_are_worthless():
+    """Averaged over sets, half real and half not, and over sets with nothing real in them."""
+    false_share, found, any_let_in = [], [], []
+    for seed in range(40):
+        mixed = build(world(seed, real=10))
+        false_share.append(sum(mixed[10:]) / max(sum(mixed), 1))
+        found.append(sum(mixed[:10]) / 10)
+        any_let_in.append(any(build(world(1000 + seed, real=0))))
+    print(
+        f"\nof the signals let in {np.mean(false_share):.1%} were worthless; "
+        f"{np.mean(found):.0%} of the real ones were found; "
+        f"{np.mean(any_let_in):.1%} of sets with nothing real let something in"
+    )
+    assert np.mean(false_share) <= 0.10
+    assert np.mean(found) >= 0.60
+    assert np.mean(any_let_in) <= 0.10
+
+
+@pytest.mark.slow
+def test_copies_of_a_known_factor_do_not_let_worthless_signals_in(monkeypatch):
+    # Only what decides, for speed. The rest is stored and read by nobody here.
+    monkeypatch.setattr("validation.gates.MEASUREMENTS", (measure_attribution,))
+    noise_let_in, any_let_in = [], []
+    for seed in range(40):
+        accepted = np.array(build(priced_factor_world(seed), TWICE))
+        noise_let_in.append(accepted[~np.array(COPIES * 2)].any())
+        any_let_in.append(accepted.any())
+    print(
+        f"\na worthless signal got in on {np.mean(noise_let_in):.1%} of sets, "
+        f"anything at all on {np.mean(any_let_in):.1%}"
+    )
+    assert np.mean(any_let_in) <= 0.10
+
+
+def build(panel, formulas=SIGNALS):
+    signs = [0.01] * len(formulas)
+    verdicts = build_library(formulas, *panel, n_trials=1, in_sample_ic=signs).verdicts
+    return [v.accepted for v in verdicts]

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -30,6 +29,7 @@ from dsl import Context, Expr, canonical
 
 from .evolve import DEFAULT_GRAMMAR, GRAMMARS, Individual
 from .fitness import Fitness, evaluate_fitness
+from .scoring import Scoring
 
 
 @dataclass
@@ -58,20 +58,15 @@ class RandomSearchResult:
     def cache_size(self) -> int:
         return len(self.cache)
 
-    @property
-    def viable(self) -> int:
-        return sum(1 for i in self.best if i.fitness.viable)
-
 
 def random_search(
     ctx: Context,
-    fwd: pd.DataFrame,
+    scoring: Scoring,
     budget: int = 1000,
     max_depth: int = 4,
     seed: int = 0,
     keep_best: int = 60,
     grammar: str = DEFAULT_GRAMMAR,
-    fitness_kwargs: dict[str, Any] | None = None,
     evaluator: Callable[[list[Expr]], list[Fitness]] | None = None,
     report_every: int = 0,
 ) -> RandomSearchResult:
@@ -86,7 +81,6 @@ def random_search(
         raise ValueError(f"unknown grammar {grammar!r}; known: {sorted(GRAMMARS)}")
     build_alpha, _ = GRAMMARS[grammar]
     rng = np.random.default_rng(seed)
-    kwargs = dict(fitness_kwargs or {})
 
     seen: set[str] = set()
     cache: dict[str, Fitness] = {}
@@ -118,13 +112,15 @@ def random_search(
         results = (
             evaluator(batch)
             if evaluator is not None
-            else [evaluate_fitness(e, ctx, fwd, **kwargs) for e in batch]
+            else [evaluate_fitness(e, ctx, scoring) for e in batch]
         )
         for expr, fitness in zip(batch, results, strict=True):
             if fitness.rejected:
                 rejected += 1
             cache[canonical(expr)] = fitness
-            scored.append(Individual(expr, fitness))
+            # What is kept is stored, and a formula with no score has no direction.
+            if fitness.viable:
+                scored.append(Individual(expr, fitness))
 
         scored.sort(key=lambda i: i.value, reverse=True)
         del scored[keep_best:]
@@ -133,7 +129,7 @@ def random_search(
                 {
                     "trials": len(seen),
                     "best": scored[0].value if scored else float("nan"),
-                    "viable": sum(1 for i in scored if i.fitness.viable),
+                    "viable": len(scored),
                 }
             )
 

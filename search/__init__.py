@@ -2,7 +2,6 @@
 
 from .evolve import (
     DEFAULT_GRAMMAR,
-    DEFAULT_SPLIT,
     GRAMMARS,
     EvolutionResult,
     Individual,
@@ -34,7 +33,6 @@ from .simplify import fold_negations, order_commutative, skeleton
 
 __all__ = [
     "ParallelEvaluator",
-    "DEFAULT_SPLIT",
     "EvolutionResult",
     "Fitness",
     "FitnessCache",

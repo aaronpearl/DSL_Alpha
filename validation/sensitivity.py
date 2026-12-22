@@ -15,9 +15,9 @@ optimise the windows. The search already swept them: `ts_slope(close, ...)` at 1
 20 all reached the library, with 15 winning in-sample. On held-out data 15 retained 23%
 of its ICIR while `ts_slope(low, 252)` retained 111%. Tuning on the training segment would
 have picked the spike and discarded the plateau, then charged nothing for the extra
-degrees of freedom it had just spent. Reading the neighbourhood as a *rejection* rule
-costs the same arithmetic and cannot inflate the trial count, because it never promotes
-anything.
+degrees of freedom it had just spent.
+
+It is stored beside the verdict and decides nothing.
 """
 
 from __future__ import annotations
@@ -50,7 +50,6 @@ class SensitivityReport:
     #: Fraction of neighbours predicting in the same direction. A real alpha that weakens
     #: still points the same way; a fitted one changes sign at random.
     sign_agreement: float = float("nan")
-    fragile: bool = False
 
     def summary(self) -> str:
         if not self.n_neighbours:
@@ -110,13 +109,10 @@ def window_sensitivity(
     ctx: Context,
     forward: pd.DataFrame,
     scales: tuple[float, ...] = DEFAULT_SCALES,
-    min_retention: float = 0.5,
-    min_sign_agreement: float = 0.6,
 ) -> SensitivityReport:
     """Score the alpha's neighbourhood in window space.
 
-    An expression with no windows at all is reported as not fragile: there is nothing
-    to have tuned, so the test has no opinion.
+    An expression with no windows has nothing to have tuned, so both numbers stay NaN.
     """
     base_ic = rank_ic_within_sector(evaluate_alpha(expr, ctx), forward, ctx.sectors).mean()
     variants = neighbours(expr, scales)
@@ -142,5 +138,4 @@ def window_sensitivity(
         n_neighbours=len(values),
         retention=retention,
         sign_agreement=agreement,
-        fragile=retention < min_retention or agreement < min_sign_agreement,
     )

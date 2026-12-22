@@ -3,10 +3,10 @@
 This turns a forecast into a strategy: positions, trades, costs and a net return series.
 It is the first stage where anything is claimed about money rather than about prediction.
 
-The timing contract is BLUEPRINT's, and it is the whole reason the engine exists as a
-separate layer. A signal computed from data through the close of day *t* is traded at the
-close of *t+1* and earns the return from *t+1* to *t+2*. Nothing here may consult a price
-the signal could not have seen.
+The timing contract is M6 in `docs/CONFORMANCE.md`, and it is the whole reason the engine
+exists as a separate layer. A signal computed from data through the close of day *t* is
+traded at the close of *t+1* and earns the return from *t+1* to *t+2*. Nothing here may
+consult a price the signal could not have seen.
 
 Rebalancing is sequential rather than vectorised, because it has to be. Positions drift
 with returns between rebalances, and a turnover cap makes today's holdings depend on
@@ -217,11 +217,19 @@ def run_backtest(
 
     Returns are attributed to the *signal* date, so the series lines up with everything
     the evaluation harness produces for the same alpha.
+
+    The prices may start before the signal does. Those sessions feed the trailing
+    windows; the book starts empty on the first signal date and is judged from there.
     """
     config = config or PortfolioConfig()
     costs = costs or CostModel()
 
-    volatility = trailing_volatility(close, variance=variance)
+    dates = signal.index
+    if not close.index[max(len(close) - len(dates), 0) :].equals(dates):
+        raise ValueError("the signal's dates must be the last sessions of the prices")
+    volatility = trailing_volatility(close, variance=variance).loc[dates]
+    if sectors is not None:
+        sectors = sectors.loc[dates]
     sized = inverse_vol_scale(signal, volatility) if config.risk_scaling else signal
 
     # One constraint projection after every transformation. Each of these scales names
@@ -236,7 +244,9 @@ def run_backtest(
     targets = _project(target_weights(sized, config))
     if config.sector_risk_parity and sectors is not None:
         targets = _project(sector_risk_parity(targets, sectors, volatility))
-    daily_return = close.pct_change().shift(-(gap + 1))  # earned from t+gap to t+gap+1
+    # Earned from t+gap to t+gap+1.
+    daily_return = close.pct_change().shift(-(gap + 1)).loc[dates]
+    market = daily_return.mean(axis=1)
     if delisting_returns is not None:
         if not delisting_provenance:
             raise ValueError("delisting_returns require a non-empty provenance description")
@@ -248,7 +258,7 @@ def run_backtest(
         daily_return = daily_return.add(delisting, fill_value=0.0)
     else:
         delisting = pd.DataFrame(0.0, index=signal.index, columns=signal.columns)
-    adv = costs.dollar_volume(close, volume)
+    adv = costs.dollar_volume(close, volume).loc[dates]
     if config.enforce_capacity:
         targets = _project(capacity_cap(targets, adv, config.capital, config.max_participation))
 
@@ -260,7 +270,6 @@ def run_backtest(
     )
     impact_values = impact_scale.to_numpy() if isinstance(impact_scale, pd.DataFrame) else None
 
-    dates = signal.index
     names = signal.columns
     held = np.zeros(len(names))
 
@@ -336,7 +345,6 @@ def run_backtest(
 
     turnover_series = pd.Series(turnover_rows, index=dates, name="turnover").where(valid)
     net = (gross - cost).where(valid).rename("net")
-    market = close.pct_change().shift(-(gap + 1)).mean(axis=1)
     binding = (
         float((turnover_series.dropna() >= (config.max_turnover or np.inf) - 1e-9).mean())
         if config.max_turnover

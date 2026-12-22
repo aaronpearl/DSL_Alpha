@@ -18,11 +18,16 @@ from research.telemetry import (
     Severity,
     redact,
 )
+from research.timing import read_events
 
 
 @pytest.fixture
 def sink(tmp_path):
     return EventSink(tmp_path / "events.jsonl")
+
+
+def written(sink):
+    return [json.loads(line) for line in sink.path.read_text().splitlines()]
 
 
 # --- redaction -----------------------------------------------------------------
@@ -104,12 +109,10 @@ def test_an_enormous_payload_is_truncated_not_written(sink):
 # --- the reader ----------------------------------------------------------------
 
 
-def test_event_ids_increase_and_support_catch_up(sink):
+def test_event_ids_increase(sink):
     for i in range(5):
         sink.emit(EventType.GENERATION_COMPLETED, "c1", generation=i)
-    ids = [e["event_id"] for e in sink.read()]
-    assert ids == [1, 2, 3, 4, 5]
-    assert [e["event_id"] for e in sink.read(after=3)] == [4, 5]
+    assert [e["event_id"] for e in written(sink)] == [1, 2, 3, 4, 5]
 
 
 def test_a_new_sink_continues_the_id_sequence(tmp_path):
@@ -122,7 +125,7 @@ def test_a_partial_final_line_does_not_break_the_reader(sink):
     sink.emit(EventType.CAMPAIGN_STARTED, "c1")
     with sink.path.open("a") as handle:
         handle.write('{"event_id": 2, "type": "trunc')
-    assert len(list(sink.read())) == 1
+    assert len(read_events(sink.path, "campaign_started")) == 1
 
 
 def test_events_carry_their_coordinates_and_schema(sink):
@@ -131,6 +134,6 @@ def test_events_carry_their_coordinates_and_schema(sink):
     )
     assert (event.cycle, event.generation) == (2, 7)
     assert event.schema_version >= 1
-    record = next(sink.read())
+    (record,) = written(sink)
     assert record["type"] == "generation_completed"
     assert record["severity"] == "warning"

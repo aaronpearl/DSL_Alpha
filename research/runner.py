@@ -36,14 +36,14 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import pandas as pd
 
-from backtesting.returns import forward_returns
 from data.panels_io import latest_snapshot, load_context
 from data.paths import CHECKPOINT_DIR as _CHECKPOINT_DIR
 from dsl import Context, Expr, canonical, evaluate_alpha, parse
 from search import evolve
-from search.evolve import EvolutionResult, split_context
-from search.fitness import FITNESS_VERSION, Fitness
+from search.evolve import TRAIN_FRACTION, EvolutionResult, split_context
+from search.fitness import Fitness
 from search.random_search import random_search
+from search.scoring import FITNESS_VERSION, MissingLabelsError, Scoring, build_scoring
 from search.seeds import seed_expressions
 
 from .telemetry import EventSink, EventType, Severity
@@ -79,12 +79,7 @@ class GracefulStop(Exception):
 class StopRequest:
     """Turns SIGTERM into a flag the search loop can act on at a safe point.
 
-    `compose.yaml` set `stop_grace_period: 120s` and this runbook said "SIGTERM must reach
-    the process so the atomic checkpoint completes" — and **nothing caught SIGTERM**, so
-    Python took the OS default and the process died instantly. Measured on the real stack:
-    `docker stop --time 120` returned in **0 seconds** with exit code **143**, and no
-    checkpoint was written. The grace period was buying nothing, and both documents
-    described a mechanism that did not exist.
+    Uncaught, SIGTERM kills Python at once and no checkpoint is written.
 
     Stopping mid-generation is not made safe by catching the signal — the fitness cache and
     the population have to agree, and that is only true at a generation boundary. So the
@@ -163,8 +158,7 @@ class LoopConfig:
     #: candidates rooted in one operator. Most cycles therefore start blind, and the
     #: minority that are seeded exist to refine what blind search turns up.
     random_cycle_fraction: float = 0.75
-    train_fraction: float = 0.6
-    validation_fraction: float = 0.2
+    train_fraction: float = TRAIN_FRACTION
     #: Score each candidate on the return stream the known risk premia cannot explain,
     #: rather than on its raw IC. Missing factors are fatal in this mode; raw IC must be
     #: explicitly requested so the degraded scoring semantics are visible in provenance.
@@ -218,15 +212,11 @@ class LoopConfig:
         for name, value in (
             ("random_cycle_fraction", self.random_cycle_fraction),
             ("restart_library_fraction", self.restart_library_fraction),
-            ("train_fraction", self.train_fraction),
-            ("validation_fraction", self.validation_fraction),
         ):
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} must be between 0 and 1")
-        if self.train_fraction <= 0 or self.validation_fraction <= 0:
-            raise ValueError("train_fraction and validation_fraction must be positive")
-        if self.train_fraction + self.validation_fraction >= 1:
-            raise ValueError("train_fraction + validation_fraction must be < 1")
+        if not 0.0 < self.train_fraction < 1.0:
+            raise ValueError("train_fraction must leave sessions for training and validation")
 
 
 @dataclass
@@ -384,7 +374,7 @@ def load_checkpoint_cache(name: str, directory: Path = CHECKPOINT_DIR) -> dict[s
         raise CheckpointError(f"invalid fitness cache at {cache_path}") from exc
 
 
-def checkpoint_metadata(config: LoopConfig, snapshot: Path) -> dict[str, Any]:
+def checkpoint_metadata(config: LoopConfig, snapshot: Path, scoring: Scoring) -> dict[str, Any]:
     """The numerical compatibility boundary for resuming a search."""
     from data.panels_io import snapshot_manifest
 
@@ -393,7 +383,8 @@ def checkpoint_metadata(config: LoopConfig, snapshot: Path) -> dict[str, Any]:
         "snapshot": str(snapshot.resolve()),
         "snapshot_files": (manifest or {}).get("files"),
         "config": asdict(config),
-        "fitness_version": FITNESS_VERSION,
+        "fitness_version": scoring.version,
+        "scoring": scoring.identity(),
     }
 
 
@@ -481,29 +472,27 @@ def library_fingerprints(
     return prints
 
 
-def load_factor_matrix(index: pd.DatetimeIndex) -> np.ndarray | None:
-    """Fama-French factor returns aligned to the training dates, or None if unavailable.
+def campaign_scoring(train: Context, horizon: int, factor_orthogonal: bool) -> Scoring:
+    """What every formula of a run is scored against. Fails here, before the first one."""
+    if not factor_orthogonal:
+        return build_scoring(train, "raw_ic", horizon)
+    from data.factors import fetch_factors
 
-    Returned as a plain array rather than a frame because it is passed to every worker
-    in the pool and then into the inner scoring loop, where a DataFrame lookup per
-    candidate would be pure overhead.
-    """
     try:
-        from data.factors import align_factors, fetch_factors
-
-        aligned = align_factors(fetch_factors(), index)
-    except Exception:  # noqa: BLE001 - an offline run is better than no run
-        return None
-    values = aligned.to_numpy(dtype=float)
-    return values if np.isfinite(values).any() else None
-
-
-def _factor_data_hash(factors: np.ndarray | None) -> str | None:
-    if factors is None:
-        return None
-    import hashlib
-
-    return hashlib.sha256(np.ascontiguousarray(factors).tobytes()).hexdigest()
+        scoring = build_scoring(train, "factor_residual", horizon, fetch_factors())
+    except MissingLabelsError:
+        raise
+    except Exception as exc:
+        raise FactorModeError(
+            f"factor-orthogonal scoring needs factor data: {exc}. "
+            "Fix the factor file, or pass --raw-ic to score without factors"
+        ) from exc
+    if scoring.sessions_without_factors:
+        log.warning(
+            f"no factor data for {scoring.sessions_without_factors} of {len(train.index)} "
+            "training sessions; they are left out of every score"
+        )
+    return scoring
 
 
 def _plain(value: Any) -> Any:
@@ -580,12 +569,11 @@ def run_loop(
         raise RuntimeError(
             "persistent research requires a release-passing cross-source data-quality report"
         )
-    train, _, _ = split_context(
-        full,
-        config.train_fraction,
-        config.validation_fraction,
-        purge=config.horizon,
-    )
+    train, _ = split_context(full, config.train_fraction, purge=config.horizon)
+
+    scoring = campaign_scoring(train, config.horizon, config.factor_orthogonal)
+    if verbose and scoring.factors is not None:
+        log.info(f"scoring residual of {scoring.factors.shape[1]} risk factors")
 
     conn = None
     if config.persist_results:
@@ -594,7 +582,7 @@ def run_loop(
         conn = connect(dsn) if dsn else connect()
         require_current_schema(conn)
 
-    metadata = checkpoint_metadata(config, snapshot)
+    metadata = checkpoint_metadata(config, snapshot, scoring)
     state, population = load_checkpoint(name, checkpoint_dir, expected_metadata=metadata)
     restored_cache = load_checkpoint_cache(name, checkpoint_dir)
     if verbose:
@@ -617,26 +605,11 @@ def run_loop(
     # (workers x context). The context grew fivefold when the feature set did.
     per_worker = context_bytes(full)
 
-    fitness_kwargs: dict[str, Any] = {}
-    factors = None
-    if config.factor_orthogonal:
-        factors = load_factor_matrix(train.index)
-        if factors is None:
-            raise FactorModeError(
-                "factor-orthogonal scoring requires cached FF5+MOM data; "
-                "refresh the factor cache or pass --raw-ic explicitly"
-            )
-        fitness_kwargs["factors"] = factors
-        if verbose:
-            log.info(f"scoring residual of {factors.shape[1]} risk factors")
-
     evaluator_cm = ParallelEvaluator(
         snapshot,
-        horizon=config.horizon,
-        train_fraction=config.train_fraction,
+        scoring,
         processes=config.processes,
         context_bytes=per_worker,
-        fitness_kwargs=fitness_kwargs,
     )
     chosen = config.processes or default_processes(per_worker)
     if verbose:
@@ -655,7 +628,7 @@ def run_loop(
                 f"projected {needed / 1e9:.1f} GB exceeds the "
                 f"{budget * MEMORY_BUDGET / 1e9:.1f} GB budget of {budget / 1e9:.1f} GB "
                 "available; expect the OOM killer. Raise the memory limit, or lower "
-                "--population and re-measure with deploy/benchmark.sh"
+                "--population."
             )
 
     started = time.time()
@@ -769,22 +742,19 @@ def run_loop(
                     # forward can honestly offer.
                     # `ParallelEvaluator.score` returns a dict keyed by canonical text and
                     # `random_search` wants a list in batch order, so the two protocols meet
-                    # here. `deploy/benchmark.py:PoolScorer` adapts the same pair for the
-                    # benchmark; three lines is cheaper than a shared abstraction whose only
-                    # two users want it in different packages.
+                    # here.
                     def _score_batch(batch: list[Expr]) -> list[Fitness]:
                         scored = evaluator.score(batch)
                         return [scored[canonical(e)] for e in batch]
 
                     rs = random_search(
                         train,
-                        forward_returns(train.panels["close"], config.horizon),
+                        scoring,
                         budget=config.generations_per_cycle * config.population_size,
                         max_depth=config.max_depth,
                         seed=config.seed + state.cycle,
                         keep_best=config.keep_best,
                         grammar=config.grammar,
-                        fitness_kwargs=fitness_kwargs,
                         evaluator=_score_batch,
                     )
                     result = EvolutionResult(
@@ -799,9 +769,9 @@ def run_loop(
                 else:
                     result = evolve(
                         train,
+                        scoring,
                         generations=config.generations_per_cycle,
                         population_size=config.population_size,
-                        horizon=config.horizon,
                         seed=config.seed + state.cycle,
                         max_depth=config.max_depth,
                         keep_best=config.keep_best,
@@ -818,7 +788,6 @@ def run_loop(
                         verbose=verbose,
                         patience=config.patience,
                         min_diversity=config.min_diversity,
-                        fitness_kwargs=fitness_kwargs,
                         crowding_prior=prior,
                         initial_cache=restored_cache,
                         initial_rng_state=state.evolution_rng_state,
@@ -948,7 +917,7 @@ def run_loop(
                     snapshot,
                     full,
                     cycle_seed=config.seed + state.cycle - 1,
-                    factors=factors,
+                    scoring=scoring,
                     wall_seconds=cycle_seconds,
                 )
 
@@ -1003,7 +972,7 @@ def _persist(
     ctx: Context,
     *,
     cycle_seed: int,
-    factors: np.ndarray | None,
+    scoring: Scoring,
     wall_seconds: float | None = None,
 ) -> None:
     from library import record_search_run, record_snapshot
@@ -1034,7 +1003,7 @@ def _persist(
             generations=result.generations_run,
             population=config.population_size,
             config=asdict(config),
-            factor_data_hash=_factor_data_hash(factors),
+            factor_data_hash=scoring.factor_hash,
             code_version=_code_version(),
             fitness_version=FITNESS_VERSION,
             status="interrupted" if result.stopped_because == "memory" else "complete",

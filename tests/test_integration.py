@@ -17,11 +17,12 @@ import pathlib
 
 import pandas as pd
 import pytest
+from conftest import scoring_for
 
 from backtesting import PortfolioConfig, run_backtest
 from backtesting.returns import forward_returns
 from dsl import evaluate_alpha, parse
-from ensemble import fit_ensemble, forecast
+from ensemble import default_model, walk_forward_forecast
 from search import evolve
 from validation import score
 
@@ -42,10 +43,10 @@ def test_the_pipeline_runs_end_to_end(panel):
     """Search, validate, ensemble, backtest — each stage consuming the last."""
     from search.evolve import split_context
 
-    train, validation, _ = split_context(panel)
+    train, validation = split_context(panel)
 
     # 1. Search produces expressions.
-    result = evolve(train, generations=2, population_size=16, seed=3)
+    result = evolve(train, scoring_for(train), generations=2, population_size=16, seed=3)
     assert result.best, "the search must return candidates"
     alphas = [ind.expr for ind in result.best[:3]]
 
@@ -57,17 +58,13 @@ def test_the_pipeline_runs_end_to_end(panel):
         signals[str(expr)] = signal
 
     # 3. The evaluation harness scores one, from the expression.
-    report = score(alphas[0], validation, permutations=20, bootstrap_iter=20)
+    report = score(alphas[0], validation)
     assert isinstance(report.summary(), str)
 
     # 4. The ensemble combines them into one forecast.
-    combined = fit_ensemble(signals, validation, compute_importances=False)
-    # A subset, not necessarily all of them: an alpha whose lookback exceeds the
-    # segment has no values here and is dropped rather than handed to the booster.
-    assert combined.alpha_names, "at least one alpha must survive"
-    assert set(combined.alpha_names) <= set(signals)
-    predicted = forecast(combined, {n: signals[n] for n in combined.alpha_names}, validation)
+    predicted, fits = walk_forward_forecast(signals, validation, default_model, min_train=100)
     assert predicted.shape == (len(validation.index), len(validation.columns))
+    assert predicted.loc[fits["first_prediction"].iloc[0] :].notna().any(axis=1).all()
 
     # 5. The forecast is tradeable and the backtest returns a usable result.
     backtest = run_backtest(
@@ -87,13 +84,13 @@ def test_the_ensemble_forecast_obeys_the_root_contract(panel):
     """Whatever the combiner produces must still be a sector-neutral alpha."""
     from search.evolve import split_context
 
-    _, validation, _ = split_context(panel)
+    _, validation = split_context(panel)
     signals = {
         text: evaluate_alpha(parse(text), validation)
         for text in ("cs_rank(ts_returns(close, 5))", "cs_rank(ts_mean(yz_var, 20))")
     }
-    combined = fit_ensemble(signals, validation, compute_importances=False)
-    predicted = forecast(combined, signals, validation)
+    predicted, _ = walk_forward_forecast(signals, validation, default_model, min_train=100)
+    assert predicted.notna().any(axis=None)
 
     for label in pd.unique(validation.sectors.to_numpy().ravel()):
         if pd.isna(label):
@@ -177,7 +174,7 @@ ALLOWED = {
     # `ensemble`, `backtesting`, `validation` added 2026-08-16: Tier 2 is a statement
     # about the combined net forecast, so composing it touches all three. No package
     # could, which is why the pipeline's final stage sat unwired while every component of
-    # it existed. See the 2026-08-16 amendment in CONFORMANCE.md section 3.
+    # it existed.
     "research": {
         "backtesting",
         "data",

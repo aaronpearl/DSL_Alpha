@@ -1,11 +1,10 @@
 """The command-line surfaces, which had no tests at all.
 
-Four modules carried **zero** coverage: `library/__main__.py`, `library/migrate.py`,
-`search/calibration.py`, and most of `research/logging_setup.py`. That is not a
-percentage problem. `migrate` applies schema changes with the owner role, `reset` empties
-the library, and the dispatcher decides which of them runs — so the untested surface was
-the destructive one, and the repository has already lost a library once to a command that
-pointed at the wrong database.
+Three modules carried **zero** coverage: `library/__main__.py`, `library/migrate.py` and
+most of `research/logging_setup.py`. That is not a percentage problem. `migrate` applies
+schema changes with the owner role, `reset` empties the library, and the dispatcher decides
+which of them runs — so the untested surface was the destructive one, and the repository
+has already lost a library once to a command that pointed at the wrong database.
 
 `run_loop` had the same shape earlier: no test, and five `log.info(..., flush=True)` calls
 reached a release and broke every run. An entry point is the one place where a trivial
@@ -16,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -188,46 +188,13 @@ def test_configure_can_stay_off_disk(clean_root, tmp_path, monkeypatch):
     assert any(getattr(h, "_dsl_alpha", False) for h in clean_root.handlers)
 
 
-# --- the null the search actually faces ---------------------------------------
+# --- the lock files that CI installs and audits --------------------------------
 
 
-def test_the_generator_null_scores_draws_not_noise(ctx):
-    """The bar belongs at the top of *drawn* scores, not of an i.i.d. noise distribution.
-
-    A search makes thousands of draws and keeps the best, so calibrating against i.i.d.
-    noise sets a much easier bar than the one the search actually clears.
-    """
-    from search.calibration import random_alpha_null
-
-    scores = random_alpha_null(ctx, horizon=5, n_iter=12, seed=0)
-
-    assert scores.size > 0, "no draw survived; the null would be uncomputable"
-    assert (scores >= 0).all(), "the null is built from absolute ICIR"
-    import numpy as np
-
-    assert np.isfinite(scores).all(), "a non-finite draw must be dropped, not recorded"
-
-
-def test_the_generator_null_is_deterministic_for_a_seed(ctx):
-    import numpy as np
-
-    from search.calibration import random_alpha_null
-
-    first = random_alpha_null(ctx, horizon=5, n_iter=8, seed=3)
-    second = random_alpha_null(ctx, horizon=5, n_iter=8, seed=3)
-    np.testing.assert_array_equal(first, second)
-
-
-def test_an_unevaluable_draw_is_skipped_rather_than_scored(ctx, monkeypatch):
-    """A draw that cannot be evaluated is not evidence in either direction."""
-
-    import search.calibration as calibration
-
-    monkeypatch.setattr(
-        calibration, "evaluate_alpha", lambda *a: (_ for _ in ()).throw(ValueError("nope"))
-    )
-    assert random_alpha_null_size(calibration, ctx) == 0
-
-
-def random_alpha_null_size(calibration, ctx) -> int:
-    return calibration.random_alpha_null(ctx, horizon=5, n_iter=5, seed=0).size
+@pytest.mark.parametrize("name", ["requirements-lock.txt", "requirements-runtime.lock"])
+def test_every_locked_requirement_carries_a_hash(name):
+    lines = (Path(__file__).parent.parent / name).read_text().splitlines()
+    pinned = [i for i, line in enumerate(lines) if "==" in line and not line.startswith((" ", "#"))]
+    assert pinned, f"{name} pins nothing"
+    bare = [lines[i] for i in pinned if "--hash=sha256:" not in lines[i + 1]]
+    assert not bare, f"pinned without a hash: {bare}"

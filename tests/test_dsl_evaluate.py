@@ -187,7 +187,7 @@ def test_cs_demean_sums_to_zero_within_each_sector(ctx):
 
 
 def test_alpha_root_is_sector_neutral_on_every_date(ctx):
-    """The invariant BLUEPRINT specifies: each (date, sector) group nets to zero."""
+    """Invariant I2 in CONFORMANCE.md: each (date, sector) group nets to zero."""
     alpha = parse("cs_rank(div(sub(close, ts_mean(close, 10)), ts_std(close, 10)))")
     out = evaluate_alpha(alpha, ctx)
     for label, mask in ctx.sector_masks.items():

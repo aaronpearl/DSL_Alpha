@@ -2,7 +2,7 @@
 
 Vendor `adjClose` is back-adjusted: the value it reports for 2010 depends on splits and
 dividends that happened in 2020. Any operator over price *levels* built on it is
-therefore not point-in-time. BLUEPRINT's rule is that adjustment factors are derived
+therefore not point-in-time. The rule in `docs/spec/data.md` is that adjustment factors are derived
 from raw prices plus the actions dated on or before each bar, and that is what happens
 here.
 

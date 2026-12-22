@@ -39,10 +39,6 @@ CHECKPOINT_DIR = STATE_DIR / "research"
 
 #: Logs and telemetry, at the repository root rather than under `data/`.
 #:
-#: These were at `cache/logs`, inside the immutable inputs — so a containerised campaign
-#: died on its first line with `Read-only file system`, and Compose was mounting a log
-#: volume at a path no code wrote to. Kept out of `STATE_DIR` as well, so the dashboard can
-#: be given the logs alone: it has no business reading checkpoints, and a mount nested
-#: inside the state volume would reintroduce the root-owned mount point that cost the
-#: checkpoints their write access.
+#: Kept out of `CACHE_DIR`, which holds only inputs, and out of `STATE_DIR`, which holds
+#: checkpoints.
 LOG_DIR = ROOT.parent / "logs"

@@ -1,39 +1,24 @@
-"""The acceptance pipeline: which alphas are real?
+"""Which of a set of alphas are real?
 
-Everything before this stage was permissive by design — the search is supposed to
-generate freely. This is where candidates are rejected, and the gates are ordered so the
-cheap ones run first.
+1. **Requirements**, one alpha at a time: enough scored sessions, an IC that is a number,
+   and the direction it had in training. A sign that flips out of sample is a failed
+   forecast, never a free turn.
+2. **Factor attribution**: whether a gain is left after the known risk premia.
+3. **Significance**, for the whole set: both the IC and that gain must be more than luck,
+   with false discoveries held to a tenth of the alphas let in. A pass mark on the IC
+   itself cannot do this, because it knows neither how long the segment is nor how many
+   were tried.
 
-1. **Sufficient holdout** — enough scored dates for the rest to mean anything.
-2. **Out-of-sample IC** — measured within sector, against a threshold calibrated on a
-   null rather than chosen. The old round number sat at the median of what a random
-   expression scores, so this gate was admitting half of pure noise.
-3. **Orientation** — which way round the alpha trades is decided from its *in-sample* IC
-   and carried with it. An out-of-sample sign that contradicts it is a failed forecast
-   and a rejection, never a free flip. Where no in-sample sign is available the
-   orientation is taken out of sample and the charged trial count doubles to pay for it,
-   but production never takes that path.
-4. **Multiple testing** — the deflated Sharpe ratio, charged the effective independent
-   count of the set scored on *this* segment. Selection on the training segment consumes
-   no degrees of freedom here.
-5. **Permutation** — an empirical p-value that assumes nothing about the distribution.
-6. **Window sensitivity** — whether the edge survives nudging the windows the search
-   chose. A real effect sits on a plateau; a fitted one is a spike at one setting.
-7. **Walk-forward agreement** — the share of folds keeping the in-sample sign. Computed
-   for a long time before anything gated on it.
-8. **Monotonicity** — returns should rise across the quantiles rather than come from one
-   extreme bucket. Moved here from the search, where it was computed on a different
-   object from the one being scored.
-9. **Factor attribution** — what survives the known risk premia.
-10. **Redundancy** — what the library does not already contain.
+The set is judged on the weaker of the two proofs. Judging it on the IC and removing what
+the factors explain afterwards would lose the tenth: a copy of a known factor has a real
+IC, so each one counts as a find, loosens the bar for the rest and is then thrown out.
 
-A candidate must clear every gate. The report records which one stopped it, because
-"rejected" without a reason teaches nothing about the search.
+Monotonicity, window sensitivity, agreement across folds and similarity to the others are
+measured and stored for reading. They decide nothing: each was a pass mark nobody had
+tested, and on a few years of data a weak real signal fails some of them by chance.
 
-`build_library` is the single acceptance loop; `library/validate.py` drives it rather
-than reimplementing it. The two previously diverged, and the divergence was invisible:
-production passed the in-sample orientation and the empirical trial dispersion while the
-path the tests exercised passed neither.
+The verdict records what stopped a candidate, because "rejected" without a reason teaches
+nothing about the search.
 """
 
 from __future__ import annotations
@@ -44,55 +29,20 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from data.thresholds import calibrated_or_default
-from dsl import Context, Expr, canonical, expr_hash
+from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash
 
 from .attribution import Attribution
-from .gates import (
-    TIER1_GATES,
-    Assessment,
-    Gate,
-    run_gates,
-)
-from .redundancy import PCAReport, RedundancyReport
+from .gates import REQUIREMENTS, Assessment, Gate, run_gates
+from .redundancy import PCAReport, RedundancyReport, screen_correlation
 from .sensitivity import SensitivityReport
-
-#: Permutation iterations. 200 resolves a p-value only to about 0.005, which cannot
-#: separate p=0.04 from p=0.06 — the range where the decision actually sits.
-DEFAULT_PERMUTATIONS = 1000
-
-#: Buckets the cross-section is cut into to check the edge is an ordering rather than
-#: one extreme corner.
-N_QUANTILES = 5
+from .significance import FALSE_DISCOVERY_RATE, Significance, discoveries
 
 
 @dataclass
 class Thresholds:
-    #: Calibrated, not chosen. A random expression drawn from the generator scores a
-    #: median |ICIR| of 0.0289 on this data, so the old 0.03 admitted half of pure noise.
-    #: The `0 of 300` result was never produced by this gate — the deflated Sharpe was
-    #: doing all the rejecting while this one waved candidates through.
-    min_abs_icir: float = field(default_factory=lambda: calibrated_or_default("abs_icir", 0.03))
     min_deflated_sharpe: float = 0.95
-    max_permutation_p: float = 0.05
     min_alpha_tstat: float = 2.0
-    max_correlation: float = 0.7
     min_oos_dates: int = 250
-    #: Median neighbouring-window |IC| as a share of the alpha's own, below which the
-    #: edge is a spike at the chosen windows rather than a property of the signal.
-    min_window_retention: float = 0.5
-    #: Share of neighbours that must still predict in the same direction.
-    min_sign_agreement: float = 0.6
-    #: Share of walk-forward folds whose out-of-sample IC must keep the in-sample sign.
-    #: Computed but never gated on until now, which wasted the measurement.
-    min_walk_forward_agreement: float = 0.5
-    #: Quantile monotonicity, read in the direction of the IC. Moved here from the search,
-    #: where it was a continuous discount computed on the raw signal while the magnitude
-    #: term was a factor residual — two different objects. Quantile spread is defined
-    #: against returns, so it cannot follow the residual into the search without
-    #: residualising the forward-return panel; as a Tier-1 gate it is estimated on more
-    #: data and a binary reject is a cleaner statement than a discount on the wrong thing.
-    min_monotonicity: float = 0.0
 
 
 @dataclass
@@ -103,11 +53,21 @@ class Verdict:
     rejected_by: str = ""
     oos_icir: float = float("nan")
     oos_ic_mean: float = float("nan")
-    #: Whole-universe IC, reported only. No gate reads it.
+    #: Whole-universe IC, reported only.
     oos_ic_universe: float = float("nan")
+    #: How sure the IC is. Two-sided, whatever direction the alpha was stored with.
+    significance: Significance | None = None
+    #: What it was decided on: the larger of the p-values of its IC and of its gain beyond
+    #: the factors, or 1 if it failed a requirement. Let in when no higher than `p_bar`,
+    #: which `judged_with` tests, counting earlier runs, had to share.
+    decision_p: float = float("nan")
+    p_bar: float = float("nan")
+    judged_with: int = 0
+    #: Whether it would also be let in by the stricter rule, which holds however the
+    #: alphas of the set depend on each other. Reported only.
+    strict_discovery: bool = False
     spread_sharpe: float = float("nan")
     deflated_sharpe: float = float("nan")
-    permutation_p: float = float("nan")
     attribution: Attribution | None = None
     redundancy: RedundancyReport | None = None
     walk_forward_agreement: float = float("nan")
@@ -120,9 +80,8 @@ class Verdict:
     #: Quantile monotonicity, read in the direction of the IC.
     monotonicity: float = float("nan")
     n_trials_charged: float = float("nan")
-    #: Seconds this candidate spent in the gauntlet, and where they went. `gate_seconds`
-    #: holds only the gates that actually ran — an ordering stops at the first rejection,
-    #: so an absent gate means "never reached", never "took no time".
+    #: Seconds this candidate took, and where they went. `gate_seconds` holds only the
+    #: checks that ran, so an absent one means "never reached", never "took no time".
     eval_seconds: float = float("nan")
     gate_seconds: dict[str, float] = field(default_factory=dict)
     notes: str = ""
@@ -133,73 +92,112 @@ class Verdict:
             "accepted": self.accepted,
             "rejected_by": self.rejected_by,
             "oos_icir": self.oos_icir,
+            "ic_t": self.significance.tstat if self.significance else np.nan,
+            "p_value": self.significance.p_value if self.significance else np.nan,
+            "decision_p": self.decision_p,
+            "p_bar": self.p_bar,
+            "strict": self.strict_discovery,
             "deflated_sharpe": self.deflated_sharpe,
-            "perm_p": self.permutation_p,
             "alpha_t": self.attribution.alpha_tstat if self.attribution else np.nan,
             "factor_r2": self.attribution.r_squared if self.attribution else np.nan,
+            "factor_days_lost": (
+                self.attribution.n_missing_factors if self.attribution else np.nan
+            ),
             "max_corr": self.redundancy.max_correlation if self.redundancy else np.nan,
             "monotonicity": self.monotonicity,
             "win_retention": self.sensitivity.retention if self.sensitivity else np.nan,
+            "fold_agreement": self.walk_forward_agreement,
         }
 
 
-def validate(
+def measure(
     expr: Expr,
     oos_ctx: Context,
     factors: pd.DataFrame,
     n_trials: int,
-    accepted: dict[str, pd.DataFrame] | None = None,
+    in_sample_ic: float,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
-    permutations: int = DEFAULT_PERMUTATIONS,
     seed: int = 0,
     population: PCAReport | None = None,
-    in_sample_ic: float | None = None,
     trial_sr_std: float | None = None,
-    gates: tuple[Gate, ...] | None = None,
-) -> tuple[Verdict, pd.DataFrame | None]:
-    """Run one candidate through every gate. Returns the verdict and its OOS signal.
+    gates: tuple[Gate, ...] = REQUIREMENTS,
+) -> Verdict:
+    """Everything that can be said about one candidate on its own.
 
-    `population` describes how much the search's candidates repeat each other. When
-    supplied, the trial count charged by the multiple-testing gate is discounted to the
-    number of genuinely independent draws, because the deflated Sharpe ratio assumes
-    independence and a converging search does not deliver it.
+    The verdict carries the requirement that failed, if one did, and is never accepted
+    here: that takes the p-values of the whole set, which `build_library` has.
 
-    `in_sample_ic` decides which way round the alpha trades. Passing it matters: chosen
-    from the out-of-sample IC instead, the orientation is a decision made on the test
-    segment, and picking whichever sign makes the test Sharpe positive is exactly the
-    selection this pipeline exists to prevent.
-
-    `trial_sr_std` is the measured dispersion of Sharpe ratios across the candidate
-    population, which is what the deflated Sharpe formula asks for. Without it the null
-    sampling error stands in, which is a different and generally smaller quantity.
-
-    `gates` selects the ordering. The default is `TIER1_GATES` — pool admission, which
-    asks "is this noise?" and deliberately omits the deflated Sharpe, since at a bar of
-    roughly 2.0 annualised that gate asks "would I trade this alpha alone?" and nobody
-    intends to. `STRICT_GATES` keeps the previous per-alpha behaviour available.
+    `n_trials`, `population` and `trial_sr_std` feed the deflated Sharpe ratio, which only
+    `STRICT_REQUIREMENTS` asks for.
     """
     assessment = Assessment(
         expr=expr,
         ctx=oos_ctx,
         verdict=Verdict(expression=canonical(expr), alpha_hash=expr_hash(expr)),
         thresholds=thresholds or Thresholds(),
+        factors=factors,
+        in_sample_ic=in_sample_ic,
         horizon=horizon,
         n_trials=n_trials,
         trial_sr_std=trial_sr_std,
         population=population,
-        in_sample_ic=in_sample_ic,
-        accepted=accepted or {},
-        factors=factors,
-        permutations=permutations,
         seed=seed,
     )
-    reason = run_gates(assessment, gates or TIER1_GATES)
-    assessment.verdict.rejected_by = reason
-    assessment.verdict.accepted = not reason
-    assessment.verdict.gate_seconds = dict(assessment.seconds)
-    assessment.verdict.eval_seconds = sum(assessment.seconds.values())
-    return assessment.verdict, assessment.signal
+    verdict: Verdict = assessment.verdict
+    verdict.rejected_by = run_gates(assessment, gates)
+    verdict.gate_seconds = dict(assessment.seconds)
+    verdict.eval_seconds = sum(assessment.seconds.values())
+    return verdict
+
+
+def explained(verdict: Verdict, minimum: float) -> tuple[str, str]:
+    """Why the known factors rule this alpha out, and a note, or two empty strings."""
+    attribution = verdict.attribution
+    if attribution is None or not np.isfinite(attribution.alpha_tstat):
+        sessions = attribution.n_obs if attribution else 0
+        return "too few sessions to attribute", f"{sessions} sessions have a return and factors"
+    if attribution.explained_by_factors(minimum):
+        return "explained by known factors", f"dominant: {attribution.dominant_factor()}"
+    return "", ""
+
+
+def _decision_p(verdict: Verdict, minimum: float) -> float:
+    # One that failed was still tried. It stays in the count, as a miss, so that failing
+    # early never makes the others easier to believe.
+    if verdict.rejected_by or verdict.significance is None or explained(verdict, minimum)[0]:
+        return 1.0
+    assert verdict.attribution is not None
+    # np.max keeps a missing value, which `discoveries` refuses.
+    return float(np.max([verdict.significance.p_value, verdict.attribution.p_value]))
+
+
+def decide(
+    verdicts: Sequence[Verdict], thresholds: Thresholds, earlier: Sequence[float] = ()
+) -> None:
+    """Accept or reject each of a set of measured candidates, all at once.
+
+    `earlier` holds the `decision_p` of other alphas already judged on the same days. They
+    were tried too, so judging a few of a set again gives the verdicts the whole set gave.
+    """
+    minimum = thresholds.min_alpha_tstat
+    p_values = [_decision_p(v, minimum) for v in verdicts]
+    everything = [*p_values, *earlier]
+    accepted, strict = discoveries(everything)
+    bar = FALSE_DISCOVERY_RATE * max(int(accepted.sum()), 1) / max(len(everything), 1)
+    for i, verdict in enumerate(verdicts):
+        verdict.decision_p, verdict.p_bar = p_values[i], bar
+        verdict.judged_with = len(everything)
+        verdict.accepted, verdict.strict_discovery = bool(accepted[i]), bool(strict[i])
+        if verdict.accepted or verdict.rejected_by:
+            continue
+        reason, note = explained(verdict, minimum)
+        if verdict.significance is None or verdict.significance.p_value > bar:
+            verdict.rejected_by = "not significant"
+        elif reason:
+            verdict.rejected_by, verdict.notes = reason, note
+        else:
+            verdict.rejected_by = "not significant beyond the factors"
 
 
 @dataclass
@@ -250,54 +248,68 @@ def build_library(
     oos_ctx: Context,
     factors: pd.DataFrame,
     n_trials: int,
+    in_sample_ic: Sequence[float | None],
+    earlier: Sequence[float] = (),
     horizon: int = 5,
     thresholds: Thresholds | None = None,
-    permutations: int = DEFAULT_PERMUTATIONS,
     seed: int = 0,
     population: PCAReport | None = None,
-    in_sample_ic: Sequence[float | None] | None = None,
     trial_sr_std: float | None = None,
-    on_verdict: Callable[[Verdict, pd.DataFrame | None], None] | None = None,
+    on_measured: Callable[[int], None] | None = None,
+    on_verdict: Callable[[Verdict], None] | None = None,
 ) -> LibraryResult:
-    """Validate candidates in order, growing the accepted set as it goes.
+    """Measure every candidate, then decide on all of them together.
 
-    **The single acceptance loop.** `library/validate.py` drives this rather than
-    reimplementing it, which it previously did — and the two had drifted apart in ways
-    that mattered: production passed `in_sample_ic` and `trial_sr_std`, this did not, so
-    the path the tests exercised oriented alphas out of sample, charged double the
-    trials, and could never fire the sign-flip rejection. Tests were confirming the
-    behaviour of a path that no longer resembled production.
+    The only acceptance loop: `library/validate.py` drives it. `in_sample_ic` holds each
+    candidate's mean IC in training, whose sign is the way round it trades. Without one
+    the direction could only come from the segment being judged, so it is an error.
+    `earlier` is for `decide`.
 
-    Order matters: redundancy is judged against what has already been accepted, so the
-    strongest candidate is offered first and its near-duplicates are rejected rather than
-    the other way round.
-
-    `on_verdict` is called as each candidate is decided, so a caller that persists can do
-    so incrementally instead of losing an hour's work to a crash at the end.
+    `on_measured` is called with the number done so far, `on_verdict` with each verdict
+    once the set is decided.
     """
     result = LibraryResult()
-    signs = list(in_sample_ic) if in_sample_ic is not None else [None] * len(candidates)
-    if len(signs) != len(candidates):
-        raise ValueError(f"in_sample_ic has {len(signs)} entries for {len(candidates)} candidates")
-
-    for expr, sign in zip(candidates, signs, strict=True):
-        verdict, signal = validate(
-            expr,
-            oos_ctx,
-            factors,
-            n_trials,
-            accepted=result.signals,
-            horizon=horizon,
-            thresholds=thresholds,
-            permutations=permutations,
-            population=population,
-            seed=seed,
-            in_sample_ic=sign,
-            trial_sr_std=trial_sr_std,
+    if len(in_sample_ic) != len(candidates):
+        raise ValueError(
+            f"in_sample_ic has {len(in_sample_ic)} entries for {len(candidates)} candidates"
         )
-        result.verdicts.append(verdict)
-        if verdict.accepted and signal is not None:
+    signs = [float(ic) if ic is not None and np.isfinite(ic) else 0.0 for ic in in_sample_ic]
+    undirected = [canonical(e) for e, sign in zip(candidates, signs, strict=True) if sign == 0]
+    if undirected:
+        raise ValueError(
+            f"no direction from training for: {'; '.join(undirected)}. "
+            "The mean IC stored with it is missing or zero"
+        )
+
+    thresholds = thresholds or Thresholds()
+    for expr, sign in zip(candidates, signs, strict=True):
+        result.verdicts.append(
+            measure(
+                expr,
+                oos_ctx,
+                factors,
+                n_trials,
+                sign,
+                horizon=horizon,
+                thresholds=thresholds,
+                population=population,
+                seed=seed,
+                trial_sr_std=trial_sr_std,
+            )
+        )
+        if on_measured is not None:
+            on_measured(len(result.verdicts))
+
+    decide(result.verdicts, thresholds, earlier)
+
+    for expr, verdict in zip(candidates, result.verdicts, strict=True):
+        if verdict.accepted:
+            # Evaluated again rather than kept: a few hundred panels do not fit in memory.
+            signal = evaluate_alpha(expr, oos_ctx)
+            verdict.redundancy = screen_correlation(signal, result.signals)
+            if verdict.redundancy.closest:
+                verdict.notes = f"closest: {verdict.redundancy.closest}"
             result.signals[verdict.expression] = signal
         if on_verdict is not None:
-            on_verdict(verdict, signal)
+            on_verdict(verdict)
     return result

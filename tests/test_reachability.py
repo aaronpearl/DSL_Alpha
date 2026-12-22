@@ -1,6 +1,6 @@
 """Can the system actually produce each operator, end to end?
 
-CONFORMANCE.md §4. This is the test the repository keeps needing and keeps not having.
+CONFORMANCE.md §6. This is the test the repository keeps needing and keeps not having.
 
 A unit test asks *does this operator compute the right answer*. It passes for an operator
 that no expression can ever contain. Five operators — `trade_when`, `xor`, `and`, `or`,
@@ -30,9 +30,8 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, "tests")
-from conftest import make_context  # noqa: E402
+from conftest import make_context, scoring_for  # noqa: E402
 
-from backtesting.returns import forward_returns  # noqa: E402
 from dsl import OPERATORS, canonical  # noqa: E402
 from search.fitness import evaluate_fitness  # noqa: E402
 from search.generate import random_alpha  # noqa: E402
@@ -45,7 +44,6 @@ SAMPLE = 6000
 def population():
     """One sample of random alphas, scored, shared by every check below."""
     ctx = make_context(seed=11, n_dates=500)
-    fwd = forward_returns(ctx.panels["close"], 5)
     rng = np.random.default_rng(0)
 
     generated: dict[str, int] = dict.fromkeys(OPERATORS, 0)
@@ -57,7 +55,7 @@ def population():
         present = {name for name in OPERATORS if re.search(rf"\b{name}\(", text)}
         for name in present:
             generated[name] += 1
-        if present and not evaluate_fitness(expr, ctx, fwd).rejected:
+        if present and not evaluate_fitness(expr, ctx, scoring_for(ctx)).rejected:
             for name in present:
                 scored[name] += 1
     return generated, scored
@@ -98,16 +96,17 @@ def test_a_capped_operator_would_be_caught():
     import search.fitness as fitness
 
     ctx = make_context(seed=2, n_dates=400)
-    fwd = forward_returns(ctx.panels["close"], 5)
     from dsl import parse
 
     trade = parse("trade_when(gt(vix, 20.0), ts_returns(close, 5), lt(vix, 12.0))")
-    assert evaluate_fitness(trade, ctx, fwd).rejected == "", "should score under split budgets"
+    assert evaluate_fitness(trade, ctx, scoring_for(ctx)).rejected == "", (
+        "should score under split budgets"
+    )
 
     original = fitness.MAX_BRANCHING
     try:
         # Emulate the old conflated budget: branching + comparisons against one cap.
         fitness.MAX_BRANCHING = 0
-        assert evaluate_fitness(trade, ctx, fwd).rejected == "too many branches"
+        assert evaluate_fitness(trade, ctx, scoring_for(ctx)).rejected == "too many branches"
     finally:
         fitness.MAX_BRANCHING = original

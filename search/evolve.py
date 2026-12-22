@@ -2,16 +2,10 @@
 
 Two structural guarantees matter more than the search mechanics.
 
-**The holdout is never touched.** `split_context` cuts the panel by date and the search
-only ever receives the earliest segment. Nothing in this module can reach later periods,
-so the out-of-sample result in Phase 5 is a genuine test rather than a number the search
-already optimised against.
-
-The default cut is three-way — train, validation, holdout — rather than two. A single
-holdout is spent the first time thresholds are adjusted in response to what it showed:
-tune against it once and it has become part of the fitting process, silently. The middle
-segment absorbs that tuning so the last one can stay untouched until a decision is
-actually being made.
+**The search never sees validation.** `split_context` cuts the panel by date and the
+search only ever receives the earlier segment, so the out-of-sample result is a test
+rather than a number the search already optimised against. The panel itself ends with the
+development period: `load_context` never returns a later row.
 
 **Every distinct candidate is counted.** The cache doubles as the trial counter, which
 is what the deflated Sharpe ratio needs: after examining tens of thousands of
@@ -31,7 +25,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from backtesting.returns import forward_returns
 from dsl import Context, Expr, canonical, expr_hash
 
 from . import grammar as productive_grammar
@@ -40,6 +33,7 @@ from .generate import initial_population as retry_initial_population
 from .generate import random_alpha as retry_random_alpha
 from .operators import crossover, mutate
 from .parallel import MEMORY_FLOOR, memory_is_critical
+from .scoring import Scoring
 from .simplify import skeleton
 
 #: Which grammar builds new expressions. "productive" samples only productions that can
@@ -63,12 +57,14 @@ GRAMMARS: dict[str, GrammarPair] = {
 }
 DEFAULT_GRAMMAR = "productive"
 
-#: train, validation, holdout. The middle segment exists to absorb threshold tuning.
 #: Dates dropped from the end of each segment so a forward label cannot straddle the
 #: seam. Matches the default 5-day horizon; raise it with the horizon.
 DEFAULT_PURGE = 5
 
-DEFAULT_SPLIT = (0.6, 0.2)
+#: Share of the development period the search trains on; the rest is validation. It ends
+#: just after the sessions earlier searches trained on, so no stored alpha is validated on
+#: a session it was fitted to.
+TRAIN_FRACTION = 0.76
 
 
 def slice_context(ctx: Context, lo: int, hi: int, warmup: int | None = None) -> Context:
@@ -80,17 +76,8 @@ def slice_context(ctx: Context, lo: int, hi: int, warmup: int | None = None) -> 
     recursive filter is a decaying error with no clean cutoff. Pass an integer to bound
     the prefix when memory matters more than exactness.
 
-    Measured on the pinned 5685 x 823 x 30 snapshot, the prefix costs:
-
-    | segment    | scored | panels before | panels now |
-    |------------|-------:|--------------:|-----------:|
-    | train      |   3406 |        348 MB |     348 MB |
-    | validation |   1132 |        116 MB |     465 MB |
-    | holdout    |   1137 |        117 MB |     582 MB |
-
-    The search is unaffected — the first segment has no history to carry, so `train` is
-    byte-for-byte what it was. The cost lands on validation and holdout, which are used
-    one at a time by an offline command rather than held together in a worker pool.
+    The search is unaffected: the first segment has no history to carry. Validation carries
+    the whole training period, which matters only to an offline command that holds it once.
     """
     start = 0 if warmup is None else max(0, lo - warmup)
     return Context(
@@ -111,18 +98,14 @@ def split_context(
     """Cut the panel into consecutive date segments, purged at the seams.
 
     Each fraction is the share of the whole panel taken by that segment; the final
-    segment takes whatever remains. `split_context(ctx, 0.6, 0.2)` gives train,
-    validation and holdout; `split_context(ctx, 0.7)` gives the two-way split.
+    segment takes whatever remains. The default gives training and validation.
 
-    Segments are contiguous and ordered, so no later data can leak into an earlier one
-    — but contiguity alone is not enough. A 5-day forward label computed on the last
-    training date is made of prices from the first days of validation, so the search
-    can see, through its own target, data it is supposed to be blind to. `purge` drops
-    that many dates from the end of every segment but the last, which is the same
-    correction `ensemble/cv.py` already applies between folds. It must be at least the
-    label horizon; leaving it at 0 reproduces the old, leaky behaviour.
+    `purge` drops that many dates from the end of every segment but the last. Labels must
+    be built from the cut segment, as `build_scoring` does: its last ones are then empty
+    instead of made of the next segment's prices. Labels cut from the full panel would
+    need the wait to trade added to the horizon here.
     """
-    fractions = fractions or DEFAULT_SPLIT
+    fractions = fractions or (TRAIN_FRACTION,)
     if any(f <= 0 for f in fractions) or sum(fractions) >= 1:
         raise ValueError(f"fractions must be positive and sum to < 1, got {fractions}")
     if purge < 0:
@@ -441,9 +424,9 @@ def tournament(
 
 def evolve(
     ctx: Context,
+    scoring: Scoring,
     generations: int = 20,
     population_size: int = 2000,
-    horizon: int = 5,
     elite: int | None = None,
     elite_fraction: float = 0.02,
     crossover_rate: float = 0.50,
@@ -454,7 +437,6 @@ def evolve(
     keep_best: int = 25,
     crowding_penalty: float = 0.25,
     verbose: bool = False,
-    fitness_kwargs: dict[str, Any] | None = None,
     memory_floor: int = MEMORY_FLOOR,
     crowding_prior: Sequence[np.ndarray] = (),
     evaluator: Any = None,
@@ -477,6 +459,8 @@ def evolve(
     each generation after elites is filled by crossover, mutation, and a share of fresh
     random trees, which keeps diversity from collapsing onto one lineage.
 
+    `scoring` is the target, built once for the whole run by `build_scoring`.
+
     `evaluator` scores a whole generation at once, which is what makes a process pool
     worth having. `seed_population` starts the search from known-good expressions rather
     than from noise, so successive runs compound instead of each beginning again.
@@ -495,19 +479,13 @@ def evolve(
     rng = np.random.default_rng(seed)
     if initial_rng_state is not None:
         rng.bit_generator.state = initial_rng_state
-    fwd = forward_returns(ctx.panels["close"], horizon)
     cache = FitnessCache()
     if initial_cache:
         cache.restore(initial_cache)
     initial_trials = cache.trials
-    kwargs = dict(fitness_kwargs or {})
-    # The factor regression needs a one-day forward panel; derive it once here rather
-    # than making every caller remember to supply it alongside the factor matrix.
-    if kwargs.get("factors") is not None and "daily_fwd" not in kwargs:
-        kwargs["daily_fwd"] = forward_returns(ctx.panels["close"], 1)
 
     def score(expr: Expr) -> Fitness:
-        return cache.get(expr, lambda e: evaluate_fitness(e, ctx, fwd, **kwargs))
+        return cache.get(expr, lambda e: evaluate_fitness(e, ctx, scoring))
 
     #: What the last `score_batch` cost. A generation's wall time is uninterpretable
     #: without it: a batch that was 90% cache hits is fast because of the cache, not

@@ -1,4 +1,4 @@
-"""Apply ordered schema migrations using the database-owner connection."""
+"""Apply ordered schema migrations."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ def main() -> None:
         prog="python -m library migrate",
         description="Apply ordered PostgreSQL schema migrations.",
     )
-    parser.add_argument("--dsn", help="migration-owner DSN; defaults to DSL_ALPHA_DSN")
+    parser.add_argument("--dsn", help="database address; defaults to DSL_ALPHA_DSN")
     args = parser.parse_args()
     connection = connect(args.dsn) if args.dsn else connect()
     try:

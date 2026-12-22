@@ -2,10 +2,9 @@
 
 A genetic search converges. Left alone it returns fifty variations on one idea, each
 individually significant and collectively worth about as much as one of them. Two
-screens catch that.
+measurements show that. Neither rejects anything.
 
-**Pairwise correlation** is the cheap gate: an alpha too close to something already
-accepted adds nothing, whatever its own statistics say.
+**Pairwise correlation** is how close an alpha is to the nearest one already accepted.
 
 **PCA** is the structural view. Decomposing the correlation matrix of accepted alphas
 shows how many genuinely independent directions the library spans. When fifty alphas
@@ -22,38 +21,26 @@ import pandas as pd
 
 from backtesting.metrics import alpha_correlation
 
-#: Above this, a candidate is treated as a restatement of one already accepted.
-MAX_CORRELATION = 0.7
-
 
 @dataclass(frozen=True)
 class RedundancyReport:
     max_correlation: float
     closest: str = ""
-    redundant: bool = False
 
 
 def screen_correlation(
-    candidate: pd.DataFrame,
-    accepted: dict[str, pd.DataFrame],
-    threshold: float = MAX_CORRELATION,
+    candidate: pd.DataFrame, accepted: dict[str, pd.DataFrame]
 ) -> RedundancyReport:
-    """Compare a candidate against every alpha already in the library."""
-    if not accepted:
-        return RedundancyReport(max_correlation=0.0)
-
+    """Compare a candidate against every alpha accepted before it."""
     correlations = {
         name: abs(alpha_correlation(candidate, signal)) for name, signal in accepted.items()
     }
     finite = {k: v for k, v in correlations.items() if np.isfinite(v)}
     if not finite:
-        return RedundancyReport(max_correlation=0.0)
+        return RedundancyReport(max_correlation=float("nan"))
 
     closest = max(finite, key=lambda name: finite[name])
-    worst = finite[closest]
-    return RedundancyReport(
-        max_correlation=float(worst), closest=closest, redundant=worst >= threshold
-    )
+    return RedundancyReport(max_correlation=float(finite[closest]), closest=closest)
 
 
 @dataclass(frozen=True)

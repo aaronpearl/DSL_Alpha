@@ -12,6 +12,6 @@ Mark N/A where a line doesn't apply to this change.
       evaluation date, not as-of today — or N/A
 - [ ] **Out-of-sample:** any reported performance comes from a held-out period, not the fitting
       sample — or N/A, no performance claimed
-- [ ] **New DSL operators** documented in `docs/BLUEPRINT.md`, with causality covered by a test — or N/A
-- [ ] `docs/STATE.md` updated
-- [ ] `pytest tests/` and `ruff check .` pass locally
+- [ ] **New DSL operators** follow the operator rules in `docs/spec/dsl.md`, with causality covered by a test — or N/A
+- [ ] `docs/STATE.md` updated if a decision, a blocker or the next step changed — or N/A
+- [ ] `bash scripts/check.sh full` passes locally, and anything it skipped is named above

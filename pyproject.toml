@@ -14,7 +14,7 @@ dynamic = ["dependencies"]
 dependencies = {file = ["requirements-runtime.txt"]}
 
 [tool.setuptools.packages.find]
-include = ["dsl*", "data*", "backtesting*", "search*", "validation*", "ensemble*", "library*", "research*", "dashboard*", "deploy*", "benchmarks*"]
+include = ["dsl*", "data*", "backtesting*", "search*", "validation*", "ensemble*", "library*", "research*", "benchmarks*"]
 exclude = ["tests*", "benchmarks*"]
 
 [tool.setuptools.package-data]
@@ -34,7 +34,7 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
-exclude = [".agents", ".venv"]
+exclude = [".venv"]
 target-version = "py312"
 
 [tool.ruff.lint]
@@ -48,7 +48,7 @@ known-first-party = ["backtesting", "data", "dsl", "ensemble", "library", "searc
 
 [tool.mypy]
 python_version = "3.12"
-packages = ["dsl", "data", "backtesting", "search", "validation", "ensemble", "library", "research", "dashboard", "deploy", "benchmarks"]
+packages = ["dsl", "data", "backtesting", "search", "validation", "ensemble", "library", "research", "benchmarks"]
 check_untyped_defs = true
 disallow_any_generics = true
 disallow_incomplete_defs = true

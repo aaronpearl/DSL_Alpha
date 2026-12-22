@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from validation import strategy as tier2
 from validation.strategy import (
     HLZ_TSTAT,
     Tier2Thresholds,
@@ -86,7 +87,76 @@ def test_pbo_rejects_negative_boundary_controls():
         probability_of_backtest_overfitting(frame, n_blocks=4, purge=-1)
 
 
+def test_a_winner_that_ties_with_the_field_has_not_beaten_it():
+    """Forty identical configurations: whichever is picked is exactly average."""
+    one = np.random.default_rng(0).normal(0, 0.01, len(INDEX))
+    pbo, _ = probability_of_backtest_overfitting(pd.DataFrame({i: one for i in range(40)}))
+    assert pbo == 1.0
+
+
+def test_a_copy_of_the_winner_does_not_count_against_it():
+    """Ties used to be broken by column order, which put the winner behind its own copy."""
+    frame = _configs(np.random.default_rng(0), n=2, edge_on=0)
+    alone, _ = probability_of_backtest_overfitting(frame)
+    copied, _ = probability_of_backtest_overfitting(frame.assign(copy=frame[0]))
+    assert alone < 0.1
+    assert copied == alone
+
+
+def test_a_configuration_without_a_score_does_not_change_the_ranking():
+    """A NaN sorts last, so it used to count as a rival that beat the winner."""
+    frame = _configs(np.random.default_rng(0), n=5, edge_on=0)
+    padded = pd.concat([frame, pd.DataFrame(np.nan, INDEX, list("abcdef"))], axis=1)
+    alone, paths = probability_of_backtest_overfitting(frame)
+    assert alone < 0.1
+    assert probability_of_backtest_overfitting(padded) == (alone, paths)
+
+
 # --- the tier as a whole ------------------------------------------------------
+
+
+def _strong(rng):
+    return pd.Series(rng.normal(0.002, 0.008, len(INDEX)), index=INDEX)
+
+
+@pytest.mark.parametrize("missing", ["none", "one column", "all NaN"])
+def test_a_missing_overfitting_statistic_rejects(missing):
+    rng = np.random.default_rng(7)
+    configs = {
+        "none": None,
+        "one column": _configs(rng, n=1),
+        "all NaN": _configs(rng, n=4) * np.nan,
+    }[missing]
+    verdict = assess_strategy(_strong(rng), configuration_returns=configs, n_configurations=4)
+    assert verdict.deflated_sharpe > 0.95, "nothing else may be the reason"
+    assert not verdict.accepted
+    assert verdict.rejected_by == "missing statistic: probability of backtest overfitting"
+
+
+@pytest.mark.parametrize("name", ["sharpe", "newey_west_tstat", "deflated_sharpe_ratio"])
+def test_any_other_missing_statistic_rejects(monkeypatch, name):
+    rng = np.random.default_rng(7)
+    monkeypatch.setattr(tier2, name, lambda *a, **k: float("nan"))
+    verdict = assess_strategy(
+        _strong(rng),
+        configuration_returns=_configs(rng, edge_on=0),
+        n_configurations=20,
+    )
+    assert not verdict.accepted
+    assert verdict.rejected_by.startswith("missing statistic")
+
+
+def test_a_reliable_loss_does_not_clear_the_hurdle(monkeypatch):
+    """The hurdle asks for t > 3, and it used to be read as |t| > 3."""
+    rng = np.random.default_rng(7)
+    monkeypatch.setattr(tier2, "newey_west_tstat", lambda *a, **k: -8.0)
+    verdict = assess_strategy(
+        _strong(rng),
+        configuration_returns=_configs(rng, edge_on=0),
+        n_configurations=20,
+        thresholds=Tier2Thresholds(require_hlz=True),
+    )
+    assert verdict.rejected_by == "below the Harvey-Liu-Zhu hurdle"
 
 
 def test_a_strategy_with_no_edge_is_rejected():
@@ -145,9 +215,14 @@ def test_the_harvey_liu_zhu_hurdle_is_opt_in_and_stricter():
     rng = np.random.default_rng(4)
     net = pd.Series(rng.normal(0.0006, 0.008, len(INDEX)), index=INDEX)
 
-    lenient = assess_strategy(net, n_configurations=2)
+    configs = _configs(rng, edge_on=0)
+
+    lenient = assess_strategy(net, configuration_returns=configs, n_configurations=2)
     strict = assess_strategy(
-        net, n_configurations=2, thresholds=Tier2Thresholds(require_hlz=True, min_tstat=99.0)
+        net,
+        configuration_returns=configs,
+        n_configurations=2,
+        thresholds=Tier2Thresholds(require_hlz=True, min_tstat=99.0),
     )
     assert strict.rejected_by == "below the Harvey-Liu-Zhu hurdle"
     assert lenient.rejected_by != "below the Harvey-Liu-Zhu hurdle"

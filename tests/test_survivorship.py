@@ -98,6 +98,22 @@ def test_the_bias_bound_is_finite_and_the_report_is_complete():
     assert "worst relative shift" in report.summary()
 
 
+def test_a_removal_after_the_last_session_has_not_happened_yet():
+    """The panel stops in 2021 and the membership table does not."""
+    ctx = make_context(seed=2, n_dates=600)
+    names = list(ctx.panels["close"].columns)
+    past = {names[0]: ctx.index[300]}
+    later = {n: ctx.index[-1] + pd.Timedelta(days=400 + i) for i, n in enumerate(names[1:9])}
+
+    known = analyse(ctx, synthetic_membership(names, past))
+    report = analyse(ctx, synthetic_membership(names, {**past, **later}))
+    joined = synthetic_membership([*names, "LATER"], past)
+    joined.loc[len(names), "start_date"] = ctx.index[-1] + pd.Timedelta(days=30)
+
+    assert (report.n_leavers, report.n_hard_delistings) == (1, 0)
+    assert report.summary() == known.summary() == analyse(ctx, joined).summary()
+
+
 def test_trimming_actually_removes_data():
     """Guards the bound against being a no-op that always reports zero shift."""
     from validation.survivorship import _trimmed_context
@@ -149,16 +165,6 @@ def test_an_unthreaded_caller_shows_unspecified_rather_than_nothing():
     from backtesting import BacktestResult
 
     assert "universe:   unspecified" in BacktestResult().report()
-
-
-def test_the_tier_two_command_threads_the_provenance():
-    """The orchestration layer supplies it; `backtesting` stays dependency-free."""
-    import inspect
-
-    from research import strategy
-
-    source = inspect.getsource(strategy.assess)
-    assert "universe_provenance=UNIVERSE_PROVENANCE" in source
 
 
 @pytest.mark.parametrize("field", ["Wikipedia", START_FLOOR, "delisting returns"])

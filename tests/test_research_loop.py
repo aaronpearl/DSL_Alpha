@@ -11,8 +11,9 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import make_context, scoring_for
 
-from data.panels_io import PRICE_FIELDS, latest_snapshot, load_context
+from data.panels_io import DEVELOPMENT_END, PRICE_FIELDS, latest_snapshot, load_context
 from dsl import Context, canonical, parse
 from research import (
     CheckpointError,
@@ -188,6 +189,35 @@ def test_doctor_distinguishes_degraded_and_unsafe_states(tmp_path, dsl_context, 
     assert doctor_exit_code(unsafe) == Readiness.UNSAFE
 
 
+def test_doctor_does_not_count_factor_rows_from_the_closed_years(tmp_path):
+    """The snapshot on disk runs past the development period; what is loaded does not."""
+    from data.factors import FACTOR_COLUMNS
+    from data.panels import PanelSet, save_panels
+    from research.doctor import run_checks
+
+    ctx = make_context(seed=1, n_dates=4800)
+    assert ctx.index[-1] > DEVELOPMENT_END
+    save_panels(
+        PanelSet(
+            panels={name: ctx.panels[name] for name in PRICE_FIELDS},
+            market={"vix": ctx.market["vix"]},
+            sectors=ctx.sectors,
+            as_of=pd.Timestamp("2026-01-01"),
+            data_quality_report={"summary": {"release_passed": True}},
+        ),
+        tmp_path / "panels",
+    )
+    late = pd.DataFrame(0.0, index=ctx.index[ctx.index > DEVELOPMENT_END], columns=FACTOR_COLUMNS)
+    late.to_parquet(tmp_path / "factors.parquet")
+    checks = run_checks(
+        panel_directory=tmp_path / "panels",
+        factor_path=tmp_path / "factors.parquet",
+        require_database=False,
+    )
+    (factors,) = [check for check in checks if check.name == "factors"]
+    assert (factors.status, factors.detail) == (Readiness.UNSAFE, "0 overlapping rows")
+
+
 def test_doctor_exit_code_uses_worst_check():
     checks = [
         DoctorCheck("one", Readiness.READY, "ok"),
@@ -260,7 +290,7 @@ def test_interrupted_generation_resume_is_seed_identical(dsl_context):
         min_diversity=-1.0,
         memory_floor=0,
     )
-    uninterrupted = evolve(dsl_context, **kwargs)
+    uninterrupted = evolve(dsl_context, scoring_for(dsl_context), **kwargs)
     captured = {}
 
     class Interrupted(RuntimeError):
@@ -272,11 +302,12 @@ def test_interrupted_generation_resume_is_seed_identical(dsl_context):
             raise Interrupted
 
     with pytest.raises(Interrupted):
-        evolve(dsl_context, on_generation=stop_after_two, **kwargs)
+        evolve(dsl_context, scoring_for(dsl_context), on_generation=stop_after_two, **kwargs)
 
     partial = captured["partial"]
     resumed = evolve(
         dsl_context,
+        scoring_for(dsl_context),
         seed_population=captured["population"],
         initial_cache=partial.cache,
         initial_rng_state=partial.rng_state,
@@ -344,18 +375,26 @@ def test_checkpoint_survives_a_round_trip_through_json(tmp_path):
 
 def test_seeding_carries_prior_work_into_the_next_cycle(dsl_context):
     """Without this, ten overnight runs are ten samples rather than progress."""
-    train, _, _ = split_context(dsl_context)
+    train, _ = split_context(dsl_context)
     seeds = [parse("cs_rank(ts_returns(close, 5))"), parse("cs_rank(neg(ts_returns(close, 20)))")]
     result = evolve(
-        train, generations=1, population_size=8, seed=1, seed_population=seeds, keep_best=8
+        train,
+        scoring_for(train),
+        generations=1,
+        population_size=8,
+        seed=1,
+        seed_population=seeds,
+        keep_best=8,
     )
     found = {canonical(i.expr) for i in result.best}
     assert found & {canonical(e) for e in seeds}, "seeded expressions must be evaluated"
 
 
 def test_seeding_is_optional(dsl_context):
-    train, _, _ = split_context(dsl_context)
-    result = evolve(train, generations=1, population_size=8, seed=1, seed_population=[])
+    train, _ = split_context(dsl_context)
+    result = evolve(
+        train, scoring_for(train), generations=1, population_size=8, seed=1, seed_population=[]
+    )
     assert result.trials > 0
 
 
@@ -368,39 +407,31 @@ def test_library_seed_is_empty_without_a_connection():
 # --- parallel scoring --------------------------------------------------------
 
 
-def test_evaluator_falls_back_in_process_without_a_pool(tmp_path, dsl_context):
-    """Outside a context manager the evaluator still works, just serially."""
+def test_scoring_without_the_pool_running_is_refused(tmp_path, dsl_context):
+    evaluator = ParallelEvaluator(tmp_path, scoring_for(dsl_context))
+    with pytest.raises(RuntimeError, match="with ParallelEvaluator"):
+        evaluator.score([parse("cs_rank(close)")])
+
+
+def test_evaluator_scores_nothing_for_an_empty_batch(tmp_path, dsl_context):
+    assert ParallelEvaluator(tmp_path, scoring_for(dsl_context)).score([]) == {}
+
+
+def test_a_worker_rejects_a_broken_formula_but_not_a_broken_run(monkeypatch, dsl_context):
+    """One bad expression must not take down a pool mid-run. A wrong setup must."""
     import search.parallel as parallel
+    from search.scoring import ScoringError
 
-    train, _, _ = split_context(dsl_context)
-    from backtesting.returns import forward_returns
+    monkeypatch.setattr(parallel, "_CONTEXT", dsl_context)
+    monkeypatch.setattr(parallel, "_SCORING", scoring_for(split_context(dsl_context)[0]))
+    with pytest.raises(ScoringError, match="not the one"):
+        parallel._score_one("cs_rank(close)")
 
-    parallel._CONTEXT = train
-    parallel._FORWARD = forward_returns(train.panels["close"], 5)
-    parallel._KWARGS = {}
-
-    evaluator = ParallelEvaluator(tmp_path, horizon=5)
-    scored = evaluator.score([parse("cs_rank(close)"), parse("cs_rank(ts_returns(close, 5))")])
-    assert set(scored) == {"cs_rank(close)", "cs_rank(ts_returns(close, 5))"}
-    assert all(np.isfinite(f.value) or f.value == float("-inf") for f in scored.values())
-
-
-def test_evaluator_scores_nothing_for_an_empty_batch(tmp_path):
-    assert ParallelEvaluator(tmp_path).score([]) == {}
-
-
-def test_a_broken_candidate_does_not_kill_the_batch(tmp_path, dsl_context):
-    """One bad expression must not take down a pool mid-run."""
-    import search.parallel as parallel
-
-    train, _, _ = split_context(dsl_context)
-    parallel._CONTEXT = train
-    parallel._FORWARD = None  # forces evaluate_fitness to raise
-    parallel._KWARGS = {}
-
-    scored = ParallelEvaluator(tmp_path).score([parse("cs_rank(close)")])
-    assert scored["cs_rank(close)"].value == float("-inf")
-    assert scored["cs_rank(close)"].rejected
+    monkeypatch.setattr(parallel, "_SCORING", scoring_for(dsl_context))
+    monkeypatch.setattr("search.fitness.evaluate_alpha", lambda *_: 1 / 0)
+    _, fitness, _ = parallel._score_one("cs_rank(close)")
+    assert fitness.value == float("-inf")
+    assert fitness.rejected == "ZeroDivisionError"
 
 
 # --- config ------------------------------------------------------------------
@@ -408,7 +439,7 @@ def test_a_broken_candidate_does_not_kill_the_batch(tmp_path, dsl_context):
 
 def test_loop_config_defaults_are_sane():
     config = LoopConfig()
-    assert config.train_fraction + config.validation_fraction < 1.0, "a holdout must remain"
+    assert 0.0 < config.train_fraction < 1.0, "validation must remain"
     assert config.seed_from_library > 0
     assert config.crowding_penalty > 0
 
@@ -446,41 +477,18 @@ def test_non_default_horizon_reaches_the_research_split(monkeypatch, tmp_path, d
     assert seen["purge"] == 20
 
 
-def test_the_factor_matrix_actually_reaches_the_scorer():
-    """Implemented, tested, and never called is the failure mode this repo already had
-    once — the whole validation pipeline sat unwired while the library filled up."""
-    import inspect
-
-    from research.runner import LoopConfig, run_loop
-
-    assert LoopConfig().factor_orthogonal is True
-    source = inspect.getsource(run_loop)
-    assert "fitness_kwargs" in source
-    assert 'fitness_kwargs["factors"]' in source
-
-
-def test_factor_loader_reports_unavailable_data(monkeypatch):
-    import research.runner as runner
-
-    monkeypatch.setattr(
-        "data.factors.fetch_factors",
-        lambda *a, **k: (_ for _ in ()).throw(OSError("no network")),
-    )
-    assert (
-        runner.load_factor_matrix(pd.DatetimeIndex(pd.bdate_range("2020-01-01", periods=50)))
-        is None
-    )
-
-
 def test_factor_orthogonal_run_fails_closed_when_factors_are_missing(
     monkeypatch, tmp_path, dsl_context
 ):
     import research.runner as runner
 
     monkeypatch.setattr(runner, "load_context", lambda _: dsl_context)
-    monkeypatch.setattr(runner, "load_factor_matrix", lambda _: None)
+    monkeypatch.setattr(
+        "data.factors.fetch_factors",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("no network")),
+    )
     monkeypatch.setattr(runner, "connect", None, raising=False)
-    with pytest.raises(FactorModeError, match="--raw-ic"):
+    with pytest.raises(FactorModeError, match="no network.*--raw-ic"):
         runner.run_loop(
             LoopConfig(factor_orthogonal=True, persist_results=False),
             snapshot=tmp_path / "2026-01-01",
@@ -488,14 +496,17 @@ def test_factor_orthogonal_run_fails_closed_when_factors_are_missing(
         )
 
 
-def test_the_factor_matrix_lines_up_with_the_training_dates():
-    from research.runner import load_factor_matrix
+def test_factor_scoring_is_the_default_and_has_a_row_per_training_date(monkeypatch, dsl_context):
+    from data.factors import FACTOR_COLUMNS
+    from research.runner import campaign_scoring
 
-    index = pd.DatetimeIndex(list(pd.bdate_range("2010-01-04", periods=500)))
-    matrix = load_factor_matrix(index)
-    if matrix is None:
-        pytest.skip("no cached factor returns available")
-    assert matrix.shape[0] == len(index)
+    train, _ = split_context(dsl_context)
+    factors = pd.DataFrame(0.01, index=dsl_context.index, columns=FACTOR_COLUMNS)
+    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    # 72 training dates is under the scoring minimum; the shape is what is checked here.
+    monkeypatch.setattr("search.scoring.MIN_SCORED_DATES", 10)
+    scoring = campaign_scoring(train, 5, LoopConfig().factor_orthogonal)
+    assert scoring.factors.shape == (len(train.index), len(FACTOR_COLUMNS))
 
 
 def test_the_cli_does_not_shadow_the_config_defaults():
@@ -578,7 +589,7 @@ def test_the_loop_runs_end_to_end(tmp_path, caplog):
     """
     import logging
 
-    from tests.test_library import TEST_DSN
+    from conftest import TEST_DSN
 
     caplog.set_level(logging.INFO)
 
@@ -620,7 +631,7 @@ def test_no_logging_call_carries_a_print_only_keyword():
 
     offenders = []
     for path in pathlib.Path(".").rglob("*.py"):
-        if any(part in {".venv", ".agents", "__pycache__"} for part in path.parts):
+        if any(part in {".venv", "__pycache__"} for part in path.parts):
             continue
         try:
             tree = ast.parse(path.read_text())
@@ -680,10 +691,8 @@ def test_cgroup_reader_returns_none_off_a_container():
 def test_the_two_pool_limits_share_one_formula(monkeypatch):
     """`default_processes` is the memory limit capped by cores, not a second formula.
 
-    Split apart so `deploy/benchmark.py` can reach the memory limit *without* the core cap:
-    a benchmark that deliberately probes past the core count is a legitimate measurement,
-    while probing past RAM is an `OOMKilled` on a machine billing by the hour. Two copies
-    of the arithmetic would drift, and the one that drifted would be the one nobody runs.
+    Two copies of the arithmetic would drift, and the one that drifted would be the one
+    nobody runs.
     """
     import search.parallel as parallel
 
@@ -746,8 +755,7 @@ def test_a_stop_request_is_a_flag_not_an_immediate_death():
     """`stop_grace_period: 120s` bought nothing, because nothing caught SIGTERM.
 
     Measured on the real stack before this existed: `docker stop --time 120` returned in
-    **0 seconds**, the container exited **143**, and no checkpoint was written. Both
-    `compose.yaml` and the runbook described a mechanism that did not exist.
+    **0 seconds**, the container exited **143**, and no checkpoint was written.
     """
     import os
     import signal
@@ -848,8 +856,7 @@ def test_a_measured_worker_peak_overrides_the_projection(monkeypatch):
 
     5.8 measured on this laptop, 11.1 for the same panel in a Linux container — and a
     campaign given a 10 GiB ceiling projected "~4.4 GB" and was `OOMKilled` anyway. A
-    projection wrong by 2.3x is not a safety margin, so the benchmark's measured `workerGiB`
-    can be handed to the campaign that follows it.
+    projection wrong by 2.3x is not a safety margin, so a measured peak can replace it.
     """
     import search.parallel as parallel
 
@@ -929,7 +936,8 @@ def test_a_killed_worker_raises_rather_than_hanging(tmp_path, dsl_context):
     from search.parallel import ParallelEvaluator, WorkerLost
 
     snapshot = write_snapshot(tmp_path / "2026-01-01", dsl_context)
-    with ParallelEvaluator(snapshot, processes=2) as evaluator:
+    scoring = scoring_for(load_context(snapshot))
+    with ParallelEvaluator(snapshot, scoring, processes=2) as evaluator:
         evaluator.score([parse("cs_rank(close)")])  # warm the pool so workers exist
         victim = list(evaluator._pool._processes)[0]  # noqa: SLF001 - the point is the kill
 
@@ -1142,13 +1150,11 @@ def test_random_search_returns_the_cache_a_campaign_needs():
     not checkpoint, could not resume without rescoring, and could not count trials for the
     multiple-testing correction — part of why this engine had no production caller.
     """
-    from backtesting.returns import forward_returns
     from search import random_search
     from tests.conftest import make_context
 
     ctx = make_context(seed=3, n_dates=260)
-    fwd = forward_returns(ctx.panels["close"], 5)
-    result = random_search(ctx, fwd, budget=40, seed=0, keep_best=5)
+    result = random_search(ctx, scoring_for(ctx), budget=40, seed=0, keep_best=5)
 
     assert len(result.best) <= 5, "the shortlist is capped"
     assert result.cache_size > len(result.best), "the cache holds everything scored"

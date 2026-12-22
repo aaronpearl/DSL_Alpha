@@ -23,8 +23,16 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+from scipy.stats import t as student
 
-from backtesting.metrics import TRADING_DAYS, newey_west_tstat
+from backtesting.metrics import TRADING_DAYS, newey_west_dof
+from backtesting.returns import EXECUTION_GAP
+from data.factors import FactorError, factors_on_realization
+from dsl import Context
+
+#: How far back the residual return may depend on itself. It is a daily return, not an
+#: overlapping label, so this is shorter than for an IC.
+ATTRIBUTION_LAGS = 5
 
 
 @dataclass(frozen=True)
@@ -35,10 +43,22 @@ class Attribution:
     r_squared: float
     betas: pd.Series = field(default_factory=pd.Series)
     n_obs: int = 0
+    #: Days the alpha earned a return that no factor row covers. They are left out of the
+    #: regression, so the reader has to be told how many there were.
+    n_missing_factors: int = 0
+
+    @property
+    def p_value(self) -> float:
+        """How often luck alone leaves a gain this sure. One-sided: a loss is no evidence."""
+        return float(student.sf(self.alpha_tstat, newey_west_dof(self.n_obs, ATTRIBUTION_LAGS)))
 
     def explained_by_factors(self, t_threshold: float = 2.0) -> bool:
-        """True when nothing survives the factors."""
-        return not np.isfinite(self.alpha_tstat) or abs(self.alpha_tstat) < t_threshold
+        """True when no *gain* survives the factors.
+
+        The returns arrive already oriented, so a significantly negative intercept is a
+        loss, not an edge to be flipped.
+        """
+        return not self.alpha_tstat >= t_threshold
 
     def dominant_factor(self) -> str:
         if self.betas.empty:
@@ -46,11 +66,35 @@ class Attribution:
         return str(self.betas.abs().idxmax())
 
 
-def attribute(returns: pd.Series, factors: pd.DataFrame, nw_lags: int = 5) -> Attribution:
+def segment_factors(
+    factors: pd.DataFrame, ctx: Context, minimum: int
+) -> tuple[pd.DataFrame, int, int]:
+    """Factor rows for the scored sessions of `ctx`, how many are missing, and of how many.
+
+    A file that lacks a column or does not reach the segment is an error, not an alpha the
+    factors explain. Only dates are read here, never a price.
+    """
+    aligned = factors_on_realization(factors, pd.DatetimeIndex(ctx.score_index), ctx.index)
+    # The last signals of a segment are paid after it ends, so no row is expected for them.
+    expected = aligned.iloc[: -(EXECUTION_GAP + 1)]
+    sessions, covered = len(expected), int(expected.notna().all(axis=1).sum())
+    if covered < minimum and covered < sessions:
+        raise FactorError(
+            f"factor data covers {covered} of {sessions} sessions and {minimum} are needed; "
+            "download it again with `python -m data.factors`"
+        )
+    return aligned, sessions - covered, sessions
+
+
+def attribute(returns: pd.Series, factors: pd.DataFrame) -> Attribution:
     """Regress alpha returns on factor returns; report what the factors cannot explain."""
-    joined = pd.concat([returns.rename("y"), factors], axis=1).dropna()
+    earned = returns.rename("y").dropna()
+    joined = pd.concat([earned, factors.reindex(earned.index)], axis=1).dropna()
+    lost = len(earned) - len(joined)
     if len(joined) < 30:
-        return Attribution(np.nan, np.nan, np.nan, np.nan, pd.Series(dtype=float), len(joined))
+        return Attribution(
+            np.nan, np.nan, np.nan, np.nan, pd.Series(dtype=float), len(joined), lost
+        )
 
     y = joined["y"].to_numpy(dtype=float)
     names = list(factors.columns)
@@ -64,10 +108,9 @@ def attribute(returns: pd.Series, factors: pd.DataFrame, nw_lags: int = 5) -> At
     total_ss = float(((y - y.mean()) ** 2).sum())
     r_squared = 1.0 - float((residual**2).sum()) / total_ss if total_ss > 0 else np.nan
 
-    # The intercept's significance is what decides acceptance, so it gets the same
-    # autocorrelation-robust treatment as the IC series.
     intercept = float(coefficients[0])
-    t_stat = newey_west_tstat(pd.Series(residual + intercept), lags=nw_lags)
+    variance = _newey_west_covariance(design, residual, ATTRIBUTION_LAGS)[0, 0]
+    t_stat = intercept / float(np.sqrt(variance)) if variance > 0 else float("nan")
 
     return Attribution(
         alpha_daily=intercept,
@@ -76,7 +119,24 @@ def attribute(returns: pd.Series, factors: pd.DataFrame, nw_lags: int = 5) -> At
         r_squared=r_squared,
         betas=pd.Series(coefficients[1:], index=names),
         n_obs=len(joined),
+        n_missing_factors=lost,
     )
+
+
+def _newey_west_covariance(design: np.ndarray, residual: np.ndarray, lags: int) -> np.ndarray:
+    """Covariance of all the coefficients, allowing for autocorrelated residuals.
+
+    The intercept is uncertain partly because the betas are, so its error has to come from
+    the whole regression. Treating the betas as known understates it whenever a factor has
+    a non-zero mean.
+    """
+    scores = design * residual[:, None]
+    middle = scores.T @ scores
+    for lag in range(1, min(lags, len(scores) - 1) + 1):
+        cross = scores[lag:].T @ scores[:-lag]
+        middle += (1.0 - lag / (lags + 1.0)) * (cross + cross.T)
+    bread = np.linalg.pinv(design.T @ design)
+    return bread @ middle @ bread
 
 
 def kalman_betas(

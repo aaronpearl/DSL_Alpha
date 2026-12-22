@@ -15,7 +15,8 @@ leaving the number to be assumed again.
 Expressions cross the process boundary as canonical text rather than as objects. The
 text is the alpha's identity anyway, it pickles trivially, and re-parsing it in the
 worker is free next to the evaluation. Each worker loads the pinned panel snapshot once
-at start-up, so the panel is never sent over the wire.
+at start-up. What the formulas are scored against is not rebuilt there: the run's one
+`Scoring` object is sent to every worker, so a worker cannot score something else.
 """
 
 from __future__ import annotations
@@ -26,19 +27,15 @@ from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
-from typing import Any
-
-import pandas as pd
 
 from dsl import Context, Expr, canonical, parse
 
 from .fitness import Fitness, evaluate_fitness
+from .scoring import Scoring
 
 #: Per-worker state, populated once by the initializer.
 _CONTEXT: Context | None = None
-_FORWARD: pd.DataFrame | None = None
-_KWARGS: dict[str, Any] = {}
-_DAILY_FORWARD: pd.DataFrame | None = None
+_SCORING: Scoring | None = None
 
 
 #: Share of *currently free* memory the pool may take. Not a share of total: the machine
@@ -50,15 +47,14 @@ MEMORY_BUDGET = 0.60
 #: intermediate panel per node, factor-residual scoring adds a daily forward panel and the
 #: regression arrays, and pandas does not return that memory to the OS promptly.
 #:
-#: This was 1.8 and described as "conservative". It is not: `deploy/memory.py` sampled a
+#: This was 1.8 and described as "conservative". It is not: sampling found a
 #: **3.52 GiB worst worker against a 0.54 GiB context** — a factor near 6.5. The old value
 #: was wrong in the dangerous direction, and it showed: a campaign limited to 3 GiB sized
 #: one worker, projected 1.6 GiB, and was `OOMKilled` anyway.
 #:
 #: 6.5 is what has been measured here, not a universal constant — it moves with feature
-#: count, panel length and objective. `deploy/benchmark.py` now reports aggregate and
-#: per-worker peaks directly, so **size a new machine from a measured row rather than from
-#: this number**. It exists so an unmeasured default fails safe rather than fatally.
+#: count, panel length and objective. It exists so an unmeasured default fails safe rather
+#: than fatally.
 TRANSIENT_FACTOR = 6.5
 
 
@@ -166,10 +162,7 @@ def context_bytes(ctx: Context) -> int:
 
     Measured rather than assumed, because it grew fivefold when the feature set did.
 
-    Lives here rather than in `research/runner.py`, where it was, because it is the input
-    to the sizing functions below and `deploy/benchmark.py` needs it too — importing the
-    whole campaign runner to reach a one-line sum would drag the orchestration layer into
-    a measurement tool.
+    Lives here because it is the input to the sizing functions below.
     """
     return int(sum(panel.memory_usage(deep=True).sum() for panel in ctx.panels.values()))
 
@@ -181,9 +174,7 @@ def context_bytes(ctx: Context) -> int:
 #: 10 GiB ceiling projected "1 worker x 0.58 GB + parent = ~4.4 GB" and was `OOMKilled`
 #: anyway. A projection wrong by 2.3x is not a safety margin.
 #:
-#: `deploy/benchmark.sh` reports `workerGiB` per row. Setting this from the winning row is
-#: how a campaign gets sized by measurement on the machine it runs on instead of by a
-#: constant measured somewhere else.
+#: Set it from the peak memory of one worker, watched during a short run on this machine.
 WORKER_BYTES_VAR = "DSL_ALPHA_WORKER_GIB"
 
 
@@ -222,12 +213,6 @@ def projected_bytes(context_bytes: int, processes: int) -> int:
 
 def affordable_processes(context_bytes: int | None = None) -> int | None:
     """How many workers memory alone allows, ignoring the core count.
-
-    Split out of `default_processes` because the two callers want different things and
-    silently taking the minimum served only one of them. A campaign must not exceed either
-    limit, so it takes the minimum. A *benchmark* deliberately probes past the core count —
-    that is a legitimate measurement of a machine — but probing past RAM is not a
-    measurement, it is an `OOMKilled` with no traceback and a rented hour already spent.
 
     Returns None when the machine will not say what it has, which is not the same as zero:
     the caller must decide whether to proceed unguarded rather than be told "none fit".
@@ -299,27 +284,15 @@ def memory_plan(context_bytes: int, processes: int) -> str:
     )
 
 
-def _init_worker(
-    snapshot: str, horizon: int, train_fraction: float, kwargs: dict[str, Any]
-) -> None:
-    """Load the panel once per worker, then slice it to the training segment."""
-    global _CONTEXT, _FORWARD, _KWARGS
-    from backtesting.returns import forward_returns
+def _init_worker(snapshot: str, scoring: Scoring) -> None:
+    """Load the panel once per worker and cut it to the dates the run is scored on."""
+    global _CONTEXT, _SCORING
     from data.panels_io import load_context
 
-    from .evolve import split_context
+    from .evolve import slice_context
 
-    global _DAILY_FORWARD
-
-    full = load_context(Path(snapshot))
-    _CONTEXT = split_context(full, train_fraction, purge=horizon)[0]
-    _FORWARD = forward_returns(_CONTEXT.panels["close"], horizon)
-    _KWARGS = kwargs
-    # The one-day forward panel is needed to build each alpha's return stream for the
-    # factor regression. Recomputing it per worker is far cheaper than pickling a panel
-    # of this size to every one of them at start-up.
-    if kwargs.get("factors") is not None:
-        _DAILY_FORWARD = forward_returns(_CONTEXT.panels["close"], 1)
+    _CONTEXT = slice_context(load_context(Path(snapshot)), 0, len(scoring.labels))
+    _SCORING = scoring
 
 
 def _score_one(text: str) -> tuple[str, Fitness, float]:
@@ -327,20 +300,18 @@ def _score_one(text: str) -> tuple[str, Fitness, float]:
 
     The third element is the seconds spent inside the worker. It is the only way to
     separate "this machine is slow" from "the pool was idle waiting for one straggler",
-    and that distinction is what decides whether more cores would help. A failed
+    and that distinction is what decides whether more cores would help. A rejected
     candidate is timed too — a rejection that takes four seconds still occupies a worker
     for four seconds.
+
+    Nothing is caught here. `evaluate_fitness` already turns a formula that cannot be
+    evaluated into a rejection, on every route; anything else it raises is a fault in the
+    run, and recording it as a bad formula would hide it.
     """
     started = time.perf_counter()
-    try:
-        if _CONTEXT is None or _FORWARD is None:
-            raise RuntimeError("parallel worker was not initialized")
-        kwargs: dict[str, Any] = dict(_KWARGS)
-        if _DAILY_FORWARD is not None:
-            kwargs["daily_fwd"] = _DAILY_FORWARD
-        fitness = evaluate_fitness(parse(text), _CONTEXT, _FORWARD, **kwargs)
-    except Exception as exc:  # noqa: BLE001 - one bad candidate must not kill the pool
-        fitness = Fitness(value=float("-inf"), rejected=type(exc).__name__)
+    if _CONTEXT is None or _SCORING is None:
+        raise RuntimeError("parallel worker was not initialized")
+    fitness = evaluate_fitness(parse(text), _CONTEXT, _SCORING)
     return text, fitness, time.perf_counter() - started
 
 
@@ -359,17 +330,13 @@ class ParallelEvaluator:
     def __init__(
         self,
         snapshot: Path,
-        horizon: int = 5,
-        train_fraction: float = 0.6,
+        scoring: Scoring,
         processes: int | None = None,
         context_bytes: int | None = None,
-        fitness_kwargs: dict[str, Any] | None = None,
     ) -> None:
         self.snapshot = Path(snapshot)
-        self.horizon = horizon
-        self.train_fraction = train_fraction
+        self.scoring = scoring
         self.processes = processes or default_processes(context_bytes)
-        self.fitness_kwargs = fitness_kwargs or {}
         self._pool: ProcessPoolExecutor | None = None
         #: Seconds each candidate of the most recent batch spent being scored. Read by
         #: the caller immediately after `score`; kept here rather than returned so the
@@ -384,7 +351,7 @@ class ParallelEvaluator:
             max_workers=self.processes,
             mp_context=mp.get_context("spawn"),
             initializer=_init_worker,
-            initargs=(str(self.snapshot), self.horizon, self.train_fraction, self.fitness_kwargs),
+            initargs=(str(self.snapshot), self.scoring),
         )
         return self
 
@@ -404,20 +371,16 @@ class ParallelEvaluator:
         if not expressions:
             return {}
         texts = [canonical(e) for e in expressions]
-        if self._pool is None:  # fall back to in-process, for tests and small runs
-            results = [_score_one(t) for t in texts]
-        else:
-            try:
-                results = list(
-                    self._pool.map(_score_one, texts, chunksize=self.chunksize(len(texts)))
-                )
-            except BrokenProcessPool as broken:
-                raise WorkerLost(
-                    "a scoring worker died — almost always the kernel OOM killer taking it, "
-                    "since each worker holds its own copy of the panel. Lower the pool width "
-                    "or raise the memory limit; `deploy/benchmark.sh` reports the per-worker "
-                    "peak this machine actually needs."
-                ) from broken
+        if self._pool is None:
+            raise RuntimeError("the pool is not running; use `with ParallelEvaluator(...)`")
+        try:
+            results = list(self._pool.map(_score_one, texts, chunksize=self.chunksize(len(texts))))
+        except BrokenProcessPool as broken:
+            raise WorkerLost(
+                "a scoring worker died — almost always the kernel OOM killer taking it, "
+                "since each worker holds its own copy of the panel. Lower the pool width "
+                "or raise the memory limit."
+            ) from broken
         self.last_seconds = [seconds for _, _, seconds in results]
         return {text: fitness for text, fitness, _ in results}
 

@@ -119,6 +119,17 @@ def membership_provenance(membership: pd.DataFrame | None = None) -> tuple[int, 
     return len(membership), floored, leavers
 
 
+def known_membership(membership: pd.DataFrame, last: pd.Timestamp) -> pd.DataFrame:
+    """The table as it stood on `last`: later joins absent, later removals not yet made.
+
+    The panel ends with the development period and the table does not. Without this, every
+    name removed afterwards has no session after its removal and reads as a delisting.
+    """
+    known = membership[membership["start_date"] <= last].copy()
+    known.loc[known["end_date"] > last, "end_date"] = pd.NaT
+    return known
+
+
 def leaver_last_bars(close: pd.DataFrame, membership: pd.DataFrame) -> pd.DataFrame:
     """For each name that left the index, its removal date and its last traded session.
 
@@ -231,8 +242,9 @@ def ic_bound(
 
 
 def analyse(ctx: Context, membership: pd.DataFrame | None = None) -> SurvivorshipReport:
-    """The whole report."""
+    """The whole report, as of the last session of `ctx`."""
     membership = load_membership() if membership is None else membership
+    membership = known_membership(membership, ctx.index[-1])
     n_intervals, n_floored, n_leavers = membership_provenance(membership)
 
     close = ctx.panels["close"]

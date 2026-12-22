@@ -37,16 +37,10 @@ from backtesting.metrics import (
     spread_series,
 )
 from backtesting.returns import forward_returns
-from dsl import Context, Expr, canonical, evaluate_alpha, expr_hash, max_lookback, size
+from dsl import Context, Expr, canonical, coverage, evaluate_alpha, expr_hash, max_lookback, size
 
-from .resampling import (
-    BootstrapResult,
-    PermutationResult,
-    WalkForwardResult,
-    block_bootstrap_ic,
-    permutation_test,
-    walk_forward,
-)
+from .resampling import WalkForwardResult, walk_forward
+from .significance import Significance, significance
 
 #: 5 days is the objective; the rest trace the decay curve.
 DEFAULT_HORIZONS = (1, 2, 3, 5, 10, 20)
@@ -86,13 +80,11 @@ class AlphaReport:
     implied_ir: float = float("nan")
     coverage: float = float("nan")
 
-    permutation: PermutationResult | None = None
-    bootstrap: BootstrapResult | None = None
+    significance: Significance | None = None
     walk_forward: WalkForwardResult | None = None
 
     def summary(self) -> str:
-        p = self.permutation
-        b = self.bootstrap
+        s = self.significance
         w = self.walk_forward
         lines = [
             f"{self.expression}",
@@ -110,12 +102,10 @@ class AlphaReport:
             f"  breadth={self.breadth:.0f}  implied IR={self.implied_ir:+.2f}  "
             f"coverage={self.coverage:.1%}",
         ]
-        if p:
-            lines.append(f"  permutation p={p.p_value:.4f} (z={p.z_score:+.2f}, {p.n_iter} draws)")
-        if b and b.n_iter:
-            lines.append(
-                f"  bootstrap mean IC {b.mean:+.4f}  95% CI [{b.lower:+.4f}, {b.upper:+.4f}]"
-            )
+        if s:
+            lines.append(f"  IC t={s.tstat:+.2f}  p={s.p_value:.4f}")
+            for block, (low, high) in s.intervals.items():
+                lines.append(f"  95% interval, {block}-day blocks [{low:+.4f}, {high:+.4f}]")
         if w and len(w.folds):
             lines.append(
                 f"  walk-forward OOS IC={w.mean_oos_ic:+.4f}  "
@@ -130,8 +120,6 @@ def score(
     horizons: tuple[int, ...] = DEFAULT_HORIZONS,
     primary: int = PRIMARY_HORIZON,
     n_quantiles: int = N_QUANTILES,
-    permutations: int = 200,
-    bootstrap_iter: int = 500,
     walk_forward_folds: int = 5,
     seed: int = 0,
 ) -> AlphaReport:
@@ -174,17 +162,10 @@ def score(
         signal_half_life=signal_half_life(signal),
         breadth=breadth,
         implied_ir=information_ratio_from_ic(summary["mean"], breadth),
-        coverage=float(signal.notna().mean().mean()),
+        coverage=coverage(signal, ctx),
+        significance=significance(primary_ic, primary, seed=seed),
     )
 
-    if permutations:
-        report.permutation = permutation_test(
-            signal, primary_fwd, ctx.sectors, n_iter=permutations, seed=seed
-        )
-    if bootstrap_iter:
-        report.bootstrap = block_bootstrap_ic(
-            primary_ic, block=max(primary * 4, 20), n_iter=bootstrap_iter, seed=seed
-        )
     if walk_forward_folds:
         report.walk_forward = walk_forward(
             signal, primary_fwd, n_folds=walk_forward_folds, horizon=primary

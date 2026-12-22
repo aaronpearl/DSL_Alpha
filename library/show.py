@@ -66,12 +66,12 @@ def top_alphas(conn: Connection, limit: int = 20) -> pd.DataFrame:
 
 
 def accepted(conn: Connection, limit: int = 50) -> pd.DataFrame:
-    """Alphas that cleared every validation gate."""
+    """Alphas that validation accepted."""
     return pd.DataFrame(
         conn.execute(
             """
-            SELECT a.expression, v.oos_icir, v.deflated_sharpe, v.permutation_p,
-                   v.alpha_tstat, v.factor_r2, v.dominant_factor, v.n_trials,
+            SELECT a.expression, v.oos_icir, v.ic_tstat, v.p_value, v.strict_discovery,
+                   v.alpha_tstat, v.factor_r2, v.dominant_factor, v.max_correlation,
                    v.created_at::date AS accepted_on
             FROM verdict v JOIN alpha a USING (alpha_hash)
             WHERE v.accepted
@@ -122,14 +122,17 @@ def one_alpha(conn: Connection, prefix: str) -> dict[str, Any]:
         "alpha": row,
         "evaluations": pd.DataFrame(
             conn.execute(
-                "SELECT segment, horizon, ic_mean, icir, spread_sharpe, n_dates "
+                "SELECT segment, horizon, ic_mean, icir, ic_tstat, n_dates "
                 "FROM evaluation WHERE alpha_hash = %s ORDER BY segment",
                 (alpha_hash,),
             ).fetchall()
         ),
         "verdicts": pd.DataFrame(
             conn.execute(
-                "SELECT accepted, rejected_by, oos_icir, deflated_sharpe, n_trials "
+                "SELECT accepted, rejected_by, oos_icir, ic_tstat, p_value, ic_intervals, "
+                "decision_p, p_bar, judged_with, "
+                "strict_discovery, alpha_tstat, attributed_sessions, factor_days_lost, "
+                "max_correlation, monotonicity, window_retention, walk_forward_agreement "
                 "FROM verdict WHERE alpha_hash = %s",
                 (alpha_hash,),
             ).fetchall()

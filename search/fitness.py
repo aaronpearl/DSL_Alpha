@@ -7,9 +7,9 @@ Optimising IC alone would have selected it, and thousands of its relatives. A se
 against a single number finds whatever degenerate corner of expression space maximises
 that number.
 
-**The magnitude term.** By default `|ICIR|` — predictive power per unit of its own
-instability. When a factor matrix is supplied, which production always does, it is
-instead the per-period Sharpe ratio of the alpha's return stream *after* FF5+MOM are
+**The magnitude term.** `Scoring.objective` names it. `raw_ic` is `|ICIR|`: predictive
+power per unit of its own instability. `factor_residual`, the default for a campaign, is
+the per-period Sharpe ratio of the alpha's return stream *after* the known factors are
 regressed out, so the search is paid only for what the known premia do not already
 explain. These are different statistics on different objects and their scales differ by
 an order of magnitude, so `Fitness.scored_on` records which one produced `value`. Nothing
@@ -33,15 +33,10 @@ whichever object `scored_on` names:
   residual dropped the magnitude by an order of magnitude while they kept their scale, so
   every candidate scored negative and the search silently began ranking by cheapness.
 
-**Monotonicity and the ICIR screen used to live here and have gone.** Quantile spread is
-defined against returns, so it cannot follow the magnitude term onto a residual return
-series; it is now a Tier-1 validation gate, estimated on more data, where a binary reject
-is a cleaner statement than a discount computed on the wrong object. The screen existed
-only to avoid paying for the quantile computation, and with no quantile term there is
-nothing to avoid — it had also become harmful, running *before* the residual replaced
-`icir` and so assigning worst-case terms to exactly the alphas this scoring prefers.
+**Monotonicity is not here.** Quantile spread is defined against returns, so it cannot
+follow the magnitude term onto a residual return series. Validation measures it.
 
-Fitness is computed on the training window only. The holdout is never touched here.
+Fitness is computed on the training window only.
 """
 
 from __future__ import annotations
@@ -57,13 +52,12 @@ from backtesting.metrics import (
     rank_ic_within_sector,
 )
 from backtesting.returns import alpha_returns
-from dsl import Context, Expr, Op, canonical, evaluate_alpha, size, walk
+from dsl import Context, Expr, Op, canonical, coverage, evaluate_alpha, size, walk
 
+from .scoring import FITNESS_VERSION, MIN_SCORED_DATES, Scoring
 from .simplify import fold_negations
 
-#: Below this many scored dates the estimate is noise, whatever it says.
-MIN_SCORED_DATES = 100
-#: Below this coverage the alpha is defined on too little of the cross-section.
+#: Below this share of the eligible stock-days the alpha is defined on too few of them.
 MIN_COVERAGE = 0.20
 
 #: Root operators whose effect the evaluator's sector-neutral normalisation already
@@ -111,15 +105,6 @@ STABILITY_WEIGHT = 0.9
 #: of nor behind a measured one. See `block_stability` for why 1.0 was wrong.
 UNMEASURED_STABILITY = 0.5
 
-#: Bumped when the scoring arithmetic changes in a way that makes stored fitness values
-#: incomparable. Version 1 *subtracted* `turnover_penalty * churn` and
-#: `complexity_penalty * complexity`; version 2 multiplies by `(1 - discount * ...)`,
-#: scores the factor residual rather than the raw ICIR, and measures IC within sector.
-#: Those parameters kept their names and their values across the change, so nothing in a
-#: stored config, checkpoint or CLI invocation marked which arithmetic produced a row.
-FITNESS_VERSION = 2
-
-
 #: Cells sampled from a signal to fingerprint it. Enough to estimate a correlation,
 #: cheap enough to carry for every individual in every generation.
 FINGERPRINT_SIZE = 1024
@@ -162,7 +147,7 @@ class Fitness:
     rejected: str = ""
     fingerprint: np.ndarray | None = None
     #: Per-period Sharpe ratio of the return stream left after the known factors are
-    #: removed. NaN when no factor matrix was supplied. Named for what it is: an
+    #: removed. NaN when the objective is `raw_ic`. Named for what it is: an
     #: information ratio of an IC series and a Sharpe ratio of a return series are
     #: different statistics with different scales.
     residual_sharpe: float = float("nan")
@@ -200,31 +185,14 @@ def connective_nodes(expr: Expr) -> int:
 def factor_residual_series(
     signal: pd.DataFrame, daily_fwd: pd.DataFrame, factors: np.ndarray
 ) -> pd.Series | None:
-    """Per-period mean and standard deviation of the alpha's return stream after the
-    known factors are removed.
+    """The alpha's daily return once the known factors are removed.
 
-    **This is a Sharpe ratio, not an information ratio.** The distinction is not
-    pedantic: `mean(IC)/std(IC)` and `mean(residual return)/std(residual return)` are
-    different statistics on different objects and differ by an order of magnitude in
-    scale, so every penalty calibrated against one is wrong against the other. It was
-    previously called `factor_residual_ic` and assigned to a field named `icir`, which
-    made `Fitness.icir` mean one thing when factors were supplied and another when they
-    were not — with nothing marking which.
+    The betas are fitted on the whole window they are removed from: good enough to rank
+    formulas inside training, never the basis of a claim.
 
-    The point of scoring it: Fama-French attribution ran at *validation* time, by which
-    point the search had already spent thousands of trials rediscovering momentum, and a
-    60-day slope of normalised price is momentum. Scoring the residual means the search
-    is paid only for what the known premia do not already explain.
-
-    Returns are built with `alpha_returns`, which uses `min_count=1`. Reimplementing it
-    with `np.nansum` — as this function did — turns every uncovered date into a real
-    `0.0` that `np.isfinite` accepts: 42% of the series on a 252-day-window alpha,
-    pulling the mean toward zero, deflating the standard deviation, and biasing the
-    whole search toward short windows.
-
-    The **series** is returned rather than its two moments, because every term that
-    discounts the magnitude has to be computed on the same object the magnitude is. See
-    `block_stability`.
+    A series rather than its Sharpe ratio, because every discount in `evaluate_fitness`
+    has to be computed on the object the magnitude comes from. The returns come from
+    `alpha_returns`, which leaves a date the alpha does not cover empty instead of zero.
     """
     series = alpha_returns(signal, daily_fwd)
     returns = series.to_numpy(dtype=float)
@@ -302,22 +270,24 @@ def block_stability(series: pd.Series, n_blocks: int = STABILITY_BLOCKS) -> tupl
 def evaluate_fitness(
     expr: Expr,
     ctx: Context,
-    fwd: pd.DataFrame,
+    scoring: Scoring,
     n_quantiles: int = 5,
     complexity_discount: float = 0.01,
     turnover_discount: float = 0.30,
     max_complexity: int = 30,
-    factors: np.ndarray | None = None,
-    daily_fwd: pd.DataFrame | None = None,
     stability_weight: float = STABILITY_WEIGHT,
 ) -> Fitness:
     """Score one candidate on the in-sample window.
+
+    `scoring` is the run's single definition of the target; see `search/scoring.py`. A
+    mistake in it is raised, never returned as a rejected formula.
 
     The absolute ICIR is used, so an alpha that predicts reliably in the wrong
     direction is as valuable as one that predicts in the right direction — the sign is
     free to flip at the portfolio stage and discarding those would waste half the
     search space.
     """
+    scoring.require(ctx)
     complexity = size(expr)
     if complexity > max_complexity:
         return Fitness(value=-np.inf, complexity=complexity, rejected="too complex")
@@ -341,21 +311,21 @@ def evaluate_fitness(
     except Exception as exc:  # noqa: BLE001 - a bad candidate must not stop the run
         return Fitness(value=-np.inf, complexity=complexity, rejected=type(exc).__name__)
 
-    coverage = float(signal.notna().mean().mean())
-    if coverage < MIN_COVERAGE:
+    covered = coverage(signal, ctx)
+    if covered < MIN_COVERAGE:
         return Fitness(
-            value=-np.inf, complexity=complexity, coverage=coverage, rejected="thin coverage"
+            value=-np.inf, complexity=complexity, coverage=covered, rejected="thin coverage"
         )
 
     # Within sector: the signal has no cross-sector variation by construction, so a
     # whole-universe correlation puts all of it in the denominator as noise.
-    ic = rank_ic_within_sector(signal, fwd, ctx.sectors)
+    ic = rank_ic_within_sector(signal, scoring.labels, ctx.sectors)
     scored = int(ic.notna().sum())
     if scored < MIN_SCORED_DATES:
         return Fitness(
             value=-np.inf,
             complexity=complexity,
-            coverage=coverage,
+            coverage=covered,
             n_dates=scored,
             rejected="too few dates",
         )
@@ -364,9 +334,6 @@ def evaluate_fitness(
     if not np.isfinite(std) or std <= 0:
         return Fitness(value=-np.inf, complexity=complexity, rejected="degenerate ic")
     icir = mean / std
-    # The default magnitude term. Replaced below by the factor residual when a factor
-    # matrix is supplied; `scored_on` records which, so a stored row is self-describing.
-    magnitude = abs(icir)
 
     # What the score is built from. Everything that discounts it below is computed on
     # this same object. The previous version took the magnitude from the factor residual
@@ -376,14 +343,11 @@ def evaluate_fitness(
     residual_sharpe = float("nan")
     scored_series = ic
 
-    if factors is not None and daily_fwd is not None:
-        # Fail closed. Asking for factor-orthogonal scoring and silently receiving raw
-        # ICIR when the residual cannot be built is the worst of both: the run reports a
-        # mode it did not use, and the resulting rows mix two statistics whose scales
-        # differ by an order of magnitude, under one column. A candidate whose residual
-        # is undefined has not been scored in the requested mode, so it is rejected with
-        # a reason that names the cause rather than the candidate.
-        residual = factor_residual_series(signal, daily_fwd, factors)
+    if scoring.factors is not None:
+        # A candidate whose residual is undefined has not been scored in the requested
+        # mode, so it is rejected. Falling back to its ICIR would put two statistics
+        # whose scales differ by an order of magnitude under one column.
+        residual = factor_residual_series(signal, scoring.daily, scoring.factors)
         if residual is None:
             return Fitness(value=-np.inf, complexity=complexity, rejected="no factor residual")
         if not np.isfinite(residual.std(ddof=1)) or float(residual.std(ddof=1)) <= 0:
@@ -411,21 +375,7 @@ def evaluate_fitness(
     churn = churn if np.isfinite(churn) else 1.0
 
     # Predictive power, discounted by how unevenly it is spread across the training
-    # window.
-    #
-    # Monotonicity used to sit here as a third multiplier and has moved to Tier-1
-    # validation. Quantile spread is defined against *returns*, so it cannot be computed
-    # on a residual return series without residualising the forward-return panel too —
-    # and a binary reject estimated on more data is a cleaner statement than a continuous
-    # discount computed on the wrong object. The stability term does most of the work it
-    # was added for.
-    #
-    # The ICIR screen went with it. Its purpose was to avoid paying for the quantile
-    # computation on hopeless candidates; with no quantile term there is nothing to
-    # avoid, and it had become actively harmful — it ran *before* the residual replaced
-    # `icir`, so an alpha with a weak raw IC and a strong residual, which is the ideal
-    # candidate under this scoring, was assigned worst-case terms. A subsidy to
-    # factor-loaded alphas.
+    # window. No quantile term: it would describe raw returns, not the residual scored here.
     edge = magnitude * (1.0 - stability_weight + stability_weight * stability)
 
     # Churn and size are charged as *fractions of the edge*, not subtracted from it.
@@ -453,7 +403,7 @@ def evaluate_fitness(
         icir=icir,
         turnover=churn,
         complexity=complexity,
-        coverage=coverage,
+        coverage=covered,
         n_dates=scored,
     )
 

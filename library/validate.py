@@ -1,35 +1,23 @@
-"""Running the stored library through the acceptance gauntlet.
+"""Judging the stored library on the validation segment, which the search never loads.
 
 The search is deliberately permissive: it optimises in-sample fitness on the training
-segment and writes whatever it finds. Nothing it stores has been tested. `split_context`
-reserves a validation segment and a holdout segment that the search never loads, and
-until this existed neither was ever read — the library held thousands of candidates whose
-only evidence was the fit that selected them.
+segment and writes whatever it finds. Nothing it stores has been tested.
 
-Measured on the first real library, in-sample ICIR of 0.145 became 0.042 out of sample:
-**71% of the apparent edge was fitted noise**, and four of the top forty reversed sign.
-That is the number this command exists to charge candidates against.
+Every alpha ever judged on the segment belongs to one set, because how many were tried
+decides how surprising the best of them is. A run therefore counts the alphas of earlier
+runs too, and judging a few of them again is no easier. An alpha that a later run leaves
+out keeps the verdict, and the bar, it had. So the promise about luck holds for one run,
+and weakens slowly over many searches judged on the same days.
 
-Which segment
--------------
-Defaults to `validation`, not `holdout`. A holdout keeps its meaning only while it is
-unexamined, and this command is meant to be re-run — after a search, after changing a
-threshold, after adding a gate. Each run spends a little of the segment's independence,
-so it spends the middle one and leaves the last for the ensemble and the final backtest.
-`--segment holdout` is there for when that moment comes.
-
-Order
------
-Candidates are offered best-first, because the redundancy gate judges each against those
-already accepted. Offered the other way round, a weak alpha would be accepted first and
-would then reject the stronger one that restates it.
+Candidates are offered best-first, so the similarity stored with each accepted alpha is to
+the stronger ones before it.
 """
 
 from __future__ import annotations
 
 import argparse
 from time import perf_counter
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -39,18 +27,21 @@ from backtesting.returns import alpha_returns, forward_returns
 from data.factors import fetch_factors
 from dsl import Context, Expr, evaluate_alpha, parse
 from search.evolve import split_context
-from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, Verdict, build_library
+from validation.attribution import segment_factors
+from validation.pipeline import Thresholds, Verdict, build_library
 from validation.redundancy import PCAReport, effective_trials, pca_report
 
 from .progress import Progress, _duration
 from .store import (
+    CANNOT_BE_READ,
     Connection,
-    claim_holdout,
     connect,
-    create_schema,
+    judged_before,
     record_evaluation,
     record_snapshot,
     record_verdict,
+    require_current_schema,
+    require_unexposed,
 )
 
 #: How many alphas the population PCA is estimated from. The correlation matrix is
@@ -62,17 +53,9 @@ PCA_SAMPLE = 80
 def candidates(conn: Connection, limit: int) -> pd.DataFrame:
     """Live alphas, strongest first by the only evidence available before validation.
 
-    `in_sample_ic` comes along because the orientation of the alpha has to be decided on
-    data the search already saw. Choosing it out of sample would be a free sign flip
-    granted on the test segment.
-
-    Both come from **the same run** — the one that produced the best fitness. Taking the
-    max fitness and the *mean* IC let them disagree: `ic_mean` is signed, so an alpha
-    scoring +0.04 in one run and -0.035 in another averages to +0.0025, and one scoring
-    +0.04 and -0.04 averages to exactly zero. At zero the `in_sample_ic != 0` guard in
-    `validate` fails, orientation silently falls back to the out-of-sample branch, and
-    the leak closed in PR #23 reopens — for precisely the alphas whose in-sample sign was
-    least stable, which are the ones that most need it closed.
+    `in_sample_ic` gives the direction, which has to come from data the search already saw.
+    It is signed, so it is taken from the same run as the fitness: an average over runs
+    that disagree about the sign is a direction nobody measured.
     """
     return pd.DataFrame(
         conn.execute(
@@ -101,8 +84,7 @@ def candidates(conn: Connection, limit: int) -> pd.DataFrame:
 def total_trials(conn: Connection) -> int:
     """Every distinct candidate every search examined, across all runs.
 
-    Reported as a cross-check rather than charged. See `charged_trials` below for what
-    the multiple-testing gate actually uses and why the two differ.
+    Stored with each verdict for reading. No decision uses it.
     """
     row = conn.execute("SELECT coalesce(sum(distinct_trials), 0) AS n FROM search_run").fetchone()
     return int(row["n"]) if row is not None else 0
@@ -156,7 +138,7 @@ def _metrics(expr: Expr, ctx: Context, horizon: int) -> dict[str, Any]:
     return {
         "ic_mean": summary["mean"],
         "icir": summary["icir"],
-        "ic_tstat": summary.get("tstat"),
+        "ic_tstat": summary["t_stat"],
         "n_dates": summary["n_dates"],
         "ic_universe": float(rank_ic(signal, fwd).mean()),
     }
@@ -166,11 +148,9 @@ def validate_library(
     conn: Connection,
     full: Context,
     as_of: pd.Timestamp,
-    segment: str = "validation",
     limit: int = 300,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
-    permutations: int = DEFAULT_PERMUTATIONS,
     factors: pd.DataFrame | None = None,
     show_progress: bool = True,
     timing: dict[str, Any] | None = None,
@@ -181,26 +161,29 @@ def validate_library(
     An out-parameter rather than a second return value: every caller of this function
     wants the report, and only the command line wants the clock.
     """
-    # Idempotent, and it carries the ALTER statements that add columns to a database
-    # created before those columns existed — which every working library is.
-    create_schema(conn)
-    train, validation, holdout = split_context(full, purge=horizon)
-    oos = {"validation": validation, "holdout": holdout}[segment]
+    require_current_schema(conn)
+    require_unexposed(conn, full.index)
+    train, oos = split_context(full, purge=horizon)
 
     frame = candidates(conn, limit)
     if frame.empty:
         return pd.DataFrame()
 
     snapshot = record_snapshot(conn, full.panels, as_of)
-    if segment == "holdout":
-        claim_holdout(conn, snapshot.snapshot_id, "library validation")
-    # Injectable so the suite can run without reaching Ken French's server.
+    # Before the first candidate, so that a bad file stops the run while it is cheap.
+    # Injectable so the suite never reaches the network.
+    thresholds = thresholds or Thresholds()
     factors = fetch_factors() if factors is None else factors
+    _, lost, sessions = segment_factors(factors, oos, thresholds.min_oos_dates)
+    if lost:
+        print(
+            f"no factor data for {lost} of {sessions} sessions; "
+            "they are left out of the attribution"
+        )
     n_trials = total_trials(conn)
 
-    # Two population statistics, both measured on the segment being judged and both
-    # feeding the multiple-testing gate: how much the candidates repeat one another, and
-    # how widely their Sharpe ratios actually spread.
+    # How much the candidates repeat one another and how widely their Sharpe ratios spread.
+    # Only the deflated Sharpe gate reads them, and no run asks for that gate (task CL-01).
     sample: dict[str, pd.DataFrame] = {}
     sample_returns: list[pd.Series] = []
     daily_fwd = forward_returns(oos.panels["close"], 1)
@@ -226,79 +209,81 @@ def validate_library(
     parsed: list[Expr] = []
     signs: list[float | None] = []
     keep: list[Any] = []
+    unreadable: list[Verdict] = []
     for row in frame.itertuples():
         try:
             parsed.append(parse(str(row.expression)))
-        except Exception:  # noqa: BLE001 - unparseable rows are damage, not results
+        except Exception:  # noqa: BLE001 - named below, and counted as a failed try
+            unreadable.append(
+                Verdict(
+                    expression=str(row.expression),
+                    alpha_hash=str(row.alpha_hash),
+                    rejected_by=CANNOT_BE_READ,
+                    decision_p=1.0,
+                )
+            )
             continue
-        signs.append(getattr(row, "in_sample_ic", None))
+        signs.append(cast(float | None, row.in_sample_ic))
         keep.append(row)
+
+    if unreadable:
+        plural = len(unreadable) > 1
+        print(
+            f"{len(unreadable)} stored formula{'s' if plural else ''} cannot be read and "
+            f"count{'' if plural else 's'} as tried: " + "; ".join(v.expression for v in unreadable)
+        )
+    earlier = judged_before(conn, snapshot, but=[str(value) for value in frame.alpha_hash])
+    if earlier:
+        print(f"{len(earlier)} other alphas were judged on these days before and count as tried")
+    earlier += [v.decision_p for v in unreadable]
 
     rows: list[dict[str, Any]] = []
     bar = Progress(len(parsed), label="validating") if show_progress else None
-    accepted_count = 0
 
-    def persist(verdict: Verdict, signal: pd.DataFrame | None) -> None:
-        """Record each decision as it is made, rather than after the whole run."""
-        nonlocal accepted_count
-        position = len(rows) + 1
-        row = keep[position - 1]
-        if verdict.accepted:
-            accepted_count += 1
-        if bar:
-            bar.update(position, f"accepted {accepted_count}")
-
-        try:
-            record_verdict(
-                conn,
-                verdict,
-                snapshot,
-                n_trials,
-                segment=segment,
-                commit=False,
+    def persist(verdict: Verdict) -> None:
+        row = keep[len(rows)]
+        record_verdict(conn, verdict, snapshot, n_trials, commit=False)
+        # Both segments, so the in-sample/out-of-sample gap is visible per alpha rather
+        # than only in aggregate.
+        for name, ctx in (("train", train), ("validation", oos)):
+            metrics = _metrics(parsed[len(rows)], ctx, horizon)
+            record_evaluation(
+                conn, row.alpha_hash, snapshot, name, horizon, ctx.index, metrics, commit=False
             )
-            # Both segments, so the in-sample/out-of-sample gap is visible per alpha
-            # rather than only in aggregate. One transaction prevents a verdict from
-            # surviving without the measurements that explain it.
-            for name, ctx in (("train", train), (segment, oos)):
-                record_evaluation(
-                    conn,
-                    row.alpha_hash,
-                    snapshot,
-                    name,
-                    horizon,
-                    ctx.index,
-                    _metrics(parsed[position - 1], ctx, horizon),
-                    commit=False,
-                )
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
         rows.append({"expression": row.expression, **verdict.row()})
 
     # One acceptance loop, shared with `build_library`. Reimplementing it here is how the
     # two paths drifted: this one passed the in-sample orientation and the empirical
     # trial dispersion, and the other did not.
     started = perf_counter()
-    result = build_library(
-        parsed,
-        oos,
-        factors,
-        # Already discounted for redundancy, so `validate` must not discount again.
-        n_trials=max(int(round(charged)), 1),
-        horizon=horizon,
-        thresholds=thresholds,
-        permutations=permutations,
-        population=None,
-        in_sample_ic=signs,
-        trial_sr_std=trial_sr_std,
-        on_verdict=persist,
-    )
+    try:
+        result = build_library(
+            parsed,
+            oos,
+            factors,
+            # Already discounted for redundancy, so `validate` must not discount again.
+            n_trials=max(int(round(charged)), 1),
+            horizon=horizon,
+            thresholds=thresholds,
+            population=None,
+            in_sample_ic=signs,
+            earlier=earlier,
+            trial_sr_std=trial_sr_std,
+            on_measured=bar.update if bar else None,
+            on_verdict=persist,
+        )
+        for verdict in unreadable:
+            record_verdict(conn, verdict, snapshot, n_trials, commit=False)
+            rows.append(verdict.row())
+        # The whole set at once: after half of one, the next run would count too few tries.
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     elapsed = perf_counter() - started
 
     if bar:
-        bar.close(f"accepted {accepted_count}")
+        bar.close(f"accepted {len(result.accepted)}")
     if timing is not None:
         timing.update(
             {
@@ -316,21 +301,15 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(
         prog="python -m library validate",
-        description="Run stored alphas through the out-of-sample acceptance gates.",
-    )
-    parser.add_argument(
-        "--segment",
-        choices=("validation", "holdout"),
-        default="validation",
-        help="which reserved segment to judge on (default: validation, keeping the holdout clean)",
+        description="Judge stored alphas on the validation segment, as one set with earlier runs.",
     )
     parser.add_argument("--limit", type=int, default=300, help="how many alphas to validate")
     parser.add_argument("--horizon", type=int, default=5)
-    parser.add_argument("--permutations", type=int, default=DEFAULT_PERMUTATIONS)
     parser.add_argument("--quiet", action="store_true", help="no progress bar")
     args = parser.parse_args()
 
     conn = connect()
+    require_current_schema(conn)  # before minutes of loading
     print("loading panels...", flush=True)
     path = latest_snapshot()
     timing: dict[str, Any] = {}
@@ -338,10 +317,8 @@ def main() -> None:
         conn,
         load_context(path),
         pd.Timestamp(path.name),
-        segment=args.segment,
         limit=args.limit,
         horizon=args.horizon,
-        permutations=args.permutations,
         show_progress=not args.quiet,
         timing=timing,
     )
@@ -354,8 +331,11 @@ def main() -> None:
     pd.set_option("display.max_colwidth", 46)
     pd.set_option("display.float_format", lambda v: f"{v:+.4f}")
     passed = report[report.accepted]
-    print(f"\nvalidated {len(report)} alphas on the {args.segment} segment")
-    print(f"accepted {len(passed)}\n")
+    print(f"\nvalidated {len(report)} alphas on the validation segment")
+    print(
+        f"accepted {len(passed)}; on average at most a tenth of those let in are luck. "
+        f"{int(passed.strict.sum())} also pass the stricter rule\n"
+    )
     if not passed.empty:
         print(passed.drop(columns=["accepted", "rejected_by"]).to_string(index=False))
     print("\nwhere the rest stopped:")
@@ -367,8 +347,7 @@ def main() -> None:
             f"\nwhere the time went: {_duration(timing['seconds'])} total, "
             f"{timing['seconds_per_candidate']:.2f}s per candidate"
         )
-        # Only gates that ran appear. A gate absent from this table was never reached,
-        # which is a different statement from having cost nothing.
+        # Only checks that ran appear.
         shown = gates.copy()
         shown["share"] = shown["share"].map(lambda v: f"{v:.0%}")
         print(shown.to_string(float_format=lambda v: f"{v:.3f}"))

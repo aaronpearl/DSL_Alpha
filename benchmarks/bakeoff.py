@@ -25,15 +25,15 @@ import argparse
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from dsl import Context
-from search.evolve import Individual, evolve
+from search.evolve import TRAIN_FRACTION, Individual, evolve
 from search.fitness import similarity
 from search.random_search import random_search
+from search.scoring import Scoring
 
 #: Correlation above which two signals are the same idea. Matches the threshold the
 #: research plan states its gate in, and `library/prune.py`'s default.
@@ -79,7 +79,7 @@ def count_distinct(individuals: list[Individual], rho: float = DISTINCT_RHO) -> 
 #:
 #: **Both engines must be truncated to the same number or the comparison is a fiction.**
 #: `EvolutionResult.best` is the accumulated hall of fame and grows past `keep_best`, while
-#: `RandomSearchResult.best` is exactly `keep_best`. The first run of this bakeoff compared
+#: `RandomSearchResult.best` is at most `keep_best`. The first run of this bakeoff compared
 #: 206 genetic candidates against 60 random ones and reported the genetic algorithm finding
 #: "4.09x the distinct alphas per 1,000 trials" — most of which was 3.4x the candidates.
 TOP_N = 60
@@ -103,10 +103,9 @@ def _summarise(
 
 def run_pair(
     ctx: Context,
-    fwd: pd.DataFrame,
+    scoring: Scoring,
     budget: int,
     seed: int,
-    fitness_kwargs: dict[str, Any] | None = None,
     keep_best: int = 60,
     population: int = 60,
     top_n: int = TOP_N,
@@ -118,17 +117,15 @@ def run_pair(
     budget would measure the budget.
     """
     generations = max(1, round(budget / population))
-    shared: dict[str, Any] = {"fitness_kwargs": dict(fitness_kwargs or {})}
-
     ga = evolve(
         ctx,
+        scoring,
         generations=generations,
         population_size=population,
         seed=seed,
         keep_best=keep_best,
-        **shared,
     )
-    rs = random_search(ctx, fwd, budget=budget, seed=seed, keep_best=keep_best, **shared)
+    rs = random_search(ctx, scoring, budget=budget, seed=seed, keep_best=keep_best)
 
     # The common count, not `top_n` directly: truncating each to `top_n` still leaves them
     # unequal whenever either engine returned fewer than that, and an unequal comparison
@@ -188,7 +185,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seeds", type=int, default=3, help="independent repetitions")
     parser.add_argument("--population", type=int, default=60, help="GA population size")
     parser.add_argument("--horizon", type=int, default=5)
-    parser.add_argument("--train-fraction", type=float, default=0.6)
+    parser.add_argument("--train-fraction", type=float, default=TRAIN_FRACTION)
     parser.add_argument("--snapshot", type=Path, default=None, help="defaults to the latest")
     parser.add_argument("--output", type=Path, default=None, help="write the rows as JSON")
     parser.add_argument(
@@ -203,32 +200,22 @@ def main(argv: list[str] | None = None) -> None:
     if args.seeds < 1:
         parser.error("--seeds must be at least 1")
 
-    from backtesting.returns import forward_returns
     from data.panels_io import latest_snapshot, load_context
+    from research.runner import campaign_scoring
     from search import split_context
 
     ctx = load_context(args.snapshot or latest_snapshot())
     train, *_ = split_context(ctx, args.train_fraction, purge=args.horizon)
-    fwd = forward_returns(train.panels["close"], args.horizon)
-
-    fitness_kwargs: dict[str, Any] = {}
-    if not args.raw_ic:
-        from research.runner import load_factor_matrix
-
-        factors = load_factor_matrix(train.index)
-        if factors is None:
-            parser.error("factor data unavailable; pass --raw-ic to score raw IC instead")
-        fitness_kwargs["factors"] = factors
+    scoring = campaign_scoring(train, args.horizon, factor_orthogonal=not args.raw_ic)
 
     result = Bakeoff()
     for seed in range(args.seeds):
         result.rows.extend(
             run_pair(
                 train,
-                fwd,
+                scoring,
                 budget=args.budget,
                 seed=seed,
-                fitness_kwargs=fitness_kwargs,
                 population=args.population,
             )
         )

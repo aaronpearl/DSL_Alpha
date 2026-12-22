@@ -9,8 +9,3 @@ lxml==6.1.1
 requests==2.34.2
 pyarrow==25.0.0
 psycopg[binary]==3.3.4
-
-# Live per-process memory sampling. `resource.getrusage` reports the peak of the *single
-# heaviest* child, which is neither the pool total nor a per-worker figure, so it cannot
-# size a machine — and sizing a 64-core box wrong is the expensive mistake.
-psutil==7.2.0

@@ -59,7 +59,7 @@ class EvaluationKey:
     segment: str
     #: Forward-return span in sessions. The target, not a detail of it.
     horizon: int
-    #: Scoring arithmetic. `FITNESS_VERSION` in `search/fitness.py`.
+    #: Scoring arithmetic. `FITNESS_VERSION` in `search/scoring.py`.
     fitness_version: int
     #: Which quantity `value` was built from — "icir" or "residual_sharpe". These differ
     #: by an order of magnitude and must never be compared.

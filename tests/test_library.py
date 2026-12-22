@@ -8,16 +8,18 @@ against "the data" rather than a specific version of it cannot be reproduced, an
 restates history on every corporate action.
 """
 
-import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import TEST_DSN
 
-from dsl import expr_hash, parse
+from dsl import canonical, expr_hash, parse
 from library import LibraryError, panel_fingerprint
 from library.store import _f, _i, _redact_dsn
+from validation.pipeline import Verdict
+from validation.significance import Significance
 
 pytest_plugins = ()
 
@@ -28,52 +30,6 @@ def _panels(seed: int = 0, n_dates: int = 30, n_names: int = 5, bump: float = 0.
     cols = [f"T{i}" for i in range(n_names)]
     close = pd.DataFrame(100 + rng.normal(0, 1, (n_dates, n_names)) + bump, index=idx, columns=cols)
     return {"close": close, "volume": close * 10}
-
-
-TABLES = (
-    "holdout_access",
-    "alpha_correlation",
-    "verdict",
-    "evaluation",
-    "search_result",
-    "search_run",
-    "alpha",
-    "data_snapshot",
-)
-
-
-#: Tests truncate, so they must never touch the working library. Overridable for CI.
-TEST_DSN = os.environ.get("DSL_ALPHA_TEST_DSN", "postgresql:///dsl_alpha_test")
-
-
-@pytest.fixture
-def conn():
-    """A clean library per test, in a database reserved for tests.
-
-    The store commits inside each `record_*` call, so wrapping a test in a transaction
-    and rolling back isolates nothing — the rows are already durable. Truncating is what
-    actually gives each test an empty database, which is exactly why this must point at
-    a separate database: pointed at the working library, running the suite would destroy
-    every alpha ever found.
-    """
-    pytest.importorskip("psycopg")
-    from library import connect, create_schema
-
-    try:
-        connection = connect(TEST_DSN)
-    except LibraryError as exc:
-        if os.environ.get("REQUIRE_POSTGRES_TESTS") == "1":
-            pytest.fail(f"required PostgreSQL test database unavailable: {exc}")
-        pytest.skip(f"no PostgreSQL test database available: {exc}")
-    try:
-        create_schema(connection)
-        connection.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
-        connection.commit()
-        yield connection
-    finally:
-        connection.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
-        connection.commit()
-        connection.close()
 
 
 # --- pure helpers ------------------------------------------------------------
@@ -186,7 +142,7 @@ def test_a_restated_panel_gets_a_new_snapshot(conn):
 
 
 def test_evaluations_are_scoped_to_a_segment(conn):
-    """An in-sample number and a holdout number are different claims."""
+    """An in-sample number and an out-of-sample number are different claims."""
     from library import record_alpha, record_evaluation, record_snapshot
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
@@ -194,25 +150,13 @@ def test_evaluations_are_scoped_to_a_segment(conn):
     idx = _panels(0)["close"].index
 
     record_evaluation(conn, alpha_hash, snapshot, "train", 5, idx, {"icir": 0.20})
-    record_evaluation(conn, alpha_hash, snapshot, "holdout", 5, idx, {"icir": 0.03})
+    record_evaluation(conn, alpha_hash, snapshot, "validation", 5, idx, {"icir": 0.03})
 
     rows = conn.execute(
         "SELECT segment, icir FROM evaluation WHERE alpha_hash = %s ORDER BY segment",
         (alpha_hash,),
     ).fetchall()
-    assert {r["segment"]: r["icir"] for r in rows} == {"holdout": 0.03, "train": 0.20}
-
-
-def test_verdicts_are_scoped_to_a_segment(conn):
-    from library import record_snapshot, record_verdict
-    from validation import Verdict
-
-    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
-    verdict = Verdict(expression="cs_rank(close)", alpha_hash="", accepted=False)
-    record_verdict(conn, verdict, snapshot, 10, segment="validation")
-    record_verdict(conn, verdict, snapshot, 10, segment="holdout")
-    rows = conn.execute("SELECT segment FROM verdict ORDER BY segment").fetchall()
-    assert [row["segment"] for row in rows] == ["holdout", "validation"]
+    assert {r["segment"]: r["icir"] for r in rows} == {"train": 0.20, "validation": 0.03}
 
 
 def test_an_unknown_segment_is_refused(conn):
@@ -220,8 +164,9 @@ def test_an_unknown_segment_is_refused(conn):
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
     alpha_hash = record_alpha(conn, parse("cs_rank(close)"))
-    with pytest.raises(LibraryError, match="unknown segment"):
-        record_evaluation(conn, alpha_hash, snapshot, "test", 5, _panels(0)["close"].index, {})
+    for name in ("test", "holdout"):
+        with pytest.raises(LibraryError, match="unknown segment"):
+            record_evaluation(conn, alpha_hash, snapshot, name, 5, _panels(0)["close"].index, {})
 
 
 def test_rejections_are_kept_and_summarised(conn):
@@ -259,6 +204,7 @@ def test_accepted_alphas_are_retrievable(conn):
             accepted=True,
             oos_icir=0.06,
             deflated_sharpe=0.97,
+            orientation=-1.0,
         ),
         snapshot,
         n_trials=1200,
@@ -278,6 +224,7 @@ def test_accepted_alphas_are_retrievable(conn):
     assert len(out) == 1
     assert out.iloc[0]["expression"] == "cs_rank(ts_returns(close, 5))"
     assert out.iloc[0]["n_trials"] == 1200
+    assert out.iloc[0]["orientation"] == -1.0, "the strategy test has to know which way to trade"
 
 
 def test_nan_metrics_are_stored_as_null(conn):
@@ -609,15 +556,17 @@ def test_counts_survive_a_missing_table():
 
 def _factor_frame(index):
     """Synthetic factors, so validation never depends on a network fetch."""
+    from data.factors import FACTOR_COLUMNS
+
     rng = np.random.default_rng(3)
     return pd.DataFrame(
-        rng.normal(0, 0.008, (len(index), 3)),
+        rng.normal(0, 0.008, (len(index), len(FACTOR_COLUMNS))),
         index=index,
-        columns=["Mkt-RF", "SMB", "HML"],
+        columns=FACTOR_COLUMNS,
     )
 
 
-def _record_run(conn, ctx, scored, trials, ic_mean=0.0):
+def _record_run(conn, ctx, scored, trials, ic_mean=0.01):
     """Store a search run and its results the way the runner does."""
     from library import record_search_run, record_snapshot
     from search.evolve import EvolutionResult, Individual
@@ -661,7 +610,6 @@ def test_validation_records_a_verdict_for_every_candidate(conn):
         ctx,
         pd.Timestamp("2024-01-02"),
         factors=_factor_frame(ctx.index),
-        permutations=20,
         show_progress=False,
     )
 
@@ -670,6 +618,243 @@ def test_validation_records_a_verdict_for_every_candidate(conn):
     assert stored == 3, "every candidate must leave a verdict, accepted or not"
     reasons = set(report[~report.accepted].rejected_by)
     assert reasons, "on random data nothing should clear the gates"
+
+
+def test_validation_checks_the_schema_and_never_changes_it(conn, monkeypatch):
+    """An old database is a reason to stop and say so, not to migrate it on the quiet."""
+    from library import store
+    from library.validate import validate_library
+
+    current = store.schema_version(conn)
+    monkeypatch.setattr(store, "required_schema_version", lambda: current + 1)
+    with pytest.raises(LibraryError, match="run `python -m library migrate`"):
+        validate_library(conn, _corr_context(n_dates=300), pd.Timestamp("2024-01-02"))
+    assert store.schema_version(conn) == current
+
+
+def test_a_database_that_was_never_set_up_says_what_to_run(conn):
+    from library import require_current_schema
+
+    conn.execute("CREATE SCHEMA never_set_up")
+    conn.execute("SET LOCAL search_path TO never_set_up")
+    try:
+        with pytest.raises(LibraryError, match="version 0.*run `python -m library migrate`"):
+            require_current_schema(conn)
+    finally:
+        conn.rollback()
+
+
+@pytest.mark.parametrize("stored", ["NULL", "'NaN'", "0"])
+def test_a_stored_alpha_with_no_direction_stops_the_run_by_name(conn, stored):
+    from library.validate import validate_library
+
+    ctx = _corr_context(n_dates=900)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3), ("ts_returns(close, 5)", 0.2)], trials=9)
+    conn.execute(f"UPDATE search_result SET ic_mean = {stored} WHERE fitness < 0.25")
+    conn.commit()
+    with pytest.raises(ValueError, match=r"no direction from training for: ts_returns\(close, 5\)"):
+        validate_library(
+            conn,
+            ctx,
+            pd.Timestamp("2024-01-02"),
+            factors=_factor_frame(ctx.index),
+            show_progress=False,
+        )
+    for table in ("verdict", "evaluation"):
+        assert conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"] == 0
+
+
+def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
+    """Through the database and back, against the same alphas judged in memory."""
+    from library.show import one_alpha
+    from library.validate import validate_library
+    from search import split_context
+    from validation import build_library
+
+    ctx = _corr_context(n_dates=1500)
+    formulas = ["ts_mean(close, 20)", "ts_returns(close, 5)", "ts_slope(volume, 10)"]
+    scored = [(text, 0.3 - 0.1 * i) for i, text in enumerate(formulas)]
+    _record_run(conn, ctx, scored, trials=500, ic_mean=0.01)
+    # Ten sessions of the segment have no factor row.
+    factors = _factor_frame(ctx.index).drop(index=ctx.index[1200:1210])
+    validate_library(conn, ctx, pd.Timestamp("2024-01-02"), factors=factors, show_progress=False)
+
+    _, oos = split_context(ctx, purge=5)
+    expected = build_library(
+        [parse(text) for text in formulas], oos, factors, n_trials=1, in_sample_ic=[0.01] * 3
+    ).verdicts
+    assert any(v.attribution for v in expected), "no candidate got as far as the factors"
+    for verdict in expected:
+        (row,) = one_alpha(conn, verdict.alpha_hash)["verdicts"].to_dict("records")
+        assert row["rejected_by"] == verdict.rejected_by
+        assert row["ic_tstat"] == pytest.approx(verdict.significance.tstat)
+        assert row["p_value"] == pytest.approx(verdict.significance.p_value)
+        assert row["strict_discovery"] is verdict.strict_discovery
+        assert row["decision_p"] == pytest.approx(verdict.decision_p)
+        assert row["p_bar"] == pytest.approx(verdict.p_bar)
+        assert row["judged_with"] == verdict.judged_with == 3
+        assert set(row["ic_intervals"]) == {"10", "20", "60"}
+        assert tuple(row["ic_intervals"]["20"]) == pytest.approx(verdict.significance.intervals[20])
+        stored = one_alpha(conn, verdict.alpha_hash)["evaluations"].set_index("segment")
+        assert stored.loc["validation", "ic_tstat"] == pytest.approx(row["ic_tstat"])
+        assert np.isfinite(stored.loc["train", "ic_tstat"])
+        if verdict.attribution:
+            assert row["attributed_sessions"] == verdict.attribution.n_obs > 300
+            assert row["factor_days_lost"] == verdict.attribution.n_missing_factors == 10
+
+
+def _verdicts(conn):
+    rows = conn.execute(
+        "SELECT a.expression, v.accepted, v.rejected_by, v.decision_p, v.p_bar, v.judged_with "
+        "FROM verdict v JOIN alpha a USING (alpha_hash) ORDER BY a.expression"
+    ).fetchall()
+    return {row.pop("expression"): row for row in rows}
+
+
+@pytest.fixture
+def judge_top(conn, monkeypatch):
+    """Judge the strongest of twenty alphas: p = 0.03 for the first, nothing in the rest.
+
+    Only the measuring is replaced, so that the p-values are known.
+    """
+    from library.validate import validate_library
+    from validation.attribution import Attribution
+
+    ctx = _corr_context(n_dates=900)
+    formulas = [f"ts_mean(close, {days})" for days in range(10, 30)]
+    _record_run(conn, ctx, [(text, 0.5 - i / 100) for i, text in enumerate(formulas)], trials=500)
+    p_values = dict(zip(formulas, [0.03, *np.linspace(0.2, 0.9, 19)], strict=True))
+
+    def measured(expr, *args, **kwargs):
+        text = canonical(expr)
+        return Verdict(
+            expression=text,
+            alpha_hash=expr_hash(expr),
+            significance=Significance(tstat=2.2, p_value=p_values[text]),
+            attribution=Attribution(0.001, 0.25, alpha_tstat=5.0, r_squared=0.0, n_obs=900),
+        )
+
+    monkeypatch.setattr("validation.pipeline.measure", measured)
+
+    def run(limit, as_of="2024-01-02", rest=None):
+        """`rest`, when given, is the p-value of every alpha but the first."""
+        with monkeypatch.context() as patch:
+            if rest is not None:
+                for text in formulas[1:]:
+                    patch.setitem(p_values, text, rest)
+            return validate_library(
+                conn,
+                ctx,
+                pd.Timestamp(as_of),
+                limit=limit,
+                factors=_factor_frame(ctx.index),
+                show_progress=False,
+            )
+
+    return run
+
+
+UNREAD = "ts_mean(close, 15)"
+FIRST_OF_TWENTY = {
+    "accepted": False,
+    "rejected_by": "not significant",
+    "decision_p": 0.03,
+    "p_bar": pytest.approx(0.10 / 20),
+    "judged_with": 20,
+}
+
+
+def test_judging_fewer_alphas_does_not_change_their_verdicts(conn, judge_top):
+    """The rest were tried on the same days, whichever run they were tried in."""
+    judge_top(limit=20)
+    together = _verdicts(conn)
+    assert together["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    judge_top(limit=1)
+    assert _verdicts(conn) == together
+
+
+def test_verdicts_from_before_the_p_value_was_stored_count_as_tried(conn, judge_top, capsys):
+    """How they did is not known, so they count as misses."""
+    judge_top(limit=20)
+    conn.execute("UPDATE verdict SET decision_p = NULL, p_bar = NULL, judged_with = NULL")
+    conn.commit()
+    judge_top(limit=1)
+    assert _verdicts(conn)["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    assert "19 other alphas were judged on these days before" in capsys.readouterr().out
+
+
+def test_the_others_count_as_they_did_on_the_same_snapshot(conn, judge_top):
+    """On a later download the rest look real, which would make the first easier to believe."""
+    judge_top(limit=20)
+    assert judge_top(limit=20, as_of="2024-02-01", rest=1e-6).accepted.all()
+    (again,) = judge_top(limit=1).to_dict("records")
+    assert not again["accepted"] and again["p_bar"] == pytest.approx(0.10 / 20)
+
+
+def test_an_interrupted_run_stores_nothing(conn, judge_top, monkeypatch):
+    """Half a set would leave the next run with too few tries to count."""
+    from psycopg.pq import TransactionStatus
+
+    from library import store, validate
+
+    stored = []
+
+    def stop_at_the_third(*args, **kwargs):
+        if len(stored) == 2:
+            raise KeyboardInterrupt
+        stored.append(store.record_verdict(*args, **kwargs))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(validate, "record_verdict", stop_at_the_third)
+        with pytest.raises(KeyboardInterrupt):
+            judge_top(limit=20)
+    assert conn.info.transaction_status == TransactionStatus.IDLE, "the rest is still pending"
+    assert len(stored) == 2 and _verdicts(conn) == {}
+
+
+def test_a_stored_formula_that_cannot_be_read_is_named_and_counted(conn, judge_top, capsys):
+    conn.execute("UPDATE alpha SET expression = 'gone(close)' WHERE expression = %s", (UNREAD,))
+    conn.commit()
+    report = judge_top(limit=20)
+    assert "1 stored formula cannot be read and counts as tried: gone(close)" in (
+        capsys.readouterr().out
+    )
+    assert report.rejected_by.value_counts()["cannot be read"] == 1
+    together = _verdicts(conn)
+    assert together["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    unread = together["gone(close)"]
+    assert (unread["accepted"], unread["decision_p"]) == (False, 1.0)
+    judge_top(limit=1)
+    assert _verdicts(conn) == together, "a run that does not offer it forgot it"
+
+
+def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys):
+    from data.factors import FactorError
+    from library.validate import validate_library
+
+    ctx = _corr_context(n_dates=1500)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3)], trials=100)
+    factors = _factor_frame(ctx.index)
+
+    def run(frame):
+        validate_library(
+            conn,
+            ctx,
+            pd.Timestamp("2024-01-02"),
+            factors=frame,
+            show_progress=False,
+        )
+
+    with pytest.raises(FactorError, match="ST_Rev"):
+        run(factors.drop(columns="ST_Rev"))
+    with pytest.raises(FactorError, match="covers 0 of"):
+        run(factors.iloc[:900])
+    assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 0
+
+    # The segment is rows 1140 to 1500, the last 2 unpaid; 10 of its sessions lose factors.
+    run(factors.drop(index=ctx.index[1200:1210]))
+    assert "no factor data for 10 of 358 sessions" in capsys.readouterr().out
+    assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 1
 
 
 def test_validation_records_both_segments_so_decay_is_visible(conn):
@@ -684,7 +869,6 @@ def test_validation_records_both_segments_so_decay_is_visible(conn):
         ctx,
         pd.Timestamp("2024-01-02"),
         factors=_factor_frame(ctx.index),
-        permutations=20,
         show_progress=False,
     )
 
@@ -692,24 +876,6 @@ def test_validation_records_both_segments_so_decay_is_visible(conn):
         r["segment"] for r in conn.execute("SELECT DISTINCT segment FROM evaluation").fetchall()
     }
     assert segments == {"train", "validation"}
-
-
-def test_the_holdout_is_only_touched_when_asked(conn):
-    """Default is the validation segment; the holdout keeps its meaning by going unread."""
-    import inspect
-
-    from library.validate import validate_library
-
-    assert inspect.signature(validate_library).parameters["segment"].default == "validation"
-
-
-def test_the_same_holdout_cannot_be_spent_twice(conn):
-    from library import claim_holdout, record_snapshot
-
-    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
-    claim_holdout(conn, snapshot.snapshot_id, "final strategy review")
-    with pytest.raises(LibraryError, match="already been accessed"):
-        claim_holdout(conn, snapshot.snapshot_id, "second look")
 
 
 def test_schema_migrations_are_ordered_and_idempotent(conn):
@@ -740,10 +906,8 @@ def test_trials_charged_are_search_trials_not_stored_alphas(conn):
 
 
 def test_orientation_and_selection_come_from_the_same_run(conn):
-    """`ic_mean` is signed. Taking max fitness and mean IC let them disagree, and an
-    alpha scoring +0.04 and -0.04 across two runs averaged to exactly zero — at which
-    point `validate` falls through to out-of-sample orientation and the closed leak
-    reopens for the alphas whose sign was least stable."""
+    """`ic_mean` is signed, so its average over runs that disagree is a direction nobody
+    measured: +0.04 and -0.04 would average to none at all."""
     from library.validate import candidates
 
     ctx = _corr_context(n_dates=300)
@@ -768,15 +932,11 @@ def test_candidate_limit_is_applied_after_global_fitness_ordering(conn):
 
 
 def test_the_two_validation_paths_cannot_diverge():
-    """`build_library` and `validate_library` had drifted: production passed the
-    in-sample orientation and the empirical trial dispersion, the tested path did not.
-    They are one loop now, which this asserts structurally."""
+    """One acceptance loop: `validate_library` drives `build_library`."""
     import inspect
 
     from library.validate import validate_library
 
     source = inspect.getsource(validate_library)
     assert "build_library(" in source, "validate_library must drive the shared loop"
-    assert "validate(" not in source.replace("validate_library", ""), (
-        "validate_library must not call validate() directly again"
-    )
+    assert "measure(" not in source, "deciding needs the whole set, so it happens there"

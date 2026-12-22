@@ -1,14 +1,6 @@
-"""B4 — the container must be able to authenticate, and the secret must not leak.
+"""The database password reaches libpq, and never reaches anything that prints.
 
-The Compose stack was silently broken: PostgreSQL took its password from
-`POSTGRES_PASSWORD_FILE`, `DSL_ALPHA_DSN` carried none, and nothing bridged the two. The
-failure mode is worse than an outage — `pg_isready` runs *inside the database container*
-and reported healthy, so the health check actively concealed a stack where every
-application connection was rejected. Nothing in the suite could see it because no test
-connected the way the container does.
-
-Two properties, and the second is why the password is a file rather than a DSN fragment:
-the credential must reach libpq, and it must not reach anything that prints.
+It comes from a file rather than from the DSN for the second reason.
 """
 
 from __future__ import annotations
@@ -75,7 +67,7 @@ def test_a_missing_secret_file_is_named_not_guessed(tmp_path, monkeypatch):
 
 
 def test_an_empty_secret_file_is_refused(tmp_path, monkeypatch):
-    """Docker creates a directory or empty file when a bind source is missing."""
+    """An empty secret is a mistake to report, not a password to try."""
     empty = tmp_path / "postgres_password"
     empty.write_text("   \n")
     monkeypatch.setenv(PASSWORD_FILE_VAR, str(empty))
@@ -89,9 +81,7 @@ def test_an_empty_secret_file_is_refused(tmp_path, monkeypatch):
 def test_the_dsn_is_resolved_when_asked_not_when_imported(monkeypatch):
     """`DEFAULT_DSN` was bound at import, so setting the variable later did nothing.
 
-    The module still *looked* configurable. This is the same defect that hid in
-    `load_calibrations`, where a path bound as a default argument meant redirecting it
-    silently had no effect.
+    The module still *looked* configurable.
     """
     monkeypatch.setenv("DSL_ALPHA_DSN", "postgresql:///set_after_import")
     assert default_dsn() == "postgresql:///set_after_import"
@@ -100,38 +90,6 @@ def test_the_dsn_is_resolved_when_asked_not_when_imported(monkeypatch):
 def test_the_dsn_falls_back_to_the_local_socket(monkeypatch):
     monkeypatch.delenv("DSL_ALPHA_DSN", raising=False)
     assert default_dsn() == "postgresql:///dsl_alpha"
-
-
-# --- compose must actually supply what the code now reads ---------------------
-
-
-def test_compose_gives_the_research_service_the_password_file():
-    """The wiring, not just the capability. A reader with no writer is not a feature."""
-    yaml = pytest.importorskip("yaml")
-    from pathlib import Path
-
-    compose = yaml.safe_load((Path(__file__).resolve().parent.parent / "compose.yaml").read_text())
-    research = compose["services"]["research"]
-
-    assert research["environment"][PASSWORD_FILE_VAR] == "/run/secrets/postgres_password"
-    assert "postgres_password" in research["secrets"]
-
-
-def test_no_compose_environment_value_contains_a_literal_password():
-    """A password in the environment is visible to `docker inspect` and the process table."""
-    yaml = pytest.importorskip("yaml")
-    from pathlib import Path
-
-    compose = yaml.safe_load((Path(__file__).resolve().parent.parent / "compose.yaml").read_text())
-    for name, service in compose["services"].items():
-        for key, value in (service.get("environment") or {}).items():
-            if key.endswith("_FILE"):
-                continue
-            assert "password=" not in str(value).lower(), f"{name}.{key}"
-            # A DSN of the form scheme://user:secret@host is the shape to catch.
-            assert "@" not in str(value) or ":" not in str(value).split("@")[0].split("//")[-1], (
-                f"{name}.{key} appears to embed a credential"
-            )
 
 
 def test_the_environment_is_not_polluted_by_this_test_module():
@@ -151,9 +109,7 @@ def test_authentication_is_real_against_a_password_enforcing_server(tmp_path, mo
     cannot fail and the test would pass while proving nothing. It detects that case and
     skips with the reason, rather than reporting a green result it did not earn.
 
-    On the Compose stack, where PostgreSQL defaults to `scram-sha-256` for host
-    connections, this is the check that the container can actually get in — the thing
-    `pg_isready` reports green while every application connection is rejected.
+    CI's server enforces `scram-sha-256` for host connections, so the check is real there.
     """
     from library.store import connect
 
@@ -172,8 +128,7 @@ def test_authentication_is_real_against_a_password_enforcing_server(tmp_path, mo
     if not enforced:
         pytest.skip(
             "this server accepts any password (pg_hba `trust`), so authentication "
-            "cannot be verified here; run against the Compose stack, which uses "
-            "scram-sha-256"
+            "cannot be verified here; CI runs it against scram-sha-256"
         )
 
     # The wrong password was rejected, which is the property under test: the file's

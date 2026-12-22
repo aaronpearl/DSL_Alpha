@@ -21,8 +21,10 @@ work or where the search is wasting itself.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -46,12 +48,13 @@ MIGRATIONS_PATH = Path(__file__).parent / "migrations"
 
 #: Environment variable naming a file whose contents are the database password.
 #:
-#: Container secrets arrive as files, not strings — and that is the safer shape: a
-#: password interpolated into `DSL_ALPHA_DSN` is visible in `docker inspect`, in the
-#: process table, in Compose's rendered config and in any log line that prints the DSN
-#: before redaction. The file is read at connection time and passed as a separate libpq
-#: parameter, so it never becomes part of a string anything else might echo.
+#: A password written into `DSL_ALPHA_DSN` is visible in the process table and in any log
+#: line that prints the DSN before redaction. The file is read at connection time and passed
+#: as a separate libpq parameter, so it never becomes part of a string anything else echoes.
 PASSWORD_FILE_VAR = "DSL_ALPHA_PASSWORD_FILE"
+
+#: Why a stored formula that no longer parses is rejected.
+CANNOT_BE_READ = "cannot be read"
 
 
 class LibraryError(Exception):
@@ -62,9 +65,7 @@ def default_dsn() -> str:
     """The configured DSN, resolved when asked rather than when imported.
 
     Binding this at import made the environment variable unsettable by anything that ran
-    later — a test, a CLI flag, an entrypoint — while still *appearing* configurable. The
-    same shape hid a defect in `load_calibrations`, where the path bound as a default
-    argument meant redirecting it silently did nothing.
+    later — a test, a CLI flag, an entrypoint — while still *appearing* configurable.
     """
     return os.environ.get("DSL_ALPHA_DSN", "postgresql:///dsl_alpha")
 
@@ -90,13 +91,7 @@ def _password_from_file() -> str | None:
 
 
 def connect(dsn: str | None = None) -> Connection:
-    """Open a connection, taking the password from a secret file when one is configured.
-
-    PostgreSQL in Compose receives its password through `POSTGRES_PASSWORD_FILE` while the
-    DSN carried none and nothing bridged the two, so `pg_isready` reported the database
-    healthy while every application connection was rejected — a health check that actively
-    concealed the fault.
-    """
+    """Open a connection, taking the password from a secret file when one is configured."""
     dsn = default_dsn() if dsn is None else dsn
     parameters: dict[str, Any] = {}
     password = _password_from_file()
@@ -150,6 +145,10 @@ def create_schema(conn: Connection) -> None:
 
 
 def schema_version(conn: Connection) -> int:
+    """The last migration applied, or 0 for a database that was never set up."""
+    table = conn.execute("SELECT to_regclass('schema_migration') AS found").fetchone()
+    if table is None or table["found"] is None:
+        return 0
     row = conn.execute(
         "SELECT coalesce(max(version), 0) AS version FROM schema_migration"
     ).fetchone()
@@ -171,26 +170,25 @@ def require_current_schema(conn: Connection) -> int:
     if actual != required:
         raise LibraryError(
             f"database schema is version {actual}, expected {required}; "
-            "run `python -m library migrate` with the migration-owner role"
+            "run `python -m library migrate`"
         )
     return actual
 
 
-def claim_holdout(conn: Connection, snapshot_id: int, purpose: str) -> None:
-    """Claim a snapshot's holdout exactly once, atomically across concurrent callers."""
-    row = conn.execute(
-        """
-        INSERT INTO holdout_access (snapshot_id, status, purpose)
-        VALUES (%s, 'claimed', %s)
-        ON CONFLICT (snapshot_id) DO NOTHING
-        RETURNING snapshot_id
-        """,
-        (snapshot_id, purpose),
-    ).fetchone()
-    if row is None:
-        conn.rollback()
-        raise LibraryError(f"holdout for snapshot {snapshot_id} has already been accessed")
-    conn.commit()
+def require_unexposed(conn: Connection, sessions: pd.Index) -> None:
+    """Refuse a panel that holds a session from a period already on record as looked at.
+
+    The record is kept by date, so the same sessions in a newer download are refused too.
+    """
+    for period in conn.execute("SELECT first_date, last_date, purpose FROM exposed_dates"):
+        inside = sessions[
+            (sessions >= pd.Timestamp(period["first_date"]))
+            & (sessions <= pd.Timestamp(period["last_date"]))
+        ]
+        if len(inside):
+            raise LibraryError(
+                f"{inside[0]:%Y-%m-%d} to {inside[-1]:%Y-%m-%d} are closed: {period['purpose']}"
+            )
 
 
 def panel_fingerprint(panels: dict[str, pd.DataFrame]) -> str:
@@ -230,6 +228,7 @@ def record_snapshot(
 ) -> SnapshotRef:
     """Register a panel version, or return the existing row for identical content."""
     close = panels["close"]
+    require_unexposed(conn, close.index)
     content_hash = panel_fingerprint(panels)
     row = conn.execute(
         """
@@ -295,8 +294,6 @@ def record_search_run(
     generation_seconds: list[float | None] | None = None,
 ) -> int:
     """Persist a search run and every candidate it kept, and what it cost to find them."""
-    import json
-
     if fitness_version is None:
         raise LibraryError("fitness_version is required for every search run")
     run = conn.execute(
@@ -393,7 +390,7 @@ def record_evaluation(
     commit: bool = True,
 ) -> None:
     """Store one alpha's metrics on one segment of one snapshot."""
-    if segment not in ("train", "validation", "holdout"):
+    if segment not in ("train", "validation"):
         raise LibraryError(f"unknown segment {segment!r}")
     conn.execute(
         """
@@ -436,34 +433,39 @@ def record_verdict(
     n_trials: int,
     run_id: int | None = None,
     *,
-    segment: str = "validation",
     commit: bool = True,
 ) -> None:
     """Store an acceptance decision, including the gate that stopped it."""
     from dsl import parse
 
-    if segment not in ("validation", "holdout"):
-        raise LibraryError(f"unknown verdict segment {segment!r}")
-
-    alpha_hash = record_alpha(conn, parse(verdict.expression))
+    # A stored formula that cannot be read has its row already, and no tree to hash.
+    readable = verdict.rejected_by != CANNOT_BE_READ
+    alpha_hash = record_alpha(conn, parse(verdict.expression)) if readable else verdict.alpha_hash
     attribution = verdict.attribution
     redundancy = verdict.redundancy
+    significance = verdict.significance
+    intervals = {
+        block: [_f(low), _f(high)]
+        for block, (low, high) in (significance.intervals if significance else {}).items()
+    }
     sensitivity = getattr(verdict, "sensitivity", None)
     conn.execute(
         """
         INSERT INTO verdict
             (alpha_hash, snapshot_id, segment, run_id, accepted, rejected_by, n_trials, oos_icir,
-             deflated_sharpe, permutation_p, alpha_tstat, factor_r2, dominant_factor,
-             max_correlation, notes, window_retention, window_sign_agreement,
+             deflated_sharpe, alpha_tstat, factor_r2, dominant_factor, max_correlation,
+             notes, window_retention, window_sign_agreement,
              walk_forward_agreement, spread_sharpe, n_trials_charged,
-             orientation, sign_agrees, walk_forward_decay, monotonicity, eval_seconds)
+             orientation, sign_agrees, walk_forward_decay, monotonicity, eval_seconds,
+             ic_tstat, p_value, ic_intervals, strict_discovery, attributed_sessions,
+             factor_days_lost, decision_p, p_bar, judged_with)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id, segment) DO UPDATE SET
             accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
             n_trials = EXCLUDED.n_trials,
             oos_icir = EXCLUDED.oos_icir, deflated_sharpe = EXCLUDED.deflated_sharpe,
-            permutation_p = EXCLUDED.permutation_p, alpha_tstat = EXCLUDED.alpha_tstat,
+            permutation_p = NULL, alpha_tstat = EXCLUDED.alpha_tstat,
             factor_r2 = EXCLUDED.factor_r2, dominant_factor = EXCLUDED.dominant_factor,
             max_correlation = EXCLUDED.max_correlation, notes = EXCLUDED.notes,
             window_retention = EXCLUDED.window_retention,
@@ -474,19 +476,25 @@ def record_verdict(
             orientation = EXCLUDED.orientation, sign_agrees = EXCLUDED.sign_agrees,
             walk_forward_decay = EXCLUDED.walk_forward_decay,
             monotonicity = EXCLUDED.monotonicity,
-            eval_seconds = EXCLUDED.eval_seconds
+            eval_seconds = EXCLUDED.eval_seconds,
+            ic_tstat = EXCLUDED.ic_tstat, p_value = EXCLUDED.p_value,
+            ic_intervals = EXCLUDED.ic_intervals,
+            strict_discovery = EXCLUDED.strict_discovery,
+            attributed_sessions = EXCLUDED.attributed_sessions,
+            factor_days_lost = EXCLUDED.factor_days_lost,
+            decision_p = EXCLUDED.decision_p, p_bar = EXCLUDED.p_bar,
+            judged_with = EXCLUDED.judged_with
         """,
         (
             alpha_hash,
             snapshot.snapshot_id,
-            segment,
+            "validation",
             run_id,
             verdict.accepted,
             verdict.rejected_by,
             n_trials,
             _f(verdict.oos_icir),
             _f(verdict.deflated_sharpe),
-            _f(verdict.permutation_p),
             _f(attribution.alpha_tstat) if attribution else None,
             _f(attribution.r_squared) if attribution else None,
             attribution.dominant_factor() if attribution else None,
@@ -502,17 +510,45 @@ def record_verdict(
             _f(getattr(verdict, "walk_forward_decay", None)),
             _f(getattr(verdict, "monotonicity", None)),
             _f(getattr(verdict, "eval_seconds", None)),
+            _f(significance.tstat) if significance else None,
+            _f(significance.p_value) if significance else None,
+            json.dumps(intervals) if intervals else None,
+            verdict.strict_discovery,
+            attribution.n_obs if attribution else None,
+            attribution.n_missing_factors if attribution else None,
+            _f(verdict.decision_p),
+            _f(verdict.p_bar),
+            verdict.judged_with or None,
         ),
     )
     if commit:
         conn.commit()
 
 
+def judged_before(conn: Connection, snapshot: SnapshotRef, but: Sequence[str]) -> list[float]:
+    """The `decision_p` of every alpha already judged on the validation days, except `but`.
+
+    One per alpha, from this snapshot if it was judged on it and else from the latest. A
+    verdict from before the number was stored counts as a miss. A second horizon replaces
+    the first and is not counted twice (task ST-02).
+    """
+    rows = conn.execute(
+        """
+        SELECT DISTINCT ON (alpha_hash) coalesce(decision_p, 1) AS decision_p
+        FROM verdict
+        WHERE segment = 'validation' AND alpha_hash <> ALL(%s)
+        ORDER BY alpha_hash, (snapshot_id = %s) DESC, verdict_id DESC
+        """,
+        (list(but), snapshot.snapshot_id),
+    ).fetchall()
+    return [float(row["decision_p"]) for row in rows]
+
+
 def accepted_alphas(conn: Connection, snapshot_id: int | None = None) -> pd.DataFrame:
     """Every alpha the pipeline has accepted, most recent first."""
     sql = """
-        SELECT a.alpha_hash, a.expression, a.complexity, a.lookback,
-               v.oos_icir, v.deflated_sharpe, v.permutation_p, v.alpha_tstat,
+        SELECT a.alpha_hash, a.expression, a.complexity, a.lookback, v.orientation,
+               v.oos_icir, v.ic_tstat, v.p_value, v.deflated_sharpe, v.alpha_tstat,
                v.factor_r2, v.dominant_factor, v.n_trials, v.created_at
         FROM verdict v JOIN alpha a USING (alpha_hash)
         WHERE v.accepted

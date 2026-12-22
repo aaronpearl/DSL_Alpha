@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from conftest import make_context
+from conftest import make_context, scoring_for
 
 from search import evolve
 from search.evolve import HIGH_DIVERSITY, LOW_DIVERSITY
@@ -48,14 +48,28 @@ def test_the_old_rates_made_immigrants_unreachable():
 def test_overlapping_rates_are_refused():
     ctx = make_context(seed=0, n_dates=200)
     with pytest.raises(ValueError, match="must not exceed 1"):
-        evolve(ctx, generations=1, population_size=8, crossover_rate=0.6, mutation_rate=0.45)
+        evolve(
+            ctx,
+            scoring_for(ctx),
+            generations=1,
+            population_size=8,
+            crossover_rate=0.6,
+            mutation_rate=0.45,
+        )
 
 
 @pytest.mark.parametrize("bad", [-0.1, 1.5])
 def test_rates_outside_the_unit_interval_are_refused(bad):
     ctx = make_context(seed=0, n_dates=200)
     with pytest.raises(ValueError, match="must lie in"):
-        evolve(ctx, generations=1, population_size=8, crossover_rate=bad, mutation_rate=0.1)
+        evolve(
+            ctx,
+            scoring_for(ctx),
+            generations=1,
+            population_size=8,
+            crossover_rate=bad,
+            mutation_rate=0.1,
+        )
 
 
 # --- elites as a share ---------------------------------------------------------
@@ -71,13 +85,13 @@ def test_elite_fraction_outside_its_range_is_refused():
     ctx = make_context(seed=0, n_dates=200)
     for bad in (0.0, 0.9):
         with pytest.raises(ValueError, match="elite_fraction"):
-            evolve(ctx, generations=1, population_size=8, elite_fraction=bad)
+            evolve(ctx, scoring_for(ctx), generations=1, population_size=8, elite_fraction=bad)
 
 
 def test_an_explicit_elite_count_still_overrides():
     """Old callers that pass an absolute count keep working."""
     ctx = make_context(seed=1, n_dates=300)
-    result = evolve(ctx, generations=1, population_size=12, seed=0, elite=3)
+    result = evolve(ctx, scoring_for(ctx), generations=1, population_size=12, seed=0, elite=3)
     assert result.trials > 0
 
 
@@ -127,6 +141,6 @@ def test_the_runner_forwards_them_to_evolve():
 def test_a_run_with_immigrants_enabled_still_converges():
     """The corrected mix has to actually work, not merely validate."""
     ctx = make_context(seed=2, n_dates=400)
-    result = evolve(ctx, generations=3, population_size=20, seed=1)
+    result = evolve(ctx, scoring_for(ctx), generations=3, population_size=20, seed=1)
     assert result.trials > 0
     assert np.isfinite(result.best[0].value)
