@@ -168,10 +168,10 @@ def test_a_factor_file_that_misses_the_segment_is_an_error_not_a_verdict(world):
 
 
 def test_a_formula_that_is_rarely_live_gets_a_named_rejection_not_a_crash(world):
-    """The file covers the segment; this one formula has a signal on too few of its days."""
+    """The file covers the segment, but ends inside the few weeks this formula is live."""
     ctx, factors = world
     vix = pd.Series(20.0, index=DATES)
-    vix.iloc[600:625] = 40.0
+    vix.iloc[T - 60 : T - 20] = 40.0
     rare = Context(panels=ctx.panels, market={"vix": vix}, sectors=ctx.sectors)
     verdict, _ = validate(
         parse("where(gt(vix, 30), volume, div(volume, sub(volume, volume)))"),
