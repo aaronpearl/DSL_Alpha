@@ -646,6 +646,9 @@ def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
         assert row["strict_discovery"] is verdict.strict_discovery
         assert set(row["ic_intervals"]) == {"10", "20", "60"}
         assert tuple(row["ic_intervals"]["20"]) == pytest.approx(verdict.significance.intervals[20])
+        stored = one_alpha(conn, verdict.alpha_hash)["evaluations"].set_index("segment")
+        assert stored.loc["validation", "ic_tstat"] == pytest.approx(row["ic_tstat"])
+        assert np.isfinite(stored.loc["train", "ic_tstat"])
         if verdict.attribution:
             assert row["attributed_sessions"] == verdict.attribution.n_obs > 300
             assert row["factor_days_lost"] == verdict.attribution.n_missing_factors == 10

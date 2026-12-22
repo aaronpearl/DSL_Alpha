@@ -143,7 +143,7 @@ def _metrics(expr: Expr, ctx: Context, horizon: int) -> dict[str, Any]:
     return {
         "ic_mean": summary["mean"],
         "icir": summary["icir"],
-        "ic_tstat": summary.get("tstat"),
+        "ic_tstat": summary["t_stat"],
         "n_dates": summary["n_dates"],
         "ic_universe": float(rank_ic(signal, fwd).mean()),
     }

@@ -122,7 +122,7 @@ def one_alpha(conn: Connection, prefix: str) -> dict[str, Any]:
         "alpha": row,
         "evaluations": pd.DataFrame(
             conn.execute(
-                "SELECT segment, horizon, ic_mean, icir, spread_sharpe, n_dates "
+                "SELECT segment, horizon, ic_mean, icir, ic_tstat, n_dates "
                 "FROM evaluation WHERE alpha_hash = %s ORDER BY segment",
                 (alpha_hash,),
             ).fetchall()
