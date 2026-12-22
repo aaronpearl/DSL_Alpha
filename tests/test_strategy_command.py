@@ -121,6 +121,19 @@ def test_the_latest_verdict_decides_the_direction(stubbed, monkeypatch):
     pd.testing.assert_frame_equal(signals["abc"], -evaluate_alpha(parse(ALPHAS[0]), ctx))
 
 
+def test_an_alpha_judged_twice_takes_one_place_in_the_limit(stubbed, monkeypatch):
+    rows = pd.DataFrame(
+        {
+            "alpha_hash": ["abc", "abc", "def"],
+            "expression": [ALPHAS[0], ALPHAS[0], ALPHAS[1]],
+            "orientation": [1.0, 1.0, 1.0],
+        }
+    )
+    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    ctx = validation_of(make_context(seed=4, n_dates=800))
+    assert list(strategy.build_signals(stubbed, ctx, limit=2)) == ["abc", "def"]
+
+
 def test_a_thin_pool_is_refused_rather_than_answered(stubbed, monkeypatch):
     """Tier 2 asks about a pool. Below a pool it would answer the Tier 1 question."""
     one = pd.DataFrame({"alpha_hash": ["abc"], "expression": [ALPHAS[0]], "orientation": [1.0]})

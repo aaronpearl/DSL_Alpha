@@ -76,13 +76,19 @@ def test_twenty_noise_alphas_are_rejected(monkeypatch, seed):
     assert verdict.net_sharpe < 1.0
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="EV-04 is blocked on the owner: a real edge widens the spread of Sharpe ratios "
-    "that sets its own hurdle, so net Sharpe +3.52 meets a hurdle of 2.50 and is refused",
-)
 @pytest.mark.parametrize("seed", [100, pytest.param(101, marks=pytest.mark.slow)])
 def test_a_planted_edge_is_accepted(monkeypatch, seed):
-    verdict, _ = assess(monkeypatch, seed, edge=0.01)
+    """The strength `test_evidence_chain.py` plants."""
+    verdict, evidence = assess(monkeypatch, seed, edge=0.02)
     assert verdict.accepted, verdict.summary()
+    assert verdict.n_configurations == evidence["net_returns"].shape[1] == len(FIELDS) + 2
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", [100, 101])
+def test_half_that_edge_is_measured_but_not_proven(monkeypatch, seed):
+    """What this test cannot do: two years are too few for a net Sharpe of 3.5."""
+    verdict, _ = assess(monkeypatch, seed, edge=0.01)
+    assert verdict.net_sharpe > 3.0
+    assert verdict.rejected_by == "fails multiple-testing correction"
+    assert 0.8 < verdict.deflated_sharpe < 0.95

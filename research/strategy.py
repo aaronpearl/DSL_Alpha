@@ -45,7 +45,9 @@ MIN_POOL = 3
 def build_signals(conn: Connection, ctx: Context, limit: int) -> dict[str, pd.DataFrame]:
     """Every accepted alpha on `ctx` in the direction it was accepted in, keyed by hash."""
     signals: dict[str, pd.DataFrame] = {}
-    for row in accepted_alphas(conn).head(limit).itertuples():
+    for row in accepted_alphas(conn).itertuples():
+        if len(signals) == limit:
+            break
         name = str(row.alpha_hash)[:12]
         if name in signals:
             continue  # judged more than once: the newest verdict comes first
