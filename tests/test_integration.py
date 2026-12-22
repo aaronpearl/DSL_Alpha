@@ -43,7 +43,7 @@ def test_the_pipeline_runs_end_to_end(panel):
     """Search, validate, ensemble, backtest — each stage consuming the last."""
     from search.evolve import split_context
 
-    train, validation, _ = split_context(panel)
+    train, validation = split_context(panel)
 
     # 1. Search produces expressions.
     result = evolve(train, scoring_for(train), generations=2, population_size=16, seed=3)
@@ -84,7 +84,7 @@ def test_the_ensemble_forecast_obeys_the_root_contract(panel):
     """Whatever the combiner produces must still be a sector-neutral alpha."""
     from search.evolve import split_context
 
-    _, validation, _ = split_context(panel)
+    _, validation = split_context(panel)
     signals = {
         text: evaluate_alpha(parse(text), validation)
         for text in ("cs_rank(ts_returns(close, 5))", "cs_rank(ts_mean(yz_var, 20))")

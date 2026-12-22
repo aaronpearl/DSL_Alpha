@@ -27,18 +27,19 @@ from backtesting.metrics import TRADING_DAYS
 from data.panels import UNIVERSE_PROVENANCE
 from dsl import Context, evaluate_alpha, parse
 from ensemble import default_model, walk_forward_forecast
-from library.store import Connection, accepted_alphas, connect, require_current_schema
+from library.store import (
+    Connection,
+    accepted_alphas,
+    connect,
+    require_current_schema,
+    require_unexposed,
+)
 from search import split_context
 from validation.strategy import StrategyVerdict, Tier2Thresholds, assess_strategy
 
 #: Smallest pool worth combining. Below this the "ensemble" is a rename of one alpha and
 #: Tier 2 would be answering the per-alpha question it exists to avoid.
 MIN_POOL = 3
-
-
-def _segment(full: Context, name: str) -> Context:
-    train, validation, holdout = split_context(full)
-    return {"train": train, "validation": validation, "holdout": holdout}[name]
 
 
 def build_signals(conn: Connection, ctx: Context, limit: int) -> dict[str, pd.DataFrame]:
@@ -88,14 +89,14 @@ def trade_configurations(
 def assess(
     conn: Connection,
     full: Context,
-    segment: str = "validation",
     limit: int = 50,
     horizon: int = 5,
     require_hlz: bool = False,
     seed: int = 0,
 ) -> tuple[StrategyVerdict, dict[str, Any]]:
     """Run the whole Tier 2 chain and return `(verdict, evidence)`."""
-    ctx = _segment(full, segment)
+    require_unexposed(conn, full.index)
+    _, ctx = split_context(full, purge=horizon)
     signals = build_signals(conn, ctx, limit)
     if len(signals) < MIN_POOL:
         raise ValueError(
@@ -104,7 +105,7 @@ def assess(
             "Run `python -m library validate` first."
         )
 
-    print(f"combining {len(signals)} accepted alphas on the {segment} segment...")
+    print(f"combining {len(signals)} accepted alphas on the validation segment...")
     forecast, fits = walk_forward_forecast(
         signals, ctx, functools.partial(default_model, seed), horizon=horizon
     )
@@ -137,12 +138,6 @@ def main() -> None:
         prog="python -m research strategy",
         description="Combine the admitted pool and put the net forecast through Tier 2.",
     )
-    parser.add_argument(
-        "--segment",
-        choices=("validation", "holdout"),
-        default="validation",
-        help="which reserved segment to judge on (default: validation)",
-    )
     parser.add_argument("--limit", type=int, default=50, help="most accepted alphas to combine")
     parser.add_argument("--horizon", type=int, default=5)
     parser.add_argument(
@@ -160,7 +155,6 @@ def main() -> None:
     verdict, evidence = assess(
         conn,
         load_context(path),
-        segment=args.segment,
         limit=args.limit,
         horizon=args.horizon,
         require_hlz=args.require_hlz,
@@ -168,7 +162,7 @@ def main() -> None:
     )
 
     fits = evidence["fits"]
-    print(f"\nsnapshot {path.name}   segment {args.segment}")
+    print(f"\nsnapshot {path.name}")
     print(f"  pool          {evidence['n_alphas']} alphas")
     print(
         f"  forecast      out of sample from {fits['first_prediction'].iloc[0]:%Y-%m-%d}, "

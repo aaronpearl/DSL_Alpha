@@ -168,21 +168,20 @@ def require_current_schema(conn: Connection) -> int:
     return actual
 
 
-def claim_holdout(conn: Connection, snapshot_id: int, purpose: str) -> None:
-    """Claim a snapshot's holdout exactly once, atomically across concurrent callers."""
-    row = conn.execute(
-        """
-        INSERT INTO holdout_access (snapshot_id, status, purpose)
-        VALUES (%s, 'claimed', %s)
-        ON CONFLICT (snapshot_id) DO NOTHING
-        RETURNING snapshot_id
-        """,
-        (snapshot_id, purpose),
-    ).fetchone()
-    if row is None:
-        conn.rollback()
-        raise LibraryError(f"holdout for snapshot {snapshot_id} has already been accessed")
-    conn.commit()
+def require_unexposed(conn: Connection, sessions: pd.Index) -> None:
+    """Refuse a panel that holds a session from a period already on record as looked at.
+
+    The record is kept by date, so the same sessions in a newer download are refused too.
+    """
+    for period in conn.execute("SELECT first_date, last_date, purpose FROM exposed_dates"):
+        inside = sessions[
+            (sessions >= pd.Timestamp(period["first_date"]))
+            & (sessions <= pd.Timestamp(period["last_date"]))
+        ]
+        if len(inside):
+            raise LibraryError(
+                f"{inside[0]:%Y-%m-%d} to {inside[-1]:%Y-%m-%d} are closed: {period['purpose']}"
+            )
 
 
 def panel_fingerprint(panels: dict[str, pd.DataFrame]) -> str:
@@ -222,6 +221,7 @@ def record_snapshot(
 ) -> SnapshotRef:
     """Register a panel version, or return the existing row for identical content."""
     close = panels["close"]
+    require_unexposed(conn, close.index)
     content_hash = panel_fingerprint(panels)
     row = conn.execute(
         """
@@ -385,7 +385,7 @@ def record_evaluation(
     commit: bool = True,
 ) -> None:
     """Store one alpha's metrics on one segment of one snapshot."""
-    if segment not in ("train", "validation", "holdout"):
+    if segment not in ("train", "validation"):
         raise LibraryError(f"unknown segment {segment!r}")
     conn.execute(
         """
@@ -428,14 +428,10 @@ def record_verdict(
     n_trials: int,
     run_id: int | None = None,
     *,
-    segment: str = "validation",
     commit: bool = True,
 ) -> None:
     """Store an acceptance decision, including the gate that stopped it."""
     from dsl import parse
-
-    if segment not in ("validation", "holdout"):
-        raise LibraryError(f"unknown verdict segment {segment!r}")
 
     alpha_hash = record_alpha(conn, parse(verdict.expression))
     attribution = verdict.attribution
@@ -471,7 +467,7 @@ def record_verdict(
         (
             alpha_hash,
             snapshot.snapshot_id,
-            segment,
+            "validation",
             run_id,
             verdict.accepted,
             verdict.rejected_by,

@@ -30,7 +30,7 @@ import numpy as np
 import pandas as pd
 
 from dsl import Context
-from search.evolve import Individual, evolve
+from search.evolve import TRAIN_FRACTION, Individual, evolve
 from search.fitness import similarity
 from search.random_search import random_search
 from search.scoring import Scoring
@@ -185,7 +185,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seeds", type=int, default=3, help="independent repetitions")
     parser.add_argument("--population", type=int, default=60, help="GA population size")
     parser.add_argument("--horizon", type=int, default=5)
-    parser.add_argument("--train-fraction", type=float, default=0.6)
+    parser.add_argument("--train-fraction", type=float, default=TRAIN_FRACTION)
     parser.add_argument("--snapshot", type=Path, default=None, help="defaults to the latest")
     parser.add_argument("--output", type=Path, default=None, help="write the rows as JSON")
     parser.add_argument(

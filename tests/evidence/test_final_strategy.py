@@ -1,7 +1,7 @@
 """The last test before money: a pool of noise must fail it and a real edge must pass.
 
 Everything here goes through `assess`, the function behind `python -m research strategy`,
-on synthetic prices whose answer is known. Only the database query is replaced.
+on synthetic prices whose answer is known. Only the database queries are replaced.
 """
 
 import numpy as np
@@ -12,7 +12,7 @@ from dsl import FEATURES, Context, Type
 from research import strategy
 
 T, N, SECTORS = 4500, 120, 8
-DATES = pd.DatetimeIndex(list(pd.bdate_range("2005-01-03", periods=T)))
+DATES = pd.DatetimeIndex(list(pd.bdate_range("2004-01-01", periods=T)))
 NAMES = [f"A{i:03d}" for i in range(N)]
 #: Twenty panel features to hold twenty unrelated signals.
 FIELDS = [n for n, kind in FEATURES.items() if kind is Type.PANEL and n not in ("close", "volume")]
@@ -61,6 +61,7 @@ def pool(seed, edge):
 def assess(monkeypatch, seed, edge):
     ctx, rows = pool(seed, edge)
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    monkeypatch.setattr(strategy, "require_unexposed", lambda conn, sessions: None)
     verdict, evidence = strategy.assess(object(), ctx)
     print(f"\nseed {seed} edge {edge}: {verdict.summary()}")
     return verdict, evidence
@@ -79,7 +80,7 @@ def test_twenty_noise_alphas_are_rejected(monkeypatch, seed):
     raises=AssertionError,
     strict=True,
     reason="EV-04 is blocked on the owner: a real edge widens the spread of Sharpe ratios "
-    "that sets its own hurdle, so net Sharpe +3.56 meets a hurdle of 2.93 and is refused",
+    "that sets its own hurdle, so net Sharpe +3.52 meets a hurdle of 2.50 and is refused",
 )
 @pytest.mark.parametrize("seed", [100, pytest.param(101, marks=pytest.mark.slow)])
 def test_a_planted_edge_is_accepted(monkeypatch, seed):

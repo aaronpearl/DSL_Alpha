@@ -8,12 +8,12 @@ against "the data" rather than a specific version of it cannot be reproduced, an
 restates history on every corporate action.
 """
 
-import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import TEST_DSN
 
 from dsl import expr_hash, parse
 from library import LibraryError, panel_fingerprint
@@ -28,52 +28,6 @@ def _panels(seed: int = 0, n_dates: int = 30, n_names: int = 5, bump: float = 0.
     cols = [f"T{i}" for i in range(n_names)]
     close = pd.DataFrame(100 + rng.normal(0, 1, (n_dates, n_names)) + bump, index=idx, columns=cols)
     return {"close": close, "volume": close * 10}
-
-
-TABLES = (
-    "holdout_access",
-    "alpha_correlation",
-    "verdict",
-    "evaluation",
-    "search_result",
-    "search_run",
-    "alpha",
-    "data_snapshot",
-)
-
-
-#: Tests truncate, so they must never touch the working library. Overridable for CI.
-TEST_DSN = os.environ.get("DSL_ALPHA_TEST_DSN", "postgresql:///dsl_alpha_test")
-
-
-@pytest.fixture
-def conn():
-    """A clean library per test, in a database reserved for tests.
-
-    The store commits inside each `record_*` call, so wrapping a test in a transaction
-    and rolling back isolates nothing — the rows are already durable. Truncating is what
-    actually gives each test an empty database, which is exactly why this must point at
-    a separate database: pointed at the working library, running the suite would destroy
-    every alpha ever found.
-    """
-    pytest.importorskip("psycopg")
-    from library import connect, create_schema
-
-    try:
-        connection = connect(TEST_DSN)
-    except LibraryError as exc:
-        if os.environ.get("REQUIRE_POSTGRES_TESTS") == "1":
-            pytest.fail(f"required PostgreSQL test database unavailable: {exc}")
-        pytest.skip(f"no PostgreSQL test database available: {exc}")
-    try:
-        create_schema(connection)
-        connection.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
-        connection.commit()
-        yield connection
-    finally:
-        connection.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
-        connection.commit()
-        connection.close()
 
 
 # --- pure helpers ------------------------------------------------------------
@@ -186,7 +140,7 @@ def test_a_restated_panel_gets_a_new_snapshot(conn):
 
 
 def test_evaluations_are_scoped_to_a_segment(conn):
-    """An in-sample number and a holdout number are different claims."""
+    """An in-sample number and an out-of-sample number are different claims."""
     from library import record_alpha, record_evaluation, record_snapshot
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
@@ -194,25 +148,13 @@ def test_evaluations_are_scoped_to_a_segment(conn):
     idx = _panels(0)["close"].index
 
     record_evaluation(conn, alpha_hash, snapshot, "train", 5, idx, {"icir": 0.20})
-    record_evaluation(conn, alpha_hash, snapshot, "holdout", 5, idx, {"icir": 0.03})
+    record_evaluation(conn, alpha_hash, snapshot, "validation", 5, idx, {"icir": 0.03})
 
     rows = conn.execute(
         "SELECT segment, icir FROM evaluation WHERE alpha_hash = %s ORDER BY segment",
         (alpha_hash,),
     ).fetchall()
-    assert {r["segment"]: r["icir"] for r in rows} == {"holdout": 0.03, "train": 0.20}
-
-
-def test_verdicts_are_scoped_to_a_segment(conn):
-    from library import record_snapshot, record_verdict
-    from validation import Verdict
-
-    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
-    verdict = Verdict(expression="cs_rank(close)", alpha_hash="", accepted=False)
-    record_verdict(conn, verdict, snapshot, 10, segment="validation")
-    record_verdict(conn, verdict, snapshot, 10, segment="holdout")
-    rows = conn.execute("SELECT segment FROM verdict ORDER BY segment").fetchall()
-    assert [row["segment"] for row in rows] == ["holdout", "validation"]
+    assert {r["segment"]: r["icir"] for r in rows} == {"train": 0.20, "validation": 0.03}
 
 
 def test_an_unknown_segment_is_refused(conn):
@@ -220,8 +162,9 @@ def test_an_unknown_segment_is_refused(conn):
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
     alpha_hash = record_alpha(conn, parse("cs_rank(close)"))
-    with pytest.raises(LibraryError, match="unknown segment"):
-        record_evaluation(conn, alpha_hash, snapshot, "test", 5, _panels(0)["close"].index, {})
+    for name in ("test", "holdout"):
+        with pytest.raises(LibraryError, match="unknown segment"):
+            record_evaluation(conn, alpha_hash, snapshot, name, 5, _panels(0)["close"].index, {})
 
 
 def test_rejections_are_kept_and_summarised(conn):
@@ -684,12 +627,11 @@ def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys)
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3)], trials=100)
     factors = _factor_frame(ctx.index)
 
-    def run(frame, segment="validation"):
+    def run(frame):
         validate_library(
             conn,
             ctx,
             pd.Timestamp("2024-01-02"),
-            segment=segment,
             factors=frame,
             permutations=5,
             show_progress=False,
@@ -699,15 +641,11 @@ def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys)
         run(factors.drop(columns="ST_Rev"))
     with pytest.raises(FactorError, match="covers 0 of"):
         run(factors.iloc[:900])
-    with pytest.raises(FactorError, match="ST_Rev"):
-        run(factors.drop(columns="ST_Rev"), segment="holdout")
     assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 0
-    claims = conn.execute("SELECT count(*) AS n FROM holdout_access").fetchone()["n"]
-    assert claims == 0, "a run that never started may not use up the one-time claim"
 
-    # The segment ends 5 sessions before row 1200; 10 of its sessions lose their factors.
-    run(factors.drop(index=ctx.index[1000:1010]))
-    assert "no factor data for 10 of 293 sessions" in capsys.readouterr().out
+    # The segment is rows 1140 to 1500, the last 2 unpaid; 10 of its sessions lose factors.
+    run(factors.drop(index=ctx.index[1200:1210]))
+    assert "no factor data for 10 of 358 sessions" in capsys.readouterr().out
     assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 1
 
 
@@ -731,24 +669,6 @@ def test_validation_records_both_segments_so_decay_is_visible(conn):
         r["segment"] for r in conn.execute("SELECT DISTINCT segment FROM evaluation").fetchall()
     }
     assert segments == {"train", "validation"}
-
-
-def test_the_holdout_is_only_touched_when_asked(conn):
-    """Default is the validation segment; the holdout keeps its meaning by going unread."""
-    import inspect
-
-    from library.validate import validate_library
-
-    assert inspect.signature(validate_library).parameters["segment"].default == "validation"
-
-
-def test_the_same_holdout_cannot_be_spent_twice(conn):
-    from library import claim_holdout, record_snapshot
-
-    snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
-    claim_holdout(conn, snapshot.snapshot_id, "final strategy review")
-    with pytest.raises(LibraryError, match="already been accessed"):
-        claim_holdout(conn, snapshot.snapshot_id, "second look")
 
 
 def test_schema_migrations_are_ordered_and_idempotent(conn):

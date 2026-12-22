@@ -1,22 +1,15 @@
 """Running the stored library through the acceptance gauntlet.
 
 The search is deliberately permissive: it optimises in-sample fitness on the training
-segment and writes whatever it finds. Nothing it stores has been tested. `split_context`
-reserves a validation segment and a holdout segment that the search never loads, and
-until this existed neither was ever read — the library held thousands of candidates whose
-only evidence was the fit that selected them.
+segment and writes whatever it finds. Nothing it stores has been tested. This judges each
+stored alpha on the validation segment, which the search never loads.
 
 Measured on the first real library, in-sample ICIR of 0.145 became 0.042 out of sample:
 **71% of the apparent edge was fitted noise**, and four of the top forty reversed sign.
 That is the number this command exists to charge candidates against.
 
-Which segment
--------------
-Defaults to `validation`, not `holdout`. A holdout keeps its meaning only while it is
-unexamined, and this command is meant to be re-run — after a search, after changing a
-threshold, after adding a gate. Each run spends a little of the segment's independence,
-so it spends the middle one and leaves the last for the ensemble and the final backtest.
-`--segment holdout` is there for when that moment comes.
+This command is meant to be re-run: after a search, after adding a gate. Each run spends
+a little of the segment's independence.
 
 Order
 -----
@@ -46,12 +39,12 @@ from validation.redundancy import PCAReport, effective_trials, pca_report
 from .progress import Progress, _duration
 from .store import (
     Connection,
-    claim_holdout,
     connect,
     create_schema,
     record_evaluation,
     record_snapshot,
     record_verdict,
+    require_unexposed,
 )
 
 #: How many alphas the population PCA is estimated from. The correlation matrix is
@@ -167,7 +160,6 @@ def validate_library(
     conn: Connection,
     full: Context,
     as_of: pd.Timestamp,
-    segment: str = "validation",
     limit: int = 300,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
@@ -185,16 +177,16 @@ def validate_library(
     # Idempotent, and it carries the ALTER statements that add columns to a database
     # created before those columns existed — which every working library is.
     create_schema(conn)
-    train, validation, holdout = split_context(full, purge=horizon)
-    oos = {"validation": validation, "holdout": holdout}[segment]
+    require_unexposed(conn, full.index)
+    train, oos = split_context(full, purge=horizon)
 
     frame = candidates(conn, limit)
     if frame.empty:
         return pd.DataFrame()
 
     snapshot = record_snapshot(conn, full.panels, as_of)
-    # Before the claim and before the first candidate: a claim is spent once, and verdicts
-    # are committed one at a time. Injectable so the suite never reaches the network.
+    # Before the first candidate, because verdicts are committed one at a time. Injectable
+    # so the suite never reaches the network.
     thresholds = thresholds or Thresholds()
     factors = fetch_factors() if factors is None else factors
     _, lost, sessions = segment_factors(factors, oos, thresholds.min_oos_dates)
@@ -203,8 +195,6 @@ def validate_library(
             f"no factor data for {lost} of {sessions} sessions; "
             "they are left out of the attribution"
         )
-    if segment == "holdout":
-        claim_holdout(conn, snapshot.snapshot_id, "library validation")
     n_trials = total_trials(conn)
 
     # Two population statistics, both measured on the segment being judged and both
@@ -263,13 +253,12 @@ def validate_library(
                 verdict,
                 snapshot,
                 n_trials,
-                segment=segment,
                 commit=False,
             )
             # Both segments, so the in-sample/out-of-sample gap is visible per alpha
             # rather than only in aggregate. One transaction prevents a verdict from
             # surviving without the measurements that explain it.
-            for name, ctx in (("train", train), (segment, oos)):
+            for name, ctx in (("train", train), ("validation", oos)):
                 record_evaluation(
                     conn,
                     row.alpha_hash,
@@ -327,12 +316,6 @@ def main() -> None:
         prog="python -m library validate",
         description="Run stored alphas through the out-of-sample acceptance gates.",
     )
-    parser.add_argument(
-        "--segment",
-        choices=("validation", "holdout"),
-        default="validation",
-        help="which reserved segment to judge on (default: validation, keeping the holdout clean)",
-    )
     parser.add_argument("--limit", type=int, default=300, help="how many alphas to validate")
     parser.add_argument("--horizon", type=int, default=5)
     parser.add_argument("--permutations", type=int, default=DEFAULT_PERMUTATIONS)
@@ -347,7 +330,6 @@ def main() -> None:
         conn,
         load_context(path),
         pd.Timestamp(path.name),
-        segment=args.segment,
         limit=args.limit,
         horizon=args.horizon,
         permutations=args.permutations,
@@ -363,7 +345,7 @@ def main() -> None:
     pd.set_option("display.max_colwidth", 46)
     pd.set_option("display.float_format", lambda v: f"{v:+.4f}")
     passed = report[report.accepted]
-    print(f"\nvalidated {len(report)} alphas on the {args.segment} segment")
+    print(f"\nvalidated {len(report)} alphas on the validation segment")
     print(f"accepted {len(passed)}\n")
     if not passed.empty:
         print(passed.drop(columns=["accepted", "rejected_by"]).to_string(index=False))

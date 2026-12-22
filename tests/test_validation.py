@@ -33,7 +33,7 @@ N = 900
 def factors():
     """Synthetic daily factors with realistic magnitudes."""
     rng = np.random.default_rng(0)
-    idx = pd.DatetimeIndex(list(pd.bdate_range("2018-01-01", periods=N)))
+    idx = pd.DatetimeIndex(list(pd.bdate_range("2002-01-01", periods=N)))
     draws = rng.normal(0.0002, 0.008, (N, len(FACTOR_COLUMNS)))
     return pd.DataFrame(draws, index=idx, columns=FACTOR_COLUMNS)
 

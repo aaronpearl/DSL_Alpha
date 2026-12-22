@@ -26,7 +26,7 @@ RANKED = "ts_rank(close, 120)"
 @pytest.fixture(scope="module")
 def contexts():
     full = make_context(seed=3, n_dates=800)
-    train, validation, holdout = split_context(full)
+    train, validation, holdout = split_context(full, 0.6, 0.2)
     return full, train, validation, holdout
 
 
@@ -85,7 +85,7 @@ def test_warmup_history_cannot_reach_forward(contexts):
         sectors=full.sectors,
         min_names_per_sector=full.min_names_per_sector,
     )
-    _, moved_validation, _ = split_context(moved)
+    _, moved_validation, _ = split_context(moved, 0.6, 0.2)
     before = evaluate_alpha(parse(RECURSIVE), validation)
     after = evaluate_alpha(parse(RECURSIVE), moved_validation)
     # The first scoreable row depends only on the prefix, which was not perturbed.

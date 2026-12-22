@@ -6,7 +6,8 @@ population it had saved, and immediately writes those same alphas back. Clearing
 checkpoints without the database leaves the search seeding itself from a library it is
 supposed to have forgotten.
 
-Destructive and irreversible, so it asks first unless told not to.
+Destructive and irreversible, so it works only on a database made for tests, and asks
+first unless told not to.
 """
 
 from __future__ import annotations
@@ -20,11 +21,11 @@ from psycopg import sql
 
 from data.paths import CHECKPOINT_DIR
 
-from .store import Connection, connect
+from .store import Connection, LibraryError, connect
 
-#: Order matters: children before parents, so foreign keys stay satisfied.
+#: Order matters: children before parents, so foreign keys stay satisfied. `exposed_dates`
+#: is absent on purpose: what has been looked at stays on record.
 TABLES = (
-    "holdout_access",
     "alpha_correlation",
     "verdict",
     "evaluation",
@@ -48,7 +49,14 @@ def counts(conn: Connection) -> dict[str, int]:
     return out
 
 
+def require_test_database(conn: Connection) -> None:
+    """The working library is evidence. Only a database made for tests may be emptied."""
+    if not conn.info.dbname.endswith("_test"):
+        raise LibraryError(f"{conn.info.dbname} is not a test database; it is never emptied")
+
+
 def reset_database(conn: Connection) -> None:
+    require_test_database(conn)
     tables = sql.SQL(", ").join(sql.Identifier(table) for table in TABLES)
     conn.execute(sql.SQL("TRUNCATE {} RESTART IDENTITY CASCADE").format(tables))
     conn.commit()
@@ -76,6 +84,7 @@ def main() -> None:
     args = parser.parse_args()
 
     conn = connect()
+    require_test_database(conn)
     before = counts(conn)
     total = sum(before.values())
     checkpoints = len(list(CHECKPOINT_DIR.glob("*.json"))) if CHECKPOINT_DIR.exists() else 0

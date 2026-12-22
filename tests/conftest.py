@@ -13,6 +13,7 @@ import pytest
 from backtesting.returns import forward_returns
 from data.derived import with_derived
 from dsl import Context
+from library import LibraryError
 from search.scoring import Scoring
 
 N_DATES = 120
@@ -43,7 +44,7 @@ def make_context(seed: int = 0, n_dates: int = N_DATES, min_names: int = 5) -> C
     tickers = [f"{s[:3].upper()}{i}" for s in SECTORS for i in range(NAMES_PER_SECTOR)]
     # freq is dropped deliberately: panels built from vendor data never carry one,
     # and parquet does not round-trip it.
-    dates = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=n_dates)))
+    dates = pd.DatetimeIndex(list(pd.bdate_range("2004-01-01", periods=n_dates)))
 
     steps = rng.normal(0.0005, 0.02, size=(n_dates, len(tickers)))
     close = pd.DataFrame(100 * np.exp(np.cumsum(steps, axis=0)), index=dates, columns=tickers)
@@ -88,6 +89,16 @@ def scoring_for(ctx: Context, horizon: int = 5, aligned: np.ndarray | None = Non
     )
 
 
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Every download in this repository goes through `requests`, and none belongs in a test."""
+
+    def refuse(self, method, url, **kwargs):
+        raise AssertionError(f"a test tried to download {url}")
+
+    monkeypatch.setattr("requests.sessions.Session.request", refuse)
+
+
 @pytest.fixture
 def make_ctx():
     """Factory, for tests that need a differently-shaped panel."""
@@ -108,6 +119,51 @@ def tickers(ctx) -> list[str]:
 def dsl_context() -> Context:
     """A longer panel, so walk-forward folds and IC series have room."""
     return make_context(seed=7, n_dates=600)
+
+
+TABLES = (
+    "alpha_correlation",
+    "verdict",
+    "evaluation",
+    "search_result",
+    "search_run",
+    "alpha",
+    "data_snapshot",
+)
+
+
+#: Tests truncate, so they must never touch the working library. Overridable for CI.
+TEST_DSN = os.environ.get("DSL_ALPHA_TEST_DSN", "postgresql:///dsl_alpha_test")
+
+
+@pytest.fixture
+def conn():
+    """A clean library per test, in a database reserved for tests.
+
+    The store commits inside each `record_*` call, so wrapping a test in a transaction
+    and rolling back isolates nothing — the rows are already durable. Truncating is what
+    actually gives each test an empty database, which is exactly why this must point at
+    a separate database: pointed at the working library, running the suite would destroy
+    every alpha ever found.
+    """
+    pytest.importorskip("psycopg")
+    from library import connect, create_schema
+
+    try:
+        connection = connect(TEST_DSN)
+    except LibraryError as exc:
+        if os.environ.get("REQUIRE_POSTGRES_TESTS") == "1":
+            pytest.fail(f"required PostgreSQL test database unavailable: {exc}")
+        pytest.skip(f"no PostgreSQL test database available: {exc}")
+    try:
+        create_schema(connection)
+        connection.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
+        connection.commit()
+        yield connection
+    finally:
+        connection.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
+        connection.commit()
+        connection.close()
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

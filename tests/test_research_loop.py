@@ -346,7 +346,7 @@ def test_checkpoint_survives_a_round_trip_through_json(tmp_path):
 
 def test_seeding_carries_prior_work_into_the_next_cycle(dsl_context):
     """Without this, ten overnight runs are ten samples rather than progress."""
-    train, _, _ = split_context(dsl_context)
+    train, _ = split_context(dsl_context)
     seeds = [parse("cs_rank(ts_returns(close, 5))"), parse("cs_rank(neg(ts_returns(close, 20)))")]
     result = evolve(
         train,
@@ -362,7 +362,7 @@ def test_seeding_carries_prior_work_into_the_next_cycle(dsl_context):
 
 
 def test_seeding_is_optional(dsl_context):
-    train, _, _ = split_context(dsl_context)
+    train, _ = split_context(dsl_context)
     result = evolve(
         train, scoring_for(train), generations=1, population_size=8, seed=1, seed_population=[]
     )
@@ -410,7 +410,7 @@ def test_a_worker_rejects_a_broken_formula_but_not_a_broken_run(monkeypatch, dsl
 
 def test_loop_config_defaults_are_sane():
     config = LoopConfig()
-    assert config.train_fraction + config.validation_fraction < 1.0, "a holdout must remain"
+    assert 0.0 < config.train_fraction < 1.0, "validation must remain"
     assert config.seed_from_library > 0
     assert config.crowding_penalty > 0
 
@@ -471,7 +471,7 @@ def test_factor_scoring_is_the_default_and_has_a_row_per_training_date(monkeypat
     from data.factors import FACTOR_COLUMNS
     from research.runner import campaign_scoring
 
-    train, _, _ = split_context(dsl_context)
+    train, _ = split_context(dsl_context)
     factors = pd.DataFrame(0.01, index=dsl_context.index, columns=FACTOR_COLUMNS)
     monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
     # 72 training dates is under the scoring minimum; the shape is what is checked here.
@@ -560,7 +560,7 @@ def test_the_loop_runs_end_to_end(tmp_path, caplog):
     """
     import logging
 
-    from tests.test_library import TEST_DSN
+    from conftest import TEST_DSN
 
     caplog.set_level(logging.INFO)
 

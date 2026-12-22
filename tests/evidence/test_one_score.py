@@ -20,7 +20,7 @@ from search.parallel import ParallelEvaluator
 from search.scoring import ScoringError
 from tests.test_research_loop import write_snapshot
 
-T = 1000  # 600 training days, few enough that two stacked one-year windows are thin
+T = 800  # 603 training days, few enough that two stacked one-year windows are thin
 FORMULAS = [
     parse(text)
     for text in (
@@ -106,7 +106,7 @@ def test_every_route_gives_the_same_score(
 ):
     snapshot, ctx, factors = world
     monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
-    train, *_ = split_context(ctx, 0.6, 0.2, purge=horizon)
+    train, *_ = split_context(ctx, purge=horizon)
     scoring = runner.campaign_scoring(train, horizon, factor_orthogonal=True)
 
     direct = {k: evaluate_fitness(e, train, scoring) for k, e in zip(KEYS, FORMULAS, strict=True)}
@@ -177,7 +177,7 @@ def test_a_resumed_campaign_scores_like_a_direct_call(
     print(f"scored before the interruption {len(before)}, after resuming {len(after)}")
     assert set(KEYS) <= set(before) < set(after)
 
-    train, *_ = split_context(ctx, 0.6, 0.2, purge=horizon)
+    train, *_ = split_context(ctx, purge=horizon)
     scoring = runner.campaign_scoring(train, horizon, factor_orthogonal=True)
     for key, fitness in after.items():
         assert reading(fitness) == reading(evaluate_fitness(parse(key), train, scoring)), key

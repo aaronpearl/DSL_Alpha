@@ -40,6 +40,7 @@ from typing import Any
 
 from data.thresholds import CALIBRATION_FILE
 from dsl import Context
+from search.evolve import TRAIN_FRACTION
 
 #: Statistic names, which must match what `require_compatible` is asked for at the gates.
 RANDOM_ALPHA = "abs_icir"
@@ -97,7 +98,7 @@ def main(argv: list[str] | None = None) -> None:
     cal = parser
     cal.add_argument("--snapshot", type=Path, default=None, help="defaults to the latest")
     cal.add_argument("--horizon", type=int, default=5)
-    cal.add_argument("--train-fraction", type=float, default=0.6)
+    cal.add_argument("--train-fraction", type=float, default=TRAIN_FRACTION)
     cal.add_argument("--iterations", type=int, default=300, help="random-alpha draws")
     cal.add_argument("--shuffle-iterations", type=int, default=200, help="block resamples")
     cal.add_argument("--seed", type=int, default=0)
@@ -120,8 +121,8 @@ def main(argv: list[str] | None = None) -> None:
     snapshot_path = args.snapshot or latest_snapshot()
     ctx = load_context(snapshot_path)
     # Calibrated on the *training* segment, like the search it sets the bar for. A null
-    # computed on validation or holdout data would be a threshold that had already seen the
-    # segment it is used to judge.
+    # computed on validation data would be a threshold that had already seen the segment it
+    # is used to judge.
     train, *_ = split_context(ctx, args.train_fraction, purge=args.horizon)
 
     print(f"snapshot   {snapshot_path.name}")

@@ -17,6 +17,7 @@ from data.factors import FACTOR_COLUMNS, FactorError
 from dsl import Context, evaluate_alpha, parse
 from research import runner
 from search import split_context
+from search.evolve import TRAIN_FRACTION
 from search.fitness import evaluate_fitness, factor_residual_series
 from validation.attribution import attribute
 from validation.gates import gate_attribution, gate_orientation
@@ -189,10 +190,10 @@ def test_a_formula_that_is_rarely_live_gets_a_named_rejection_not_a_crash(world)
 def test_days_without_factor_data_are_counted(monkeypatch, tmp_path, world, caplog):
     ctx, factors = world
     # The published file ends before the prices do: 40 sessions short of the training end.
-    train_end = int(T * 0.6) - 5
+    train_end = int(T * TRAIN_FRACTION) - 5
     with caplog.at_level(logging.WARNING):
         search_inputs(monkeypatch, tmp_path, ctx, factors.iloc[: train_end - 40])
-    assert "no factor data for 40 of 895 training sessions" in caplog.text
+    assert "no factor data for 40 of 1135 training sessions" in caplog.text
 
     verdict = attributed(ctx, factors.iloc[: T - 40])
     # 40 missing sessions, of which each explains the signal dated two sessions before it.

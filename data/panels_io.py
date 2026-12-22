@@ -35,6 +35,10 @@ from .paths import PANEL_DIR  # noqa: F401
 #: load time, which keeps the snapshot the raw record and lets a new derived feature
 #: reach existing snapshots without a re-ingest.
 PRICE_FIELDS = ("open", "high", "low", "close", "volume")
+#: The last session research may use. The dates after it were read as the reserved
+#: segment, so no result on them can count as unseen. Evidence on new dates has to come
+#: from sessions that had not happened when a study was frozen.
+DEVELOPMENT_END = pd.Timestamp("2021-12-31")
 SNAPSHOT_MANIFEST = "manifest.json"
 SNAPSHOT_SCHEMA_VERSION = 1
 
@@ -131,10 +135,17 @@ def load_context(
     min_names_per_sector: int = 5,
     dtype: str | None = PANEL_DTYPE,
 ) -> Context:
-    """Rebuild a Context from a pinned snapshot."""
+    """Rebuild a Context from a pinned snapshot, up to the end of the development period."""
     snapshot = snapshot or latest_snapshot()
     verify_snapshot(snapshot)
-    raw = {f: pd.read_parquet(snapshot / f"{f}.parquet") for f in PRICE_FIELDS}
+
+    def read(name: str) -> pd.DataFrame:
+        frame = pd.read_parquet(snapshot / f"{name}.parquet").loc[:DEVELOPMENT_END]
+        if frame.empty:
+            raise ValueError(f"{snapshot} has no {name} up to {DEVELOPMENT_END:%Y-%m-%d}")
+        return frame
+
+    raw = {f: read(f) for f in PRICE_FIELDS}
 
     # Derive at full precision, narrow afterwards. An earlier version narrowed first, to
     # keep the load peak down, and that silently cost the range-based variance
@@ -148,10 +159,10 @@ def load_context(
             name: frame if name in EXACT_PANELS else frame.astype(np.dtype(dtype))
             for name, frame in panels.items()
         }
-    sectors = pd.read_parquet(snapshot / "sectors.parquet")
+    sectors = read("sectors")
     # The pinned market frame carries whatever was fetched (VIX); the derived series are
     # computed from the panels, so a snapshot predating them still gains them.
-    stored = pd.read_parquet(snapshot / "market.parquet")
+    stored = read("market")
     market = {name: stored[name] for name in stored.columns}
     market.update(market_context(panels["close"]))
     return Context(

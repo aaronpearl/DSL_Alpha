@@ -195,7 +195,7 @@ def test_split_rejects_degenerate_fractions(dsl_context, bad):
 
 def test_default_split_is_three_way_and_ordered(dsl_context):
     """A single holdout is spent the moment thresholds are tuned against it."""
-    train, validation, holdout = split_context(dsl_context)
+    train, validation, holdout = split_context(dsl_context, 0.6, 0.2)
     # Ordering is a property of the scored dates; `index` overlaps by design because
     # each later segment carries the history before it as a warm-up prefix.
     assert train.score_index.max() < validation.score_index.min()
@@ -659,7 +659,7 @@ def test_the_seam_is_purged_by_the_label_horizon(dsl_context):
     days of the segment it is supposed to be blind to.
     """
     horizon = 5
-    train, validation, _ = split_context(dsl_context, purge=horizon)
+    train, validation, _ = split_context(dsl_context, 0.6, 0.2, purge=horizon)
 
     # `score_index`, not `index`: every segment after the first now carries the history
     # before it as a warm-up prefix, so `index` deliberately overlaps the previous
@@ -667,14 +667,14 @@ def test_the_seam_is_purged_by_the_label_horizon(dsl_context):
     gap = validation.score_index.min() - train.score_index.max()
     assert gap.days >= horizon, "the label window must not straddle the seam"
 
-    unpurged, _, _ = split_context(dsl_context, purge=0)
+    unpurged, _, _ = split_context(dsl_context, 0.6, 0.2, purge=0)
     assert len(train.score_index) == len(unpurged.score_index) - horizon
 
 
 def test_purging_drops_dates_from_every_segment_but_the_last(dsl_context):
     """The final segment runs to the end of the panel, where labels are NaN anyway."""
-    purged = split_context(dsl_context, purge=5)
-    unpurged = split_context(dsl_context, purge=0)
+    purged = split_context(dsl_context, 0.6, 0.2, purge=5)
+    unpurged = split_context(dsl_context, 0.6, 0.2, purge=0)
     scored = [len(s.score_index) for s in purged[:-1]]
     assert scored == [len(s.score_index) - 5 for s in unpurged[:-1]]
     assert len(purged[-1].score_index) == len(unpurged[-1].score_index)

@@ -40,7 +40,7 @@ from data.panels_io import latest_snapshot, load_context
 from data.paths import CHECKPOINT_DIR as _CHECKPOINT_DIR
 from dsl import Context, Expr, canonical, evaluate_alpha, parse
 from search import evolve
-from search.evolve import EvolutionResult, split_context
+from search.evolve import TRAIN_FRACTION, EvolutionResult, split_context
 from search.fitness import Fitness
 from search.random_search import random_search
 from search.scoring import FITNESS_VERSION, MissingLabelsError, Scoring, build_scoring
@@ -158,8 +158,7 @@ class LoopConfig:
     #: candidates rooted in one operator. Most cycles therefore start blind, and the
     #: minority that are seeded exist to refine what blind search turns up.
     random_cycle_fraction: float = 0.75
-    train_fraction: float = 0.6
-    validation_fraction: float = 0.2
+    train_fraction: float = TRAIN_FRACTION
     #: Score each candidate on the return stream the known risk premia cannot explain,
     #: rather than on its raw IC. Missing factors are fatal in this mode; raw IC must be
     #: explicitly requested so the degraded scoring semantics are visible in provenance.
@@ -213,15 +212,11 @@ class LoopConfig:
         for name, value in (
             ("random_cycle_fraction", self.random_cycle_fraction),
             ("restart_library_fraction", self.restart_library_fraction),
-            ("train_fraction", self.train_fraction),
-            ("validation_fraction", self.validation_fraction),
         ):
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} must be between 0 and 1")
-        if self.train_fraction <= 0 or self.validation_fraction <= 0:
-            raise ValueError("train_fraction and validation_fraction must be positive")
-        if self.train_fraction + self.validation_fraction >= 1:
-            raise ValueError("train_fraction + validation_fraction must be < 1")
+        if not 0.0 < self.train_fraction < 1.0:
+            raise ValueError("train_fraction must leave sessions for training and validation")
 
 
 @dataclass
@@ -574,12 +569,7 @@ def run_loop(
         raise RuntimeError(
             "persistent research requires a release-passing cross-source data-quality report"
         )
-    train, _, _ = split_context(
-        full,
-        config.train_fraction,
-        config.validation_fraction,
-        purge=config.horizon,
-    )
+    train, _ = split_context(full, config.train_fraction, purge=config.horizon)
 
     scoring = campaign_scoring(train, config.horizon, config.factor_orthogonal)
     if verbose and scoring.factors is not None:

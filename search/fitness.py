@@ -41,7 +41,7 @@ only to avoid paying for the quantile computation, and with no quantile term the
 nothing to avoid — it had also become harmful, running *before* the residual replaced
 `icir` and so assigning worst-case terms to exactly the alphas this scoring prefers.
 
-Fitness is computed on the training window only. The holdout is never touched here.
+Fitness is computed on the training window only.
 """
 
 from __future__ import annotations
