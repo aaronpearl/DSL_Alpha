@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 from conftest import make_context
 
+from backtesting.metrics import deflated_sharpe_ratio
 from data.panels import UNIVERSE_PROVENANCE
 from dsl import evaluate_alpha, parse
 from research import strategy
@@ -71,6 +72,20 @@ def test_the_chain_reaches_a_tier_two_verdict(stubbed, long_history):
     assert evidence["n_configurations"] == len(ALPHAS) + 2
     assert verdict.n_configurations == len(ALPHAS) + 2
     assert evidence["backtest"].universe_provenance == UNIVERSE_PROVENANCE
+
+    # The hurdle is set by the spread and the number of everything that was traded.
+    returns = evidence["net_returns"]
+    book = returns["ensemble"].dropna()
+    assert verdict.deflated_sharpe == pytest.approx(
+        deflated_sharpe_ratio(
+            observed_sr=book.mean() / book.std(),
+            n_trials=len(ALPHAS) + 2,
+            n_obs=len(book),
+            skew=book.skew(),
+            kurtosis=book.kurtosis() + 3.0,
+            trial_sr_std=(returns.mean() / returns.std()).std(),
+        )
+    )
 
 
 def test_every_configuration_is_judged_on_the_same_out_of_sample_days(stubbed, long_history):

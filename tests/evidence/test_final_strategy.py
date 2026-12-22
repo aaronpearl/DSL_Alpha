@@ -87,7 +87,7 @@ def test_a_planted_edge_is_accepted(monkeypatch, seed):
 @pytest.mark.slow
 @pytest.mark.parametrize("seed", [100, 101])
 def test_half_that_edge_is_measured_but_not_proven(monkeypatch, seed):
-    """What this test cannot do: two years are too few for a net Sharpe of 3.5."""
+    """The edge also widens the measured spread, and two years cannot clear that hurdle."""
     verdict, _ = assess(monkeypatch, seed, edge=0.01)
     assert verdict.net_sharpe > 3.0
     assert verdict.rejected_by == "fails multiple-testing correction"
