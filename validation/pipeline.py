@@ -3,10 +3,15 @@
 1. **Requirements**, one alpha at a time: enough scored sessions, an IC that is a number,
    and the direction it had in training. A sign that flips out of sample is a failed
    forecast, never a free turn.
-2. **Significance**, for the whole set: the p-value of each IC, with false discoveries
-   held to a tenth of the alphas let in. A pass mark on the IC itself cannot do this,
-   because it knows neither how long the segment is nor how many were tried.
-3. **Factor attribution**: whether a gain is left after the known risk premia.
+2. **Factor attribution**: whether a gain is left after the known risk premia.
+3. **Significance**, for the whole set: both the IC and that gain must be more than luck,
+   with false discoveries held to a tenth of the alphas let in. A pass mark on the IC
+   itself cannot do this, because it knows neither how long the segment is nor how many
+   were tried.
+
+The set is judged on the weaker of the two proofs. Judging it on the IC and removing what
+the factors explain afterwards would lose the tenth: a copy of a known factor has a real
+IC, so each one counts as a find, loosens the bar for the rest and is then thrown out.
 
 Monotonicity, window sensitivity, agreement across folds and similarity to the others are
 measured and stored for reading. They decide nothing: each was a pass mark nobody had
@@ -30,7 +35,7 @@ from .attribution import Attribution
 from .gates import REQUIREMENTS, Assessment, Gate, run_gates
 from .redundancy import PCAReport, RedundancyReport, screen_correlation
 from .sensitivity import SensitivityReport
-from .significance import Significance, discoveries
+from .significance import FALSE_DISCOVERY_RATE, Significance, discoveries
 
 
 @dataclass
@@ -52,6 +57,12 @@ class Verdict:
     oos_ic_universe: float = float("nan")
     #: How sure the IC is. Two-sided, whatever direction the alpha was stored with.
     significance: Significance | None = None
+    #: What it was decided on: the larger of the p-values of its IC and of its gain beyond
+    #: the factors, or 1 if it failed a requirement. Let in when no higher than `p_bar`,
+    #: which `judged_with` tests, counting earlier runs, had to share.
+    decision_p: float = float("nan")
+    p_bar: float = float("nan")
+    judged_with: int = 0
     #: Whether it would also be let in by the stricter rule, which holds however the
     #: alphas of the set depend on each other. Reported only.
     strict_discovery: bool = False
@@ -83,6 +94,8 @@ class Verdict:
             "oos_icir": self.oos_icir,
             "ic_t": self.significance.tstat if self.significance else np.nan,
             "p_value": self.significance.p_value if self.significance else np.nan,
+            "decision_p": self.decision_p,
+            "p_bar": self.p_bar,
             "strict": self.strict_discovery,
             "deflated_sharpe": self.deflated_sharpe,
             "alpha_t": self.attribution.alpha_tstat if self.attribution else np.nan,
@@ -138,33 +151,53 @@ def measure(
     return verdict
 
 
-def unexplained(verdict: Verdict, minimum: float) -> str:
-    """Why the known factors rule this alpha out, or the empty string if a gain is left."""
+def explained(verdict: Verdict, minimum: float) -> tuple[str, str]:
+    """Why the known factors rule this alpha out, and a note, or two empty strings."""
     attribution = verdict.attribution
     if attribution is None or not np.isfinite(attribution.alpha_tstat):
         sessions = attribution.n_obs if attribution else 0
-        verdict.notes = f"{sessions} sessions have a return and factors"
-        return "too few sessions to attribute"
+        return "too few sessions to attribute", f"{sessions} sessions have a return and factors"
     if attribution.explained_by_factors(minimum):
-        verdict.notes = f"dominant: {attribution.dominant_factor()}"
-        return "explained by known factors"
-    return ""
+        return "explained by known factors", f"dominant: {attribution.dominant_factor()}"
+    return "", ""
 
 
-def decide(verdicts: Sequence[Verdict], thresholds: Thresholds) -> None:
-    """Accept or reject each of a set of measured candidates, all at once."""
-    # One that failed a requirement was still tried. It stays in the count, as a miss, so
-    # that failing early never makes the others easier to believe.
-    p_values = [
-        1.0 if v.rejected_by or v.significance is None else v.significance.p_value for v in verdicts
-    ]
-    for verdict, real, strict in zip(verdicts, *discoveries(p_values), strict=True):
-        verdict.strict_discovery = bool(strict)
-        if not verdict.rejected_by:
-            verdict.rejected_by = (
-                unexplained(verdict, thresholds.min_alpha_tstat) if real else "not significant"
-            )
-        verdict.accepted = not verdict.rejected_by
+def _decision_p(verdict: Verdict, minimum: float) -> float:
+    # One that failed was still tried. It stays in the count, as a miss, so that failing
+    # early never makes the others easier to believe.
+    if verdict.rejected_by or verdict.significance is None or explained(verdict, minimum)[0]:
+        return 1.0
+    assert verdict.attribution is not None
+    # np.max keeps a missing value, which `discoveries` refuses.
+    return float(np.max([verdict.significance.p_value, verdict.attribution.p_value]))
+
+
+def decide(
+    verdicts: Sequence[Verdict], thresholds: Thresholds, earlier: Sequence[float] = ()
+) -> None:
+    """Accept or reject each of a set of measured candidates, all at once.
+
+    `earlier` holds the `decision_p` of other alphas already judged on the same days. They
+    were tried too, so judging a few of a set again gives the verdicts the whole set gave.
+    """
+    minimum = thresholds.min_alpha_tstat
+    p_values = [_decision_p(v, minimum) for v in verdicts]
+    everything = [*p_values, *earlier]
+    accepted, strict = discoveries(everything)
+    bar = FALSE_DISCOVERY_RATE * max(int(accepted.sum()), 1) / max(len(everything), 1)
+    for i, verdict in enumerate(verdicts):
+        verdict.decision_p, verdict.p_bar = p_values[i], bar
+        verdict.judged_with = len(everything)
+        verdict.accepted, verdict.strict_discovery = bool(accepted[i]), bool(strict[i])
+        if verdict.accepted or verdict.rejected_by:
+            continue
+        reason, note = explained(verdict, minimum)
+        if verdict.significance is None or verdict.significance.p_value > bar:
+            verdict.rejected_by = "not significant"
+        elif reason:
+            verdict.rejected_by, verdict.notes = reason, note
+        else:
+            verdict.rejected_by = "not significant beyond the factors"
 
 
 @dataclass
@@ -216,6 +249,7 @@ def build_library(
     factors: pd.DataFrame,
     n_trials: int,
     in_sample_ic: Sequence[float | None],
+    earlier: Sequence[float] = (),
     horizon: int = 5,
     thresholds: Thresholds | None = None,
     seed: int = 0,
@@ -229,6 +263,7 @@ def build_library(
     The only acceptance loop: `library/validate.py` drives it. `in_sample_ic` holds each
     candidate's mean IC in training, whose sign is the way round it trades. Without one
     the direction could only come from the segment being judged, so it is an error.
+    `earlier` is for `decide`.
 
     `on_measured` is called with the number done so far, `on_verdict` with each verdict
     once the set is decided.
@@ -265,7 +300,7 @@ def build_library(
         if on_measured is not None:
             on_measured(len(result.verdicts))
 
-    decide(result.verdicts, thresholds)
+    decide(result.verdicts, thresholds, earlier)
 
     for expr, verdict in zip(candidates, result.verdicts, strict=True):
         if verdict.accepted:

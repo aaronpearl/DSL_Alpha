@@ -3,9 +3,11 @@
 The search is deliberately permissive: it optimises in-sample fitness on the training
 segment and writes whatever it finds. Nothing it stores has been tested.
 
-The alphas of one run are judged as a set, because how many were tried decides how
-surprising the best of them is. Judging the same alphas in smaller runs is easier to pass
-and means less. Each run also spends a little of the segment's independence.
+Every alpha ever judged on the segment belongs to one set, because how many were tried
+decides how surprising the best of them is. A run therefore counts the alphas of earlier
+runs too, and judging a few of them again is no easier. An alpha that a later run leaves
+out keeps the verdict, and the bar, it had. Each run still spends a little of the
+segment's independence.
 
 Candidates are offered best-first, so the similarity stored with each accepted alpha is to
 the stronger ones before it.
@@ -33,6 +35,7 @@ from .progress import Progress, _duration
 from .store import (
     Connection,
     connect,
+    judged_before,
     record_evaluation,
     record_snapshot,
     record_verdict,
@@ -80,8 +83,7 @@ def candidates(conn: Connection, limit: int) -> pd.DataFrame:
 def total_trials(conn: Connection) -> int:
     """Every distinct candidate every search examined, across all runs.
 
-    Reported as a cross-check rather than charged. See `charged_trials` below for what
-    the multiple-testing gate actually uses and why the two differ.
+    Stored with each verdict for reading. No decision uses it.
     """
     row = conn.execute("SELECT coalesce(sum(distinct_trials), 0) AS n FROM search_run").fetchone()
     return int(row["n"]) if row is not None else 0
@@ -179,9 +181,8 @@ def validate_library(
         )
     n_trials = total_trials(conn)
 
-    # Two population statistics, both measured on the segment being judged and both
-    # feeding the multiple-testing gate: how much the candidates repeat one another, and
-    # how widely their Sharpe ratios actually spread.
+    # How much the candidates repeat one another and how widely their Sharpe ratios spread.
+    # Only the deflated Sharpe gate reads them, and no run asks for that gate (task CL-01).
     sample: dict[str, pd.DataFrame] = {}
     sample_returns: list[pd.Series] = []
     daily_fwd = forward_returns(oos.panels["close"], 1)
@@ -207,13 +208,24 @@ def validate_library(
     parsed: list[Expr] = []
     signs: list[float | None] = []
     keep: list[Any] = []
+    unreadable: list[str] = []
     for row in frame.itertuples():
         try:
             parsed.append(parse(str(row.expression)))
-        except Exception:  # noqa: BLE001 - unparseable rows are damage, not results
+        except Exception:  # noqa: BLE001 - named below, and counted as a failed try
+            unreadable.append(str(row.expression))
             continue
         signs.append(cast(float | None, row.in_sample_ic))
         keep.append(row)
+
+    if unreadable:
+        plural = len(unreadable) > 1
+        print(
+            f"{len(unreadable)} stored formula{'s' if plural else ''} cannot be read and "
+            f"count{'' if plural else 's'} as tried: {'; '.join(unreadable)}"
+        )
+    earlier = judged_before(conn, but=[str(row) for row in frame.alpha_hash])
+    earlier += [1.0] * len(unreadable)
 
     rows: list[dict[str, Any]] = []
     bar = Progress(len(parsed), label="validating") if show_progress else None
@@ -262,6 +274,7 @@ def validate_library(
         thresholds=thresholds,
         population=None,
         in_sample_ic=signs,
+        earlier=earlier,
         trial_sr_std=trial_sr_std,
         on_measured=bar.update if bar else None,
         on_verdict=persist,
@@ -287,7 +300,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(
         prog="python -m library validate",
-        description="Judge stored alphas on the validation segment, as one set.",
+        description="Judge stored alphas on the validation segment, as one set with earlier runs.",
     )
     parser.add_argument("--limit", type=int, default=300, help="how many alphas to validate")
     parser.add_argument("--horizon", type=int, default=5)
@@ -319,8 +332,8 @@ def main() -> None:
     passed = report[report.accepted]
     print(f"\nvalidated {len(report)} alphas on the validation segment")
     print(
-        f"accepted {len(passed)}; at most a tenth of those with a significant IC should be "
-        f"luck. {int(passed.strict.sum())} also pass the stricter rule\n"
+        f"accepted {len(passed)}; on average at most a tenth of those let in are luck. "
+        f"{int(passed.strict.sum())} also pass the stricter rule\n"
     )
     if not passed.empty:
         print(passed.drop(columns=["accepted", "rejected_by"]).to_string(index=False))

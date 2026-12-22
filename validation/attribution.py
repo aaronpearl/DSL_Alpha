@@ -23,11 +23,16 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+from scipy.stats import t as student
 
-from backtesting.metrics import TRADING_DAYS
+from backtesting.metrics import TRADING_DAYS, newey_west_dof
 from backtesting.returns import EXECUTION_GAP
 from data.factors import FactorError, factors_on_realization
 from dsl import Context
+
+#: How far back the residual return may depend on itself. It is a daily return, not an
+#: overlapping label, so this is shorter than for an IC.
+ATTRIBUTION_LAGS = 5
 
 
 @dataclass(frozen=True)
@@ -41,6 +46,11 @@ class Attribution:
     #: Days the alpha earned a return that no factor row covers. They are left out of the
     #: regression, so the reader has to be told how many there were.
     n_missing_factors: int = 0
+
+    @property
+    def p_value(self) -> float:
+        """How often luck alone leaves a gain this sure. One-sided: a loss is no evidence."""
+        return float(student.sf(self.alpha_tstat, newey_west_dof(self.n_obs, ATTRIBUTION_LAGS)))
 
     def explained_by_factors(self, t_threshold: float = 2.0) -> bool:
         """True when no *gain* survives the factors.
@@ -76,7 +86,7 @@ def segment_factors(
     return aligned, sessions - covered, sessions
 
 
-def attribute(returns: pd.Series, factors: pd.DataFrame, nw_lags: int = 5) -> Attribution:
+def attribute(returns: pd.Series, factors: pd.DataFrame) -> Attribution:
     """Regress alpha returns on factor returns; report what the factors cannot explain."""
     earned = returns.rename("y").dropna()
     joined = pd.concat([earned, factors.reindex(earned.index)], axis=1).dropna()
@@ -99,7 +109,7 @@ def attribute(returns: pd.Series, factors: pd.DataFrame, nw_lags: int = 5) -> At
     r_squared = 1.0 - float((residual**2).sum()) / total_ss if total_ss > 0 else np.nan
 
     intercept = float(coefficients[0])
-    variance = _newey_west_covariance(design, residual, nw_lags)[0, 0]
+    variance = _newey_west_covariance(design, residual, ATTRIBUTION_LAGS)[0, 0]
     t_stat = intercept / float(np.sqrt(variance)) if variance > 0 else float("nan")
 
     return Attribution(

@@ -15,9 +15,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
-from scipy.stats import false_discovery_control, norm
+from scipy.stats import false_discovery_control
+from scipy.stats import t as student
 
-from backtesting.metrics import ic_tstat
+from backtesting.metrics import ic_lags, ic_tstat, newey_west_dof
 
 #: Mean block lengths of the bootstrap, in sessions. The decision never reads these; an
 #: interval that moves a lot between them says the dependence is longer than assumed.
@@ -42,7 +43,7 @@ def significance(ic: pd.Series, horizon: int, seed: int = 0) -> Significance:
     tstat = ic_tstat(ic, horizon)
     return Significance(
         tstat=tstat,
-        p_value=float(2.0 * norm.sf(abs(tstat))),
+        p_value=float(2.0 * student.sf(abs(tstat), newey_west_dof(ic.count(), ic_lags(horizon)))),
         intervals={block: stationary_bootstrap(ic, block, seed=seed) for block in BOOTSTRAP_BLOCKS},
     )
 

@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -452,9 +453,9 @@ def record_verdict(
              walk_forward_agreement, spread_sharpe, n_trials_charged,
              orientation, sign_agrees, walk_forward_decay, monotonicity, eval_seconds,
              ic_tstat, p_value, ic_intervals, strict_discovery, attributed_sessions,
-             factor_days_lost)
+             factor_days_lost, decision_p, p_bar, judged_with)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id, segment) DO UPDATE SET
             accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
             n_trials = EXCLUDED.n_trials,
@@ -475,7 +476,9 @@ def record_verdict(
             ic_intervals = EXCLUDED.ic_intervals,
             strict_discovery = EXCLUDED.strict_discovery,
             attributed_sessions = EXCLUDED.attributed_sessions,
-            factor_days_lost = EXCLUDED.factor_days_lost
+            factor_days_lost = EXCLUDED.factor_days_lost,
+            decision_p = EXCLUDED.decision_p, p_bar = EXCLUDED.p_bar,
+            judged_with = EXCLUDED.judged_with
         """,
         (
             alpha_hash,
@@ -508,10 +511,30 @@ def record_verdict(
             verdict.strict_discovery,
             attribution.n_obs if attribution else None,
             attribution.n_missing_factors if attribution else None,
+            _f(verdict.decision_p),
+            _f(verdict.p_bar),
+            verdict.judged_with or None,
         ),
     )
     if commit:
         conn.commit()
+
+
+def judged_before(conn: Connection, but: Sequence[str]) -> list[float]:
+    """The `decision_p` of every alpha already judged on the validation days, except `but`.
+
+    Across snapshots and horizons: the days are the same, so each was one more try.
+    """
+    rows = conn.execute(
+        """
+        SELECT DISTINCT ON (alpha_hash) decision_p
+        FROM verdict
+        WHERE segment = 'validation' AND decision_p IS NOT NULL AND alpha_hash <> ALL(%s)
+        ORDER BY alpha_hash, verdict_id DESC
+        """,
+        (list(but),),
+    ).fetchall()
+    return [float(row["decision_p"]) for row in rows]
 
 
 def accepted_alphas(conn: Connection, snapshot_id: int | None = None) -> pd.DataFrame:

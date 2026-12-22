@@ -15,9 +15,11 @@ import pandas as pd
 import pytest
 from conftest import TEST_DSN
 
-from dsl import expr_hash, parse
+from dsl import canonical, expr_hash, parse
 from library import LibraryError, panel_fingerprint
 from library.store import _f, _i, _redact_dsn
+from validation.pipeline import Verdict
+from validation.significance import Significance
 
 pytest_plugins = ()
 
@@ -688,6 +690,9 @@ def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
         assert row["ic_tstat"] == pytest.approx(verdict.significance.tstat)
         assert row["p_value"] == pytest.approx(verdict.significance.p_value)
         assert row["strict_discovery"] is verdict.strict_discovery
+        assert row["decision_p"] == pytest.approx(verdict.decision_p)
+        assert row["p_bar"] == pytest.approx(verdict.p_bar)
+        assert row["judged_with"] == verdict.judged_with == 3
         assert set(row["ic_intervals"]) == {"10", "20", "60"}
         assert tuple(row["ic_intervals"]["20"]) == pytest.approx(verdict.significance.intervals[20])
         stored = one_alpha(conn, verdict.alpha_hash)["evaluations"].set_index("segment")
@@ -696,6 +701,78 @@ def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
         if verdict.attribution:
             assert row["attributed_sessions"] == verdict.attribution.n_obs > 300
             assert row["factor_days_lost"] == verdict.attribution.n_missing_factors == 10
+
+
+def _verdicts(conn):
+    rows = conn.execute(
+        "SELECT a.expression, v.accepted, v.rejected_by, v.decision_p, v.p_bar, v.judged_with "
+        "FROM verdict v JOIN alpha a USING (alpha_hash) ORDER BY a.expression"
+    ).fetchall()
+    return {row.pop("expression"): row for row in rows}
+
+
+def test_judging_fewer_alphas_does_not_change_their_verdicts(conn, monkeypatch):
+    """The rest were tried on the same days, whichever run they were tried in."""
+    from library import validate
+    from validation.attribution import Attribution
+
+    ctx = _corr_context(n_dates=900)
+    formulas = [f"ts_mean(close, {days})" for days in range(10, 30)]
+    _record_run(conn, ctx, [(text, 0.5 - i / 100) for i, text in enumerate(formulas)], trials=500)
+    p_values = dict(zip(formulas, [0.03, *np.linspace(0.2, 0.9, 19)], strict=True))
+
+    def measured(expr, *args, **kwargs):
+        text = canonical(expr)
+        return Verdict(
+            expression=text,
+            alpha_hash=expr_hash(expr),
+            significance=Significance(tstat=2.2, p_value=p_values[text]),
+            attribution=Attribution(0.001, 0.25, alpha_tstat=5.0, r_squared=0.0, n_obs=900),
+        )
+
+    monkeypatch.setattr("validation.pipeline.measure", measured)
+
+    def run(limit):
+        validate.validate_library(
+            conn,
+            ctx,
+            pd.Timestamp("2024-01-02"),
+            limit=limit,
+            factors=_factor_frame(ctx.index),
+            show_progress=False,
+        )
+        return _verdicts(conn)
+
+    together = run(limit=20)
+    assert together[formulas[0]] == {
+        "accepted": False,
+        "rejected_by": "not significant",
+        "decision_p": 0.03,
+        "p_bar": pytest.approx(0.10 / 20),
+        "judged_with": 20,
+    }
+    assert run(limit=1) == together
+
+
+def test_a_stored_formula_that_cannot_be_read_is_named_and_counted(conn, capsys):
+    from library.validate import validate_library
+
+    ctx = _corr_context(n_dates=900)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3), ("ts_returns(close, 5)", 0.2)], trials=9)
+    conn.execute("UPDATE alpha SET expression = 'gone(close)' WHERE expression LIKE 'ts_returns%'")
+    conn.commit()
+    report = validate_library(
+        conn,
+        ctx,
+        pd.Timestamp("2024-01-02"),
+        factors=_factor_frame(ctx.index),
+        show_progress=False,
+    )
+    assert len(report) == 1
+    assert "1 stored formula cannot be read and counts as tried: gone(close)" in (
+        capsys.readouterr().out
+    )
+    assert _verdicts(conn)["ts_mean(close, 20)"]["judged_with"] == 2
 
 
 def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys):

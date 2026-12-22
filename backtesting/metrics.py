@@ -151,14 +151,30 @@ def newey_west_tstat(series: pd.Series, lags: int) -> float:
         weight = 1.0 - lag / (lags + 1.0)
         cov = float(dev[lag:] @ dev[:-lag]) / n
         variance += 2.0 * weight * cov
-    if variance <= 0:
+    # A series that never changes has no spread. Rounding leaves about 1e-16 of its mean.
+    if variance <= (1e-12 * x.mean()) ** 2:
         return float("nan")
     return float(x.mean() / np.sqrt(variance / n))
 
 
+def newey_west_dof(n: int, lags: int) -> float:
+    """Degrees of freedom of Student's t that a Newey-West t-statistic should be read with.
+
+    The variance is itself estimated, from about `1.5 n / (lags + 1)` separate stretches of
+    data. On a year of days with 20 lags that is 18, and the normal distribution then calls
+    p < 0.001 about seven times too often.
+    """
+    return 1.5 * n / (lags + 1)
+
+
+def ic_lags(horizon: int) -> int:
+    """How far back a daily IC may depend on itself. Longer labels overlap for longer."""
+    return max(SIGNIFICANCE_LAGS, horizon)
+
+
 def ic_tstat(ic: pd.Series, horizon: int) -> float:
-    """The t-statistic of a mean daily IC. Labels longer than the usual lags set their own."""
-    return newey_west_tstat(ic, lags=max(SIGNIFICANCE_LAGS, horizon))
+    """The t-statistic of a mean daily IC."""
+    return newey_west_tstat(ic, lags=ic_lags(horizon))
 
 
 def ic_summary(ic: pd.Series, horizon: int) -> dict[str, float]:

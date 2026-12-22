@@ -207,7 +207,7 @@ def noisy_returns(intercept):
 
 def test_the_intercept_t_statistic_matches_statsmodels():
     returns, x = noisy_returns(0.0004)
-    ours = attribute(returns, x, nw_lags=5)
+    ours = attribute(returns, x)
     theirs = sm.OLS(returns, sm.add_constant(x)).fit(cov_type="HAC", cov_kwds={"maxlags": 5})
     print(f"intercept t: ours {ours.alpha_tstat:.4f}, statsmodels {theirs.tvalues['const']:.4f}")
     assert ours.alpha_tstat == pytest.approx(theirs.tvalues["const"], rel=1e-9)

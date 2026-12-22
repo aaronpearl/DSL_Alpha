@@ -5,13 +5,16 @@ returns. A worthless signal is unrelated to every return; what varies is how slo
 changes, because slow signals are the ones a careless test calls real.
 """
 
+from importlib import import_module
+
 import numpy as np
 import pandas as pd
 import pytest
+import statsmodels.api as sm
 from scipy.signal import lfilter
 from scipy.stats import norm
 
-from backtesting.metrics import rank_ic_within_sector
+from backtesting.metrics import ic_tstat, rank_ic_within_sector
 from backtesting.returns import forward_returns
 from validation.significance import discoveries, significance, stationary_bootstrap
 
@@ -62,6 +65,32 @@ def test_a_real_edge_is_found(persistence):
     ic = np.mean([daily_ic(seed, persistence, 0.01).mean() for seed in range(20)])
     print(f"\nfound at persistence {persistence}: {share:.0%} of 100, mean IC {ic:.4f}")
     assert share >= 0.85
+
+
+@pytest.mark.parametrize(("horizon", "lags"), [(1, 20), (5, 20), (30, 30)])
+def test_the_t_statistic_looks_twenty_days_back(horizon, lags):
+    """Fewer lags pass every simulation above at these speeds, and miss slower dependence."""
+    ic = daily_ic(1, 0.98).dropna()
+    model = sm.OLS(ic.to_numpy(), np.ones(len(ic)))
+    expected = model.fit(cov_type="HAC", cov_kwds={"maxlags": lags}).tvalues[0]
+    assert ic_tstat(ic, horizon) == pytest.approx(expected, rel=1e-9)
+
+
+def test_a_short_history_does_not_pass_more_often(monkeypatch):
+    """A year of days gives the spread itself only a rough estimate, so luck reaches further.
+
+    The rare p-values matter most: across hundreds of signals they are the ones let in.
+    """
+    # By module name: `validation.significance` is also the function the package exports.
+    module = import_module("validation.significance")
+    monkeypatch.setattr(module, "stationary_bootstrap", lambda *a, **k: (0.0, 0.0))
+    rng = np.random.default_rng(0)
+    # Five-day labels overlap, so a worthless signal's IC is a five-day moving sum of noise.
+    shocks = rng.normal(size=(6000, 254))
+    overlapping = np.lib.stride_tricks.sliding_window_view(shocks, 5, axis=1).sum(axis=-1)
+    p = np.array([significance(pd.Series(row), 5).p_value for row in overlapping])
+    print(f"250 days: p < 0.05 in {np.mean(p < 0.05):.1%}, p < 0.01 in {np.mean(p < 0.01):.2%}")
+    assert np.mean(p < 0.01) <= 0.015
 
 
 @pytest.mark.parametrize("block", [10, 20, 60])

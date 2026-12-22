@@ -560,12 +560,14 @@ def test_one_candidate_is_never_accepted_on_its_own():
     assert not verdict.rejected_by and not verdict.accepted
 
 
-def test_a_signal_with_no_ic_is_rejected_by_name(monkeypatch):
-    """Without this a missing number would reach the decision, where it cannot be compared."""
+@pytest.mark.parametrize("same_every_day", [0.01, 0.3])
+def test_a_signal_whose_ic_never_changes_is_rejected_by_name(monkeypatch, same_every_day):
+    """It has no spread. Rounding alone would otherwise give it an enormous t-statistic."""
     from validation import gates
 
     ctx, factors = _oos_setup()
-    monkeypatch.setattr(gates, "rank_ic_within_sector", lambda *a: pd.Series(0.01, index=ctx.index))
+    constant = pd.Series(same_every_day, index=ctx.index)
+    monkeypatch.setattr(gates, "rank_ic_within_sector", lambda *a: constant)
     (verdict,) = build_library(
         [parse("cs_rank(close)")], ctx, factors, 1, in_sample_ic=[1.0]
     ).verdicts
