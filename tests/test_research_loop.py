@@ -11,9 +11,9 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import scoring_for
+from conftest import make_context, scoring_for
 
-from data.panels_io import PRICE_FIELDS, latest_snapshot, load_context
+from data.panels_io import DEVELOPMENT_END, PRICE_FIELDS, latest_snapshot, load_context
 from dsl import Context, canonical, parse
 from research import (
     CheckpointError,
@@ -187,6 +187,35 @@ def test_doctor_distinguishes_degraded_and_unsafe_states(tmp_path, dsl_context, 
         require_database=False,
     )
     assert doctor_exit_code(unsafe) == Readiness.UNSAFE
+
+
+def test_doctor_does_not_count_factor_rows_from_the_closed_years(tmp_path):
+    """The snapshot on disk runs past the development period; what is loaded does not."""
+    from data.factors import FACTOR_COLUMNS
+    from data.panels import PanelSet, save_panels
+    from research.doctor import run_checks
+
+    ctx = make_context(seed=1, n_dates=4800)
+    assert ctx.index[-1] > DEVELOPMENT_END
+    save_panels(
+        PanelSet(
+            panels={name: ctx.panels[name] for name in PRICE_FIELDS},
+            market={"vix": ctx.market["vix"]},
+            sectors=ctx.sectors,
+            as_of=pd.Timestamp("2026-01-01"),
+            data_quality_report={"summary": {"release_passed": True}},
+        ),
+        tmp_path / "panels",
+    )
+    late = pd.DataFrame(0.0, index=ctx.index[ctx.index > DEVELOPMENT_END], columns=FACTOR_COLUMNS)
+    late.to_parquet(tmp_path / "factors.parquet")
+    checks = run_checks(
+        panel_directory=tmp_path / "panels",
+        factor_path=tmp_path / "factors.parquet",
+        require_database=False,
+    )
+    (factors,) = [check for check in checks if check.name == "factors"]
+    assert (factors.status, factors.detail) == (Readiness.UNSAFE, "0 overlapping rows")
 
 
 def test_doctor_exit_code_uses_worst_check():

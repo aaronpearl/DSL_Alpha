@@ -12,6 +12,7 @@ import psycopg
 
 from data.factors import FACTOR_CACHE, FACTOR_COLUMNS
 from data.panels_io import (
+    DEVELOPMENT_END,
     SnapshotIntegrityError,
     latest_snapshot,
     snapshot_manifest,
@@ -93,7 +94,7 @@ def run_checks(
                 )
             elif snapshot is not None and (manifest := snapshot_manifest(snapshot)):
                 start = pd.Timestamp(manifest["start_date"])
-                end = pd.Timestamp(manifest["end_date"])
+                end = min(pd.Timestamp(manifest["end_date"]), DEVELOPMENT_END)
                 overlap = factors.loc[start:end].dropna(how="all")
                 status = Readiness.READY if len(overlap) else Readiness.UNSAFE
                 checks.append(DoctorCheck("factors", status, f"{len(overlap)} overlapping rows"))

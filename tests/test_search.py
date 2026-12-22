@@ -33,7 +33,7 @@ from search import (
     split_context,
     tournament,
 )
-from search.evolve import DEFAULT_PURGE, Individual
+from search.evolve import DEFAULT_PURGE, TRAIN_FRACTION, Individual
 
 
 @pytest.fixture
@@ -193,8 +193,15 @@ def test_split_rejects_degenerate_fractions(dsl_context, bad):
         split_context(dsl_context, bad)
 
 
-def test_default_split_is_three_way_and_ordered(dsl_context):
-    """A single holdout is spent the moment thresholds are tuned against it."""
+def test_the_default_split_is_training_then_validation(dsl_context):
+    train, validation = split_context(dsl_context)
+    n = len(dsl_context.index)
+    assert len(train.score_index) == int(n * TRAIN_FRACTION) - DEFAULT_PURGE
+    assert validation.score_index[0] == dsl_context.index[int(n * TRAIN_FRACTION)]
+    assert validation.score_index[-1] == dsl_context.index[-1]
+
+
+def test_a_three_way_split_is_ordered(dsl_context):
     train, validation, holdout = split_context(dsl_context, 0.6, 0.2)
     # Ordering is a property of the scored dates; `index` overlaps by design because
     # each later segment carries the history before it as a warm-up prefix.
