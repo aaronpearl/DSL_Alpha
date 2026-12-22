@@ -1121,12 +1121,10 @@ def test_random_search_returns_the_cache_a_campaign_needs():
     not checkpoint, could not resume without rescoring, and could not count trials for the
     multiple-testing correction — part of why this engine had no production caller.
     """
-    from backtesting.returns import forward_returns
     from search import random_search
     from tests.conftest import make_context
 
     ctx = make_context(seed=3, n_dates=260)
-    forward_returns(ctx.panels["close"], 5)
     result = random_search(ctx, scoring_for(ctx), budget=40, seed=0, keep_best=5)
 
     assert len(result.best) <= 5, "the shortlist is capped"

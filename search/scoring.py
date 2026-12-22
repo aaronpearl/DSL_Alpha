@@ -41,6 +41,10 @@ class ScoringError(ValueError):
     """The run is set up wrongly. Never a statement about a formula."""
 
 
+class MissingLabelsError(ScoringError):
+    """There is no future return to predict, whatever the objective."""
+
+
 @dataclass(frozen=True)
 class Scoring:
     objective: Objective
@@ -59,6 +63,12 @@ class Scoring:
             raise ScoringError(f"unknown objective {self.objective!r}")
         if not self.labels.index.equals(self.daily.index):
             raise ScoringError("labels and daily returns cover different dates")
+        labelled = int(self.labels.notna().to_numpy().any(axis=1).sum())
+        if labelled < MIN_SCORED_DATES:
+            raise MissingLabelsError(
+                f"the {self.horizon}-session labels cover {labelled} of {len(self.labels)} "
+                f"sessions; {MIN_SCORED_DATES} needed"
+            )
         if self.objective == "raw_ic":
             if self.factors is not None:
                 raise ScoringError("raw_ic does not use factors; the objective is ambiguous")
@@ -100,6 +110,7 @@ class Scoring:
             "objective": self.objective,
             "horizon": self.horizon,
             "version": self.version,
+            "returns": _digest(self.labels.to_numpy(), self.daily.to_numpy()),
             "factors": self.factor_hash,
         }
 
@@ -107,7 +118,14 @@ class Scoring:
     def factor_hash(self) -> str | None:
         if self.factors is None:
             return None
-        return hashlib.sha256(np.ascontiguousarray(self.factors).tobytes()).hexdigest()
+        return _digest(self.factors)
+
+
+def _digest(*arrays: np.ndarray) -> str:
+    digest = hashlib.sha256()
+    for array in arrays:
+        digest.update(np.ascontiguousarray(array).tobytes())
+    return digest.hexdigest()
 
 
 def build_scoring(

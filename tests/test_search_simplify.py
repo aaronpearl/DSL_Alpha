@@ -71,7 +71,6 @@ def test_the_folded_form_really_is_the_same_alpha_up_to_sign(dsl_context):
 def test_the_search_rejects_a_sign_duplicate(dsl_context):
     from search.fitness import evaluate_fitness
 
-    forward_returns(dsl_context.panels["close"], 5)
     assert evaluate_fitness(
         parse("ts_slope(neg(close), 20)"), dsl_context, scoring_for(dsl_context)
     ).rejected == ("sign duplicate")

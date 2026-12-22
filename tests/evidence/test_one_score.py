@@ -17,6 +17,7 @@ from dsl import canonical, parse
 from research import runner
 from search import GRAMMARS, evaluate_fitness, evolve, random_search, split_context
 from search.parallel import ParallelEvaluator
+from search.scoring import ScoringError
 from tests.test_research_loop import write_snapshot
 
 T = 1000  # 600 training days, few enough that two stacked one-year windows are thin
@@ -150,36 +151,70 @@ class Interrupted(Exception):
     """The machine went away just after a checkpoint was written."""
 
 
-@pytest.mark.integration
-def test_a_resumed_campaign_scores_like_a_direct_call(
-    world, only_these_formulas, monkeypatch, tmp_path
-):
-    snapshot, ctx, factors = world
-    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+def interrupted_campaign(monkeypatch, snapshot, folder, horizon):
+    """The first of two cycles, and the scores it left in its checkpoint."""
     save = runner.save_checkpoint
 
     def save_then_stop(*args):
         save(*args)
         raise Interrupted
 
-    monkeypatch.setattr(runner, "save_checkpoint", save_then_stop)
-    with pytest.raises(Interrupted):
-        campaign(snapshot, tmp_path, "genetic", 5, cycles=2)
-    before = runner.load_checkpoint_cache("default", tmp_path)
-    monkeypatch.setattr(runner, "save_checkpoint", save)
-    after = campaign(snapshot, tmp_path, "genetic", 5, cycles=2)
+    with monkeypatch.context() as patch, pytest.raises(Interrupted):
+        patch.setattr(runner, "save_checkpoint", save_then_stop)
+        campaign(snapshot, folder, "genetic", horizon, cycles=2)
+    return runner.load_checkpoint_cache("default", folder)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("horizon", [1, 5, 10])
+def test_a_resumed_campaign_scores_like_a_direct_call(
+    world, only_these_formulas, monkeypatch, tmp_path, horizon
+):
+    snapshot, ctx, factors = world
+    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    before = interrupted_campaign(monkeypatch, snapshot, tmp_path, horizon)
+    after = campaign(snapshot, tmp_path, "genetic", horizon, cycles=2)
     print(f"scored before the interruption {len(before)}, after resuming {len(after)}")
     assert set(KEYS) <= set(before) < set(after)
 
-    train, *_ = split_context(ctx, 0.6, 0.2, purge=5)
-    scoring = runner.campaign_scoring(train, 5, factor_orthogonal=True)
+    train, *_ = split_context(ctx, 0.6, 0.2, purge=horizon)
+    scoring = runner.campaign_scoring(train, horizon, factor_orthogonal=True)
     for key, fitness in after.items():
         assert reading(fitness) == reading(evaluate_fitness(parse(key), train, scoring)), key
 
     # The same campaign cannot be continued against different factor data.
     monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors * 1.01)
     with pytest.raises(runner.CheckpointError, match="does not match"):
-        campaign(snapshot, tmp_path, "genetic", 5, cycles=2)
+        campaign(snapshot, tmp_path, "genetic", horizon, cycles=2)
+
+
+@pytest.mark.integration
+def test_a_campaign_cannot_resume_after_its_prices_changed(world, monkeypatch, tmp_path):
+    """The snapshot keeps its name; only the numbers in it move."""
+    _, ctx, factors = world
+    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    snapshot = write_snapshot(tmp_path / "2026-01-01", ctx)
+    assert interrupted_campaign(monkeypatch, snapshot, tmp_path / "run", 5)
+    close = pd.read_parquet(snapshot / "close.parquet")
+    close.iloc[100, 0] *= 1.01
+    close.to_parquet(snapshot / "close.parquet")
+    with pytest.raises(runner.CheckpointError, match="does not match"):
+        campaign(snapshot, tmp_path / "run", "genetic", 5, cycles=2)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("objective", ["residual", "raw"])
+def test_missing_labels_stop_the_run_before_the_first_trial(world, monkeypatch, objective):
+    """No session is 300 days from the end of its segment, so there is nothing to predict."""
+    snapshot, _, factors = world
+    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    scored = []
+    for name in ("evolve", "random_search"):
+        monkeypatch.setattr(bakeoff, name, lambda *a, **k: scored.append(a))
+    flags = [] if objective == "residual" else ["--raw-ic"]
+    with pytest.raises(ScoringError, match="labels cover"):
+        bakeoff.main(["--snapshot", str(snapshot), "--horizon", "300", "--budget", "20", *flags])
+    assert not scored
 
 
 @pytest.mark.integration

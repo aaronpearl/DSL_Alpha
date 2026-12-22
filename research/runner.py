@@ -43,7 +43,7 @@ from search import evolve
 from search.evolve import EvolutionResult, split_context
 from search.fitness import Fitness
 from search.random_search import random_search
-from search.scoring import FITNESS_VERSION, Scoring, build_scoring
+from search.scoring import FITNESS_VERSION, MissingLabelsError, Scoring, build_scoring
 from search.seeds import seed_expressions
 
 from .telemetry import EventSink, EventType, Severity
@@ -485,6 +485,8 @@ def campaign_scoring(train: Context, horizon: int, factor_orthogonal: bool) -> S
 
     try:
         scoring = build_scoring(train, "factor_residual", horizon, fetch_factors())
+    except MissingLabelsError:
+        raise
     except Exception as exc:
         raise FactorModeError(
             f"factor-orthogonal scoring needs factor data: {exc}. "

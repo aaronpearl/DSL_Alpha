@@ -119,7 +119,6 @@ def test_operators_leave_the_parent_untouched(rng):
 
 
 def test_fitness_rejects_oversized_trees(dsl_context):
-    forward_returns(dsl_context.panels["close"], 5)
     f = evaluate_fitness(
         parse("cs_rank(close)"), dsl_context, scoring_for(dsl_context), max_complexity=1
     )
@@ -127,7 +126,6 @@ def test_fitness_rejects_oversized_trees(dsl_context):
 
 
 def test_fitness_penalises_complexity(dsl_context):
-    forward_returns(dsl_context.panels["close"], 5)
     expr = parse("cs_rank(ts_returns(close, 5))")
     lenient = evaluate_fitness(expr, dsl_context, scoring_for(dsl_context), complexity_discount=0.0)
     strict = evaluate_fitness(expr, dsl_context, scoring_for(dsl_context), complexity_discount=0.5)
@@ -135,7 +133,6 @@ def test_fitness_penalises_complexity(dsl_context):
 
 
 def test_fitness_penalises_turnover(dsl_context):
-    forward_returns(dsl_context.panels["close"], 5)
     expr = parse("cs_rank(ts_returns(close, 5))")
     free = evaluate_fitness(expr, dsl_context, scoring_for(dsl_context), turnover_discount=0.0)
     charged = evaluate_fitness(expr, dsl_context, scoring_for(dsl_context), turnover_discount=2.0)
@@ -589,7 +586,6 @@ def test_a_no_op_root_is_rejected_without_being_evaluated(dsl_context):
     """
     from search.fitness import NO_OP_ROOTS, evaluate_fitness
 
-    forward_returns(dsl_context.panels["close"], 5)
     for name in sorted(NO_OP_ROOTS):
         result = evaluate_fitness(
             parse(f"{name}(ts_returns(close, 5))"), dsl_context, scoring_for(dsl_context)
@@ -603,7 +599,6 @@ def test_cs_rank_is_not_treated_as_a_no_op(dsl_context):
     from search.fitness import NO_OP_ROOTS, evaluate_fitness
 
     assert "cs_rank" not in NO_OP_ROOTS
-    forward_returns(dsl_context.panels["close"], 5)
     result = evaluate_fitness(
         parse("cs_rank(ts_returns(close, 5))"), dsl_context, scoring_for(dsl_context)
     )
@@ -763,7 +758,6 @@ def test_a_tree_that_branches_too_often_is_rejected(dsl_context):
     """Branching is what carves history into cases; enough of it memorises them."""
     from search.fitness import MAX_BRANCHING, branching_nodes, evaluate_fitness
 
-    forward_returns(dsl_context.panels["close"], 5)
     over = parse(
         "where(gt(close, open), where(gt(high, low), "
         "where(lt(volume, close), close, open), open), 0.0)"
@@ -779,7 +773,6 @@ def test_a_condition_built_from_too_many_connectives_is_rejected(dsl_context):
     """One connective is a usable regime filter; two is a boolean tree carving episodes."""
     from search.fitness import MAX_CONNECTIVES, connective_nodes, evaluate_fitness
 
-    forward_returns(dsl_context.panels["close"], 5)
     over = parse(
         "where(and(gt(close, open), or(lt(high, low), gt(volume, close))), "
         "ts_returns(close, 5), 0.0)"
@@ -796,7 +789,6 @@ def test_comparisons_are_not_charged_against_the_branching_budget(dsl_context):
     only come from a comparison, so `trade_when(gt(..), x, lt(..))` cost three of two."""
     from search.fitness import MAX_BRANCHING, branching_nodes, evaluate_fitness
 
-    forward_returns(dsl_context.panels["close"], 5)
     expr = parse("trade_when(gt(vix, 20.0), ts_returns(close, 5), lt(vix, 12.0))")
     assert branching_nodes(expr) == 1 <= MAX_BRANCHING
     assert evaluate_fitness(expr, dsl_context, scoring_for(dsl_context)).rejected == ""
@@ -806,7 +798,6 @@ def test_a_single_regime_condition_is_still_allowed(dsl_context):
     """The cap exists to stop carving, not to ban conditioning."""
     from search.fitness import evaluate_fitness
 
-    forward_returns(dsl_context.panels["close"], 5)
     modest = parse("where(gt(vix, 20.0), ts_returns(close, 5), ts_returns(close, 20))")
     assert evaluate_fitness(modest, dsl_context, scoring_for(dsl_context)).rejected == ""
 
@@ -972,8 +963,6 @@ def test_the_cost_penalties_do_not_swamp_a_small_edge():
     from search.fitness import evaluate_fitness
 
     ctx = make_context(seed=6, n_dates=700)
-    forward_returns(ctx.panels["close"], 5)
-    forward_returns(ctx.panels["close"], 1)
     rng = np.random.default_rng(0)
     factors = rng.normal(0, 0.008, (len(ctx.index), 3))
 
@@ -999,7 +988,6 @@ def test_cost_is_charged_as_a_share_of_the_edge():
     from conftest import make_context
 
     ctx = make_context(seed=7, n_dates=600)
-    forward_returns(ctx.panels["close"], 5)
     expr = parse("cs_rank(ts_returns(close, 5))")
 
     cheap = evaluate_fitness(
@@ -1102,8 +1090,6 @@ def test_the_scored_quantity_is_recorded_on_the_result():
     from search.fitness import evaluate_fitness
 
     ctx = make_context(seed=8, n_dates=700)
-    forward_returns(ctx.panels["close"], 5)
-    forward_returns(ctx.panels["close"], 1)
     rng = np.random.default_rng(0)
     factors = rng.normal(0, 0.008, (len(ctx.index), 3))
     expr = parse("cs_rank(ts_returns(close, 5))")

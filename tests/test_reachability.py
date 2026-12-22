@@ -32,7 +32,6 @@ import pytest
 sys.path.insert(0, "tests")
 from conftest import make_context, scoring_for  # noqa: E402
 
-from backtesting.returns import forward_returns  # noqa: E402
 from dsl import OPERATORS, canonical  # noqa: E402
 from search.fitness import evaluate_fitness  # noqa: E402
 from search.generate import random_alpha  # noqa: E402
@@ -45,7 +44,6 @@ SAMPLE = 6000
 def population():
     """One sample of random alphas, scored, shared by every check below."""
     ctx = make_context(seed=11, n_dates=500)
-    forward_returns(ctx.panels["close"], 5)
     rng = np.random.default_rng(0)
 
     generated: dict[str, int] = dict.fromkeys(OPERATORS, 0)
@@ -98,7 +96,6 @@ def test_a_capped_operator_would_be_caught():
     import search.fitness as fitness
 
     ctx = make_context(seed=2, n_dates=400)
-    forward_returns(ctx.panels["close"], 5)
     from dsl import parse
 
     trade = parse("trade_when(gt(vix, 20.0), ts_returns(close, 5), lt(vix, 12.0))")
