@@ -55,11 +55,12 @@ class Assessment:
     verdict: Any
     thresholds: Any
     factors: pd.DataFrame
+    #: Mean IC on the training segment. Its sign is the way round the alpha trades.
+    in_sample_ic: float
     horizon: int = 5
     n_trials: int = 1
     trial_sr_std: float | None = None
     population: PCAReport | None = None
-    in_sample_ic: float | None = None
     seed: int = 0
 
     # Filled in by `prepare`, which always runs first.
@@ -116,24 +117,15 @@ def gate_finite(a: Assessment) -> str:
 
 
 def gate_orientation(a: Assessment) -> str:
-    """Which way round the alpha trades, decided on data the search already saw.
+    """The alpha trades the way round it did in training, whatever happens here.
 
-    Taken from the out-of-sample IC this is a selection made on the test segment — one
-    binary degree of freedom, worth roughly a doubling of the trial count, awarded
-    silently.
+    Predicting the opposite out of sample is a failed forecast, not an alpha to be turned
+    around and kept.
     """
-    sign = a.in_sample_ic
-    if sign is not None and np.isfinite(sign) and sign != 0:
-        a.verdict.orientation = 1.0 if sign > 0 else -1.0
-        a.verdict.sign_agrees = bool(np.sign(a.summary["mean"]) == np.sign(sign))
-        if not a.verdict.sign_agrees:
-            # Predicting the opposite of what it predicted in training is a failed
-            # forecast, not an alpha to be turned around and kept.
-            return "sign flipped out of sample"
-    else:
-        a.verdict.orientation = 1.0 if a.summary["mean"] >= 0 else -1.0
-        a.verdict.sign_agrees = True
-        a.verdict.notes = "oriented out of sample; trials doubled"
+    a.verdict.orientation = float(np.sign(a.in_sample_ic))
+    a.verdict.sign_agrees = bool(np.sign(a.summary["mean"]) == a.verdict.orientation)
+    if not a.verdict.sign_agrees:
+        return "sign flipped out of sample"
 
     assert a.daily is not None
     a.oriented = a.daily * a.verdict.orientation
@@ -148,8 +140,6 @@ def gate_deflated_sharpe(a: Assessment) -> str:
         if a.population is not None
         else float(a.n_trials)
     )
-    if a.in_sample_ic is None:
-        charged *= 2.0  # the orientation was chosen on the test segment
     assert a.oriented is not None
     a.verdict.n_trials_charged = charged
     a.verdict.deflated_sharpe = deflated_sharpe_ratio(

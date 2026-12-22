@@ -102,11 +102,11 @@ def measure(
     oos_ctx: Context,
     factors: pd.DataFrame,
     n_trials: int,
+    in_sample_ic: float,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
     seed: int = 0,
     population: PCAReport | None = None,
-    in_sample_ic: float | None = None,
     trial_sr_std: float | None = None,
     gates: tuple[Gate, ...] = REQUIREMENTS,
 ) -> Verdict:
@@ -114,9 +114,6 @@ def measure(
 
     The verdict carries the requirement that failed, if one did, and is never accepted
     here: that takes the p-values of the whole set, which `build_library` has.
-
-    `in_sample_ic` decides which way round the alpha trades. Taken from the out-of-sample
-    IC instead, it would be a choice made on the test segment.
 
     `n_trials`, `population` and `trial_sr_std` feed the deflated Sharpe ratio, which only
     `STRICT_REQUIREMENTS` asks for.
@@ -127,11 +124,11 @@ def measure(
         verdict=Verdict(expression=canonical(expr), alpha_hash=expr_hash(expr)),
         thresholds=thresholds or Thresholds(),
         factors=factors,
+        in_sample_ic=in_sample_ic,
         horizon=horizon,
         n_trials=n_trials,
         trial_sr_std=trial_sr_std,
         population=population,
-        in_sample_ic=in_sample_ic,
         seed=seed,
     )
     verdict: Verdict = assessment.verdict
@@ -218,24 +215,33 @@ def build_library(
     oos_ctx: Context,
     factors: pd.DataFrame,
     n_trials: int,
+    in_sample_ic: Sequence[float | None],
     horizon: int = 5,
     thresholds: Thresholds | None = None,
     seed: int = 0,
     population: PCAReport | None = None,
-    in_sample_ic: Sequence[float | None] | None = None,
     trial_sr_std: float | None = None,
     on_measured: Callable[[int], None] | None = None,
     on_verdict: Callable[[Verdict], None] | None = None,
 ) -> LibraryResult:
     """Measure every candidate, then decide on all of them together.
 
-    The only acceptance loop: `library/validate.py` drives it. `on_measured` is called
-    with the number done so far, `on_verdict` with each verdict once the set is decided.
+    The only acceptance loop: `library/validate.py` drives it. `in_sample_ic` holds each
+    candidate's mean IC in training, whose sign is the way round it trades. Without one
+    the direction could only come from the segment being judged, so it is an error.
+
+    `on_measured` is called with the number done so far, `on_verdict` with each verdict
+    once the set is decided.
     """
     result = LibraryResult()
-    signs = list(in_sample_ic) if in_sample_ic is not None else [None] * len(candidates)
-    if len(signs) != len(candidates):
-        raise ValueError(f"in_sample_ic has {len(signs)} entries for {len(candidates)} candidates")
+    if len(in_sample_ic) != len(candidates):
+        raise ValueError(
+            f"in_sample_ic has {len(in_sample_ic)} entries for {len(candidates)} candidates"
+        )
+    signs = [float(ic) if ic is not None and np.isfinite(ic) else 0.0 for ic in in_sample_ic]
+    undirected = [canonical(e) for e, sign in zip(candidates, signs, strict=True) if sign == 0]
+    if undirected:
+        raise ValueError(f"no direction from training for: {'; '.join(undirected)}")
 
     thresholds = thresholds or Thresholds()
     for expr, sign in zip(candidates, signs, strict=True):
@@ -245,11 +251,11 @@ def build_library(
                 oos_ctx,
                 factors,
                 n_trials,
+                sign,
                 horizon=horizon,
                 thresholds=thresholds,
                 population=population,
                 seed=seed,
-                in_sample_ic=sign,
                 trial_sr_std=trial_sr_std,
             )
         )

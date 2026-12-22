@@ -564,7 +564,7 @@ def _factor_frame(index):
     )
 
 
-def _record_run(conn, ctx, scored, trials, ic_mean=0.0):
+def _record_run(conn, ctx, scored, trials, ic_mean=0.01):
     """Store a search run and its results the way the runner does."""
     from library import record_search_run, record_snapshot
     from search.evolve import EvolutionResult, Individual

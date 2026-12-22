@@ -240,7 +240,7 @@ def test_multiple_testing_gate_tightens_with_trial_count():
 
 def test_pipeline_rejects_a_weak_alpha(dsl_context, factors):
     (verdict,) = build_library(
-        [parse("cs_rank(close)")], dsl_context, factors, n_trials=5000
+        [parse("cs_rank(close)")], dsl_context, factors, n_trials=5000, in_sample_ic=[-0.01]
     ).verdicts
     assert not verdict.accepted
     assert verdict.rejected_by == "not significant"
@@ -252,6 +252,7 @@ def test_pipeline_records_why_it_rejected(dsl_context, factors):
         dsl_context,
         factors,
         n_trials=100,
+        in_sample_ic=[0.01],
         thresholds=Thresholds(min_oos_dates=10_000),
     ).verdicts
     assert verdict.rejected_by == "insufficient holdout"
@@ -259,7 +260,9 @@ def test_pipeline_records_why_it_rejected(dsl_context, factors):
 
 def test_build_library_reports_rejection_reasons(dsl_context, factors):
     candidates = [parse("cs_rank(close)"), parse("cs_rank(ts_returns(close, 5))")]
-    result = build_library(candidates, dsl_context, factors, n_trials=5000)
+    result = build_library(
+        candidates, dsl_context, factors, n_trials=5000, in_sample_ic=[0.01, 0.01]
+    )
     assert len(result.verdicts) == 2
     assert not result.rejection_reasons().empty
     assert set(result.table().columns) >= {"expression", "accepted", "rejected_by"}
@@ -403,17 +406,17 @@ def test_an_alpha_that_reverses_out_of_sample_is_rejected_not_flipped():
     assert not verdict.sign_agrees
 
 
-def test_orienting_without_an_in_sample_sign_costs_double_the_trials():
-    """If the flip is taken on the test segment anyway, it has to be charged for."""
-    from validation.gates import STRICT_REQUIREMENTS as STRICT
-
-    ctx, factors = _oos_setup()
-    expr = parse("ts_returns(close, 5)")
-    # The deflated Sharpe is a question about a strategy and is absent from the default
-    # requirements, so the trial charge only exists on the strict per-alpha path.
-    priced = measure(expr, ctx, factors, n_trials=100, in_sample_ic=None, gates=STRICT)
-    known = measure(expr, ctx, factors, n_trials=100, in_sample_ic=+0.01, gates=STRICT)
-    assert priced.n_trials_charged == pytest.approx(2 * known.n_trials_charged)
+@pytest.mark.parametrize("missing", [None, float("nan"), 0.0])
+def test_an_alpha_with_no_stored_direction_is_an_error(missing):
+    """Before the first candidate is judged, and with the alpha named."""
+    ctx, factors = _oos_setup(n_dates=300)
+    formulas = [parse("ts_returns(close, 5)"), parse("cs_rank(volume)")]
+    seen = []
+    with pytest.raises(ValueError, match=r"no direction from training.*cs_rank\(volume\)"):
+        build_library(
+            formulas, ctx, factors, 1, in_sample_ic=[0.01, missing], on_measured=seen.append
+        )
+    assert seen == []
 
 
 # --- what the multiple-testing gate is charged -------------------------------

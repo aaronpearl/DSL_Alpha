@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 from time import perf_counter
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -49,17 +49,9 @@ PCA_SAMPLE = 80
 def candidates(conn: Connection, limit: int) -> pd.DataFrame:
     """Live alphas, strongest first by the only evidence available before validation.
 
-    `in_sample_ic` comes along because the orientation of the alpha has to be decided on
-    data the search already saw. Choosing it out of sample would be a free sign flip
-    granted on the test segment.
-
-    Both come from **the same run** — the one that produced the best fitness. Taking the
-    max fitness and the *mean* IC let them disagree: `ic_mean` is signed, so an alpha
-    scoring +0.04 in one run and -0.035 in another averages to +0.0025, and one scoring
-    +0.04 and -0.04 averages to exactly zero. At zero the `in_sample_ic != 0` guard in
-    `validate` fails, orientation silently falls back to the out-of-sample branch, and
-    the leak closed in PR #23 reopens — for precisely the alphas whose in-sample sign was
-    least stable, which are the ones that most need it closed.
+    `in_sample_ic` gives the direction, which has to come from data the search already saw.
+    It is signed, so it is taken from the same run as the fitness: an average over runs
+    that disagree about the sign is a direction nobody measured.
     """
     return pd.DataFrame(
         conn.execute(
@@ -220,7 +212,7 @@ def validate_library(
             parsed.append(parse(str(row.expression)))
         except Exception:  # noqa: BLE001 - unparseable rows are damage, not results
             continue
-        signs.append(getattr(row, "in_sample_ic", None))
+        signs.append(cast(float | None, row.in_sample_ic))
         keep.append(row)
 
     rows: list[dict[str, Any]] = []
