@@ -736,15 +736,20 @@ def judge_top(conn, monkeypatch):
 
     monkeypatch.setattr("validation.pipeline.measure", measured)
 
-    def run(limit):
-        return validate_library(
-            conn,
-            ctx,
-            pd.Timestamp("2024-01-02"),
-            limit=limit,
-            factors=_factor_frame(ctx.index),
-            show_progress=False,
-        )
+    def run(limit, as_of="2024-01-02", rest=None):
+        """`rest`, when given, is the p-value of every alpha but the first."""
+        with monkeypatch.context() as patch:
+            if rest is not None:
+                for text in formulas[1:]:
+                    patch.setitem(p_values, text, rest)
+            return validate_library(
+                conn,
+                ctx,
+                pd.Timestamp(as_of),
+                limit=limit,
+                factors=_factor_frame(ctx.index),
+                show_progress=False,
+            )
 
     return run
 
@@ -778,8 +783,18 @@ def test_verdicts_from_before_the_p_value_was_stored_count_as_tried(conn, judge_
     assert "19 other alphas were judged on these days before" in capsys.readouterr().out
 
 
+def test_the_others_count_as_they_did_on_the_same_snapshot(conn, judge_top):
+    """On a later download the rest look real, which would make the first easier to believe."""
+    judge_top(limit=20)
+    assert judge_top(limit=20, as_of="2024-02-01", rest=1e-6).accepted.all()
+    (again,) = judge_top(limit=1).to_dict("records")
+    assert not again["accepted"] and again["p_bar"] == pytest.approx(0.10 / 20)
+
+
 def test_an_interrupted_run_stores_nothing(conn, judge_top, monkeypatch):
     """Half a set would leave the next run with too few tries to count."""
+    from psycopg.pq import TransactionStatus
+
     from library import store, validate
 
     stored = []
@@ -793,7 +808,7 @@ def test_an_interrupted_run_stores_nothing(conn, judge_top, monkeypatch):
         patch.setattr(validate, "record_verdict", stop_at_the_third)
         with pytest.raises(KeyboardInterrupt):
             judge_top(limit=20)
-    conn.rollback()  # what the server does when an interrupted program disconnects
+    assert conn.info.transaction_status == TransactionStatus.IDLE, "the rest is still pending"
     assert len(stored) == 2 and _verdicts(conn) == {}
 
 
