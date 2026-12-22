@@ -60,6 +60,9 @@ def walk_forward_forecast(
     known = cast(pd.Series, ctx.sectors.iloc[begin:first].stack()).unique()
     codes = {s: i for i, s in enumerate(sorted(known))}
     x = features_asof(signals, ctx, codes)
+    empty = [name for name in x.columns if x[name].isna().all()]
+    if empty:
+        raise ValueError(f"no data at all for {', '.join(empty)}")
     ranked = sector_rank(
         forward_returns(ctx.panels["close"], horizon, gap), ctx.sectors, ctx.min_names_per_sector
     )
@@ -75,7 +78,7 @@ def walk_forward_forecast(
         if not train.any():
             raise ValueError(f"nothing to train on before {index[start]:%Y-%m-%d}")
         if not test.any():
-            continue
+            raise ValueError(f"no signal has a value in the block from {index[start]:%Y-%m-%d}")
         # A signal with a long lookback may have no training rows yet. The booster cannot
         # bin an empty column, and a column it never saw may not reach its predictions.
         columns = x.columns[x[train].notna().any()]

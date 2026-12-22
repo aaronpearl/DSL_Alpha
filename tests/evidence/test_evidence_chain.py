@@ -110,20 +110,41 @@ def test_planted_edge_is_found(model):
 
 def test_latest_date_has_a_forecast_and_labels_were_known():
     ctx, sig = world(1)
-    f, log = walk_forward_forecast(sig, ctx, SmallRidge)
+    f, log, seen, _ = recorded(sig, ctx)
     assert f.iloc[-1].notna().all()
     assert (log.last_label_known < log.first_prediction).all()
+    # What the model was really shown, not what the log says: a label dated t is known at
+    # t + 6, and five more sessions are left out.
+    for fitted, predicted in zip(seen["fit"], seen["predict"], strict=True):
+        last, first = (IDX.get_loc(d[0]) for d in (fitted.index[-1], predicted.index[0]))
+        assert first - last == 1 + 5 + 5
 
 
 def test_future_cannot_change_the_past():
     ctx, sig = world(2)
-    base, _ = walk_forward_forecast(sig, ctx, SmallRidge)
+    base, log = walk_forward_forecast(sig, ctx, SmallRidge)
+    # From the session after a refit, so that a label known one session late already shows.
+    edit = 904
+    assert IDX[edit - 1] in set(log.first_prediction)
     close = ctx.panels["close"].copy()
-    close.iloc[900:, :5] = np.nan
-    close.iloc[900:, 5:] *= 3
+    close.iloc[edit:, :5] = np.nan
+    close.iloc[edit:, 5:] *= 3
     other = Context(panels={**ctx.panels, "close": close}, market=ctx.market, sectors=SEC)
     again, _ = walk_forward_forecast(sig, other, SmallRidge)
-    pd.testing.assert_frame_equal(base.iloc[:900], again.iloc[:900])
+    pd.testing.assert_frame_equal(base.iloc[:edit], again.iloc[:edit])
+
+
+def test_an_input_with_no_data_stops_the_forecast():
+    ctx, sig = world(5)
+    for market in ({}, {"vix": pd.Series(np.nan, index=IDX)}):
+        blind = Context(panels=ctx.panels, market=market, sectors=SEC)
+        with pytest.raises(ValueError, match="no data at all for .*vix"):
+            walk_forward_forecast(sig, blind, SmallRidge)
+    with pytest.raises(ValueError, match="no data at all for .*a3"):
+        walk_forward_forecast({**sig, "a3": sig["a3"] * np.nan}, ctx, SmallRidge)
+    ended = {name: values[:1000].reindex(IDX) for name, values in sig.items()}
+    with pytest.raises(ValueError, match="no signal has a value"):
+        walk_forward_forecast(ended, ctx, SmallRidge)
 
 
 class Recorder:
