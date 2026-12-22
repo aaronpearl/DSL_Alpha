@@ -6,8 +6,8 @@ segment and writes whatever it finds. Nothing it stores has been tested.
 Every alpha ever judged on the segment belongs to one set, because how many were tried
 decides how surprising the best of them is. A run therefore counts the alphas of earlier
 runs too, and judging a few of them again is no easier. An alpha that a later run leaves
-out keeps the verdict, and the bar, it had. Each run still spends a little of the
-segment's independence.
+out keeps the verdict, and the bar, it had. So the promise about luck holds for one run,
+and weakens slowly over many searches judged on the same days.
 
 Candidates are offered best-first, so the similarity stored with each accepted alpha is to
 the stronger ones before it.
@@ -33,6 +33,7 @@ from validation.redundancy import PCAReport, effective_trials, pca_report
 
 from .progress import Progress, _duration
 from .store import (
+    CANNOT_BE_READ,
     Connection,
     connect,
     judged_before,
@@ -208,12 +209,19 @@ def validate_library(
     parsed: list[Expr] = []
     signs: list[float | None] = []
     keep: list[Any] = []
-    unreadable: list[str] = []
+    unreadable: list[Verdict] = []
     for row in frame.itertuples():
         try:
             parsed.append(parse(str(row.expression)))
         except Exception:  # noqa: BLE001 - named below, and counted as a failed try
-            unreadable.append(str(row.expression))
+            unreadable.append(
+                Verdict(
+                    expression=str(row.expression),
+                    alpha_hash=str(row.alpha_hash),
+                    rejected_by=CANNOT_BE_READ,
+                    decision_p=1.0,
+                )
+            )
             continue
         signs.append(cast(float | None, row.in_sample_ic))
         keep.append(row)
@@ -222,63 +230,56 @@ def validate_library(
         plural = len(unreadable) > 1
         print(
             f"{len(unreadable)} stored formula{'s' if plural else ''} cannot be read and "
-            f"count{'' if plural else 's'} as tried: {'; '.join(unreadable)}"
+            f"count{'' if plural else 's'} as tried: " + "; ".join(v.expression for v in unreadable)
         )
-    earlier = judged_before(conn, but=[str(row) for row in frame.alpha_hash])
-    earlier += [1.0] * len(unreadable)
+    earlier = judged_before(conn, snapshot, but=[str(value) for value in frame.alpha_hash])
+    if earlier:
+        print(f"{len(earlier)} other alphas were judged on these days before and count as tried")
+    earlier += [v.decision_p for v in unreadable]
 
     rows: list[dict[str, Any]] = []
     bar = Progress(len(parsed), label="validating") if show_progress else None
 
     def persist(verdict: Verdict) -> None:
         row = keep[len(rows)]
-        try:
-            record_verdict(
-                conn,
-                verdict,
-                snapshot,
-                n_trials,
-                commit=False,
+        record_verdict(conn, verdict, snapshot, n_trials, commit=False)
+        # Both segments, so the in-sample/out-of-sample gap is visible per alpha rather
+        # than only in aggregate.
+        for name, ctx in (("train", train), ("validation", oos)):
+            metrics = _metrics(parsed[len(rows)], ctx, horizon)
+            record_evaluation(
+                conn, row.alpha_hash, snapshot, name, horizon, ctx.index, metrics, commit=False
             )
-            # Both segments, so the in-sample/out-of-sample gap is visible per alpha
-            # rather than only in aggregate. One transaction prevents a verdict from
-            # surviving without the measurements that explain it.
-            for name, ctx in (("train", train), ("validation", oos)):
-                record_evaluation(
-                    conn,
-                    row.alpha_hash,
-                    snapshot,
-                    name,
-                    horizon,
-                    ctx.index,
-                    _metrics(parsed[len(rows)], ctx, horizon),
-                    commit=False,
-                )
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
         rows.append({"expression": row.expression, **verdict.row()})
 
     # One acceptance loop, shared with `build_library`. Reimplementing it here is how the
     # two paths drifted: this one passed the in-sample orientation and the empirical
     # trial dispersion, and the other did not.
     started = perf_counter()
-    result = build_library(
-        parsed,
-        oos,
-        factors,
-        # Already discounted for redundancy, so `validate` must not discount again.
-        n_trials=max(int(round(charged)), 1),
-        horizon=horizon,
-        thresholds=thresholds,
-        population=None,
-        in_sample_ic=signs,
-        earlier=earlier,
-        trial_sr_std=trial_sr_std,
-        on_measured=bar.update if bar else None,
-        on_verdict=persist,
-    )
+    try:
+        result = build_library(
+            parsed,
+            oos,
+            factors,
+            # Already discounted for redundancy, so `validate` must not discount again.
+            n_trials=max(int(round(charged)), 1),
+            horizon=horizon,
+            thresholds=thresholds,
+            population=None,
+            in_sample_ic=signs,
+            earlier=earlier,
+            trial_sr_std=trial_sr_std,
+            on_measured=bar.update if bar else None,
+            on_verdict=persist,
+        )
+        for verdict in unreadable:
+            record_verdict(conn, verdict, snapshot, n_trials, commit=False)
+            rows.append(verdict.row())
+        # The whole set at once: after half of one, the next run would count too few tries.
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     elapsed = perf_counter() - started
 
     if bar:

@@ -53,6 +53,9 @@ MIGRATIONS_PATH = Path(__file__).parent / "migrations"
 #: as a separate libpq parameter, so it never becomes part of a string anything else echoes.
 PASSWORD_FILE_VAR = "DSL_ALPHA_PASSWORD_FILE"
 
+#: Why a stored formula that no longer parses is rejected.
+CANNOT_BE_READ = "cannot be read"
+
 
 class LibraryError(Exception):
     """The library could not be reached or written."""
@@ -435,7 +438,9 @@ def record_verdict(
     """Store an acceptance decision, including the gate that stopped it."""
     from dsl import parse
 
-    alpha_hash = record_alpha(conn, parse(verdict.expression))
+    # A stored formula that cannot be read has its row already, and no tree to hash.
+    readable = verdict.rejected_by != CANNOT_BE_READ
+    alpha_hash = record_alpha(conn, parse(verdict.expression)) if readable else verdict.alpha_hash
     attribution = verdict.attribution
     redundancy = verdict.redundancy
     significance = verdict.significance
@@ -520,19 +525,21 @@ def record_verdict(
         conn.commit()
 
 
-def judged_before(conn: Connection, but: Sequence[str]) -> list[float]:
+def judged_before(conn: Connection, snapshot: SnapshotRef, but: Sequence[str]) -> list[float]:
     """The `decision_p` of every alpha already judged on the validation days, except `but`.
 
-    Across snapshots and horizons: the days are the same, so each was one more try.
+    One per alpha, from this snapshot if it was judged on it and else from the latest. A
+    verdict from before the number was stored counts as a miss. A second horizon replaces
+    the first and is not counted twice (task ST-02).
     """
     rows = conn.execute(
         """
-        SELECT DISTINCT ON (alpha_hash) decision_p
+        SELECT DISTINCT ON (alpha_hash) coalesce(decision_p, 1) AS decision_p
         FROM verdict
-        WHERE segment = 'validation' AND decision_p IS NOT NULL AND alpha_hash <> ALL(%s)
-        ORDER BY alpha_hash, verdict_id DESC
+        WHERE segment = 'validation' AND alpha_hash <> ALL(%s)
+        ORDER BY alpha_hash, (snapshot_id = %s) DESC, verdict_id DESC
         """,
-        (list(but),),
+        (list(but), snapshot.snapshot_id),
     ).fetchall()
     return [float(row["decision_p"]) for row in rows]
 

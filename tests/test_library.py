@@ -711,9 +711,13 @@ def _verdicts(conn):
     return {row.pop("expression"): row for row in rows}
 
 
-def test_judging_fewer_alphas_does_not_change_their_verdicts(conn, monkeypatch):
-    """The rest were tried on the same days, whichever run they were tried in."""
-    from library import validate
+@pytest.fixture
+def judge_top(conn, monkeypatch):
+    """Judge the strongest of twenty alphas: p = 0.03 for the first, nothing in the rest.
+
+    Only the measuring is replaced, so that the p-values are known.
+    """
+    from library.validate import validate_library
     from validation.attribution import Attribution
 
     ctx = _corr_context(n_dates=900)
@@ -733,7 +737,7 @@ def test_judging_fewer_alphas_does_not_change_their_verdicts(conn, monkeypatch):
     monkeypatch.setattr("validation.pipeline.measure", measured)
 
     def run(limit):
-        validate.validate_library(
+        return validate_library(
             conn,
             ctx,
             pd.Timestamp("2024-01-02"),
@@ -741,38 +745,72 @@ def test_judging_fewer_alphas_does_not_change_their_verdicts(conn, monkeypatch):
             factors=_factor_frame(ctx.index),
             show_progress=False,
         )
-        return _verdicts(conn)
 
-    together = run(limit=20)
-    assert together[formulas[0]] == {
-        "accepted": False,
-        "rejected_by": "not significant",
-        "decision_p": 0.03,
-        "p_bar": pytest.approx(0.10 / 20),
-        "judged_with": 20,
-    }
-    assert run(limit=1) == together
+    return run
 
 
-def test_a_stored_formula_that_cannot_be_read_is_named_and_counted(conn, capsys):
-    from library.validate import validate_library
+UNREAD = "ts_mean(close, 15)"
+FIRST_OF_TWENTY = {
+    "accepted": False,
+    "rejected_by": "not significant",
+    "decision_p": 0.03,
+    "p_bar": pytest.approx(0.10 / 20),
+    "judged_with": 20,
+}
 
-    ctx = _corr_context(n_dates=900)
-    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3), ("ts_returns(close, 5)", 0.2)], trials=9)
-    conn.execute("UPDATE alpha SET expression = 'gone(close)' WHERE expression LIKE 'ts_returns%'")
+
+def test_judging_fewer_alphas_does_not_change_their_verdicts(conn, judge_top):
+    """The rest were tried on the same days, whichever run they were tried in."""
+    judge_top(limit=20)
+    together = _verdicts(conn)
+    assert together["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    judge_top(limit=1)
+    assert _verdicts(conn) == together
+
+
+def test_verdicts_from_before_the_p_value_was_stored_count_as_tried(conn, judge_top, capsys):
+    """How they did is not known, so they count as misses."""
+    judge_top(limit=20)
+    conn.execute("UPDATE verdict SET decision_p = NULL, p_bar = NULL, judged_with = NULL")
     conn.commit()
-    report = validate_library(
-        conn,
-        ctx,
-        pd.Timestamp("2024-01-02"),
-        factors=_factor_frame(ctx.index),
-        show_progress=False,
-    )
-    assert len(report) == 1
+    judge_top(limit=1)
+    assert _verdicts(conn)["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    assert "19 other alphas were judged on these days before" in capsys.readouterr().out
+
+
+def test_an_interrupted_run_stores_nothing(conn, judge_top, monkeypatch):
+    """Half a set would leave the next run with too few tries to count."""
+    from library import store, validate
+
+    stored = []
+
+    def stop_at_the_third(*args, **kwargs):
+        if len(stored) == 2:
+            raise KeyboardInterrupt
+        stored.append(store.record_verdict(*args, **kwargs))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(validate, "record_verdict", stop_at_the_third)
+        with pytest.raises(KeyboardInterrupt):
+            judge_top(limit=20)
+    conn.rollback()  # what the server does when an interrupted program disconnects
+    assert len(stored) == 2 and _verdicts(conn) == {}
+
+
+def test_a_stored_formula_that_cannot_be_read_is_named_and_counted(conn, judge_top, capsys):
+    conn.execute("UPDATE alpha SET expression = 'gone(close)' WHERE expression = %s", (UNREAD,))
+    conn.commit()
+    report = judge_top(limit=20)
     assert "1 stored formula cannot be read and counts as tried: gone(close)" in (
         capsys.readouterr().out
     )
-    assert _verdicts(conn)["ts_mean(close, 20)"]["judged_with"] == 2
+    assert report.rejected_by.value_counts()["cannot be read"] == 1
+    together = _verdicts(conn)
+    assert together["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    unread = together["gone(close)"]
+    assert (unread["accepted"], unread["decision_p"]) == (False, 1.0)
+    judge_top(limit=1)
+    assert _verdicts(conn) == together, "a run that does not offer it forgot it"
 
 
 def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys):
