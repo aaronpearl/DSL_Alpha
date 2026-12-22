@@ -620,7 +620,7 @@ def test_no_logging_call_carries_a_print_only_keyword():
 
     offenders = []
     for path in pathlib.Path(".").rglob("*.py"):
-        if any(part in {".venv", ".agents", "__pycache__"} for part in path.parts):
+        if any(part in {".venv", "__pycache__"} for part in path.parts):
             continue
         try:
             tree = ast.parse(path.read_text())

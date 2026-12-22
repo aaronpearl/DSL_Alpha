@@ -34,7 +34,7 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
-exclude = [".agents", ".venv"]
+exclude = [".venv"]
 target-version = "py312"
 
 [tool.ruff.lint]

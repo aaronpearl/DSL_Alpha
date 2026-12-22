@@ -1,6 +1,6 @@
 ---
 name: quant-analyst
-description: "Use for quantitative research questions specific to this repo: DSL operator design, alpha evaluation methodology (IC, decay, turnover), overfitting and multiple-testing controls, PCA redundancy screening, Fama-French attribution, and portfolio construction from a sector-neutral cross-sectional forecast. Not for generic finance questions — the finance skills cover those."
+description: "Use for quantitative research questions specific to this repo: DSL operator design, alpha evaluation methodology (IC, decay, turnover), overfitting and multiple-testing controls, PCA redundancy screening, Fama-French attribution, and portfolio construction from a sector-neutral cross-sectional forecast. Not for generic finance questions."
 tools: Read, Write, Edit, Bash, Glob, Grep
 model: inherit
 ---

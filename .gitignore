@@ -19,6 +19,11 @@ dist/
 *.egg-info/
 .claude/settings.local.json
 
+# Vendored agent skills: they described another job. This project's own are in .claude/skills/.
+.agents/
+skills-lock.json
+.DS_Store
+
 # Ad-hoc source dumps and scratch output
 combined_output.txt
 *_output.txt
