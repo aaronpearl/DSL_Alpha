@@ -185,31 +185,14 @@ def connective_nodes(expr: Expr) -> int:
 def factor_residual_series(
     signal: pd.DataFrame, daily_fwd: pd.DataFrame, factors: np.ndarray
 ) -> pd.Series | None:
-    """Per-period mean and standard deviation of the alpha's return stream after the
-    known factors are removed.
+    """The alpha's daily return once the known factors are removed.
 
-    **This is a Sharpe ratio, not an information ratio.** The distinction is not
-    pedantic: `mean(IC)/std(IC)` and `mean(residual return)/std(residual return)` are
-    different statistics on different objects and differ by an order of magnitude in
-    scale, so every penalty calibrated against one is wrong against the other. It was
-    previously called `factor_residual_ic` and assigned to a field named `icir`, which
-    made `Fitness.icir` mean one thing when factors were supplied and another when they
-    were not — with nothing marking which.
+    The betas are fitted on the whole window they are removed from: good enough to rank
+    formulas inside training, never the basis of a claim.
 
-    The point of scoring it: Fama-French attribution ran at *validation* time, by which
-    point the search had already spent thousands of trials rediscovering momentum, and a
-    60-day slope of normalised price is momentum. Scoring the residual means the search
-    is paid only for what the known premia do not already explain.
-
-    Returns are built with `alpha_returns`, which uses `min_count=1`. Reimplementing it
-    with `np.nansum` — as this function did — turns every uncovered date into a real
-    `0.0` that `np.isfinite` accepts: 42% of the series on a 252-day-window alpha,
-    pulling the mean toward zero, deflating the standard deviation, and biasing the
-    whole search toward short windows.
-
-    The **series** is returned rather than its two moments, because every term that
-    discounts the magnitude has to be computed on the same object the magnitude is. See
-    `block_stability`.
+    A series rather than its Sharpe ratio, because every discount in `evaluate_fitness`
+    has to be computed on the object the magnitude comes from. The returns come from
+    `alpha_returns`, which leaves a date the alpha does not cover empty instead of zero.
     """
     series = alpha_returns(signal, daily_fwd)
     returns = series.to_numpy(dtype=float)
