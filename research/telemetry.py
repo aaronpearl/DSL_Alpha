@@ -1,8 +1,8 @@
 """W16 — structured events, so a campaign can be watched without being disturbed.
 
 The terminal is currently the only view of a running search. That is fine for a
-ten-minute smoke run and useless for a campaign that lasts hours on a rented box you are
-not sitting in front of. It also means a scrolled-away line is gone.
+ten-minute smoke run and useless for a campaign that lasts hours while you are not
+sitting in front of it. It also means a scrolled-away line is gone.
 
 Two properties matter more than the schema.
 
@@ -11,9 +11,8 @@ swallowed *at the boundary* — a full disk, a closed pipe or a database outage 
 recorded warning and no exception into the search loop. The inverse mistake, letting an
 observability layer take down the thing it observes, is the more common one.
 
-**The consumer is not the producer.** Events go to an append-only sink; the dashboard
-reads it. Killing the reader cannot affect the writer, which is what makes the read-only
-dashboard safe to restart mid-campaign.
+**The consumer is not the producer.** Events go to an append-only sink, which
+`research/timing.py` reads. Killing the reader cannot affect the writer.
 
 Redaction is applied at construction, not at render. A DSN or an API token that reaches
 the sink has leaked regardless of who eventually reads it.

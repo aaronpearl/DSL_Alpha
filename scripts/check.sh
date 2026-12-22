@@ -18,7 +18,7 @@ else
   "$PY" -m pytest -q -m "not slow and not postgres" \
     --cov=dsl --cov=data --cov=backtesting --cov=search \
     --cov=validation --cov=ensemble --cov=library --cov=research \
-    --cov=dashboard --cov=deploy --cov=benchmarks \
+    --cov=benchmarks \
     --cov-branch --cov-fail-under=81 --cov-report=
   echo "SKIPPED: slow tests. They read the real price snapshot, and CI does not run them."
   if [ -n "${DSL_ALPHA_TEST_DSN:-}" ]; then

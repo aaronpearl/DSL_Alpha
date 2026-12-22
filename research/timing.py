@@ -13,9 +13,7 @@ then is a bigger box the answer.
 
 **What does a candidate cost?** Every projection in the build plan is `candidates x
 t_c / workers`, and `t_c` has never been measured on the hardware the projection is for.
-`$/10k candidates` converts a measured campaign into the number an instance is chosen on,
-which is the same figure `deploy/benchmark.sh` reports — deliberately, so a prediction
-made before renting can be compared against the run that followed it.
+`$/10k candidates` converts a measured campaign into a price for a planned one.
 
 Reads the event log rather than the database: telemetry is written from the first
 generation onward, so a campaign can be priced while it is still running, and a campaign

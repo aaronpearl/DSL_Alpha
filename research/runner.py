@@ -79,12 +79,7 @@ class GracefulStop(Exception):
 class StopRequest:
     """Turns SIGTERM into a flag the search loop can act on at a safe point.
 
-    `compose.yaml` set `stop_grace_period: 120s` and this runbook said "SIGTERM must reach
-    the process so the atomic checkpoint completes" — and **nothing caught SIGTERM**, so
-    Python took the OS default and the process died instantly. Measured on the real stack:
-    `docker stop --time 120` returned in **0 seconds** with exit code **143**, and no
-    checkpoint was written. The grace period was buying nothing, and both documents
-    described a mechanism that did not exist.
+    Uncaught, SIGTERM kills Python at once and no checkpoint is written.
 
     Stopping mid-generation is not made safe by catching the signal — the fitness cache and
     the population have to agree, and that is only true at a generation boundary. So the
@@ -655,7 +650,7 @@ def run_loop(
                 f"projected {needed / 1e9:.1f} GB exceeds the "
                 f"{budget * MEMORY_BUDGET / 1e9:.1f} GB budget of {budget / 1e9:.1f} GB "
                 "available; expect the OOM killer. Raise the memory limit, or lower "
-                "--population and re-measure with deploy/benchmark.sh"
+                "--population."
             )
 
     started = time.time()
@@ -769,9 +764,7 @@ def run_loop(
                     # forward can honestly offer.
                     # `ParallelEvaluator.score` returns a dict keyed by canonical text and
                     # `random_search` wants a list in batch order, so the two protocols meet
-                    # here. `deploy/benchmark.py:PoolScorer` adapts the same pair for the
-                    # benchmark; three lines is cheaper than a shared abstraction whose only
-                    # two users want it in different packages.
+                    # here.
                     def _score_batch(batch: list[Expr]) -> list[Fitness]:
                         scored = evaluator.score(batch)
                         return [scored[canonical(e)] for e in batch]

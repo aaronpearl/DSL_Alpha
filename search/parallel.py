@@ -50,15 +50,14 @@ MEMORY_BUDGET = 0.60
 #: intermediate panel per node, factor-residual scoring adds a daily forward panel and the
 #: regression arrays, and pandas does not return that memory to the OS promptly.
 #:
-#: This was 1.8 and described as "conservative". It is not: `deploy/memory.py` sampled a
+#: This was 1.8 and described as "conservative". It is not: sampling found a
 #: **3.52 GiB worst worker against a 0.54 GiB context** — a factor near 6.5. The old value
 #: was wrong in the dangerous direction, and it showed: a campaign limited to 3 GiB sized
 #: one worker, projected 1.6 GiB, and was `OOMKilled` anyway.
 #:
 #: 6.5 is what has been measured here, not a universal constant — it moves with feature
-#: count, panel length and objective. `deploy/benchmark.py` now reports aggregate and
-#: per-worker peaks directly, so **size a new machine from a measured row rather than from
-#: this number**. It exists so an unmeasured default fails safe rather than fatally.
+#: count, panel length and objective. It exists so an unmeasured default fails safe rather
+#: than fatally.
 TRANSIENT_FACTOR = 6.5
 
 
@@ -166,10 +165,7 @@ def context_bytes(ctx: Context) -> int:
 
     Measured rather than assumed, because it grew fivefold when the feature set did.
 
-    Lives here rather than in `research/runner.py`, where it was, because it is the input
-    to the sizing functions below and `deploy/benchmark.py` needs it too — importing the
-    whole campaign runner to reach a one-line sum would drag the orchestration layer into
-    a measurement tool.
+    Lives here because it is the input to the sizing functions below.
     """
     return int(sum(panel.memory_usage(deep=True).sum() for panel in ctx.panels.values()))
 
@@ -181,9 +177,8 @@ def context_bytes(ctx: Context) -> int:
 #: 10 GiB ceiling projected "1 worker x 0.58 GB + parent = ~4.4 GB" and was `OOMKilled`
 #: anyway. A projection wrong by 2.3x is not a safety margin.
 #:
-#: `deploy/benchmark.sh` reports `workerGiB` per row. Setting this from the winning row is
-#: how a campaign gets sized by measurement on the machine it runs on instead of by a
-#: constant measured somewhere else.
+#: Set it from a measured run to size a campaign for the machine it runs on instead of by
+#: a constant measured somewhere else.
 WORKER_BYTES_VAR = "DSL_ALPHA_WORKER_GIB"
 
 
@@ -415,8 +410,7 @@ class ParallelEvaluator:
                 raise WorkerLost(
                     "a scoring worker died — almost always the kernel OOM killer taking it, "
                     "since each worker holds its own copy of the panel. Lower the pool width "
-                    "or raise the memory limit; `deploy/benchmark.sh` reports the per-worker "
-                    "peak this machine actually needs."
+                    "or raise the memory limit."
                 ) from broken
         self.last_seconds = [seconds for _, _, seconds in results]
         return {text: fitness for text, fitness, _ in results}

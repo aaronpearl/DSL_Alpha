@@ -16,9 +16,8 @@ machine and the inputs. It says nothing about whether a result is believable.
 
 ## Database
 
-Migrations in `library/migrations/` are ordered and applied by the owner role with
-`python -m library migrate`. Research runs use a role that cannot change the schema. Never
-edit a migration that has been applied; add the next one.
+Migrations in `library/migrations/` are ordered and applied with `python -m library
+migrate`. Never edit a migration that has been applied; add the next one.
 
 The PostgreSQL tests empty their database. They must point at `dsl_alpha_test`.
 

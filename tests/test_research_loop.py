@@ -680,10 +680,8 @@ def test_cgroup_reader_returns_none_off_a_container():
 def test_the_two_pool_limits_share_one_formula(monkeypatch):
     """`default_processes` is the memory limit capped by cores, not a second formula.
 
-    Split apart so `deploy/benchmark.py` can reach the memory limit *without* the core cap:
-    a benchmark that deliberately probes past the core count is a legitimate measurement,
-    while probing past RAM is an `OOMKilled` on a machine billing by the hour. Two copies
-    of the arithmetic would drift, and the one that drifted would be the one nobody runs.
+    Two copies of the arithmetic would drift, and the one that drifted would be the one
+    nobody runs.
     """
     import search.parallel as parallel
 
@@ -747,7 +745,7 @@ def test_a_stop_request_is_a_flag_not_an_immediate_death():
 
     Measured on the real stack before this existed: `docker stop --time 120` returned in
     **0 seconds**, the container exited **143**, and no checkpoint was written. Both
-    `compose.yaml` and the runbook described a mechanism that did not exist.
+    documents described a mechanism that did not exist.
     """
     import os
     import signal
