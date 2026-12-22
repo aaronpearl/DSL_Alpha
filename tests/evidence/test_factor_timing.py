@@ -171,6 +171,25 @@ def test_a_factor_file_that_misses_the_segment_is_an_error_not_a_verdict(world):
         attributed(ctx, factors.iloc[:100])
 
 
+def test_a_formula_that_is_rarely_live_gets_a_named_rejection_not_a_crash(world):
+    """The file covers the segment; this one formula has a signal on too few of its days."""
+    ctx, factors = world
+    vix = pd.Series(20.0, index=DATES)
+    vix.iloc[600:625] = 40.0
+    rare = Context(panels=ctx.panels, market={"vix": vix}, sectors=ctx.sectors)
+    verdict, _ = validate(
+        parse("where(gt(vix, 30), volume, div(volume, sub(volume, volume)))"),
+        rare,
+        factors.iloc[: T - 40],
+        n_trials=1,
+        in_sample_ic=0.01,
+        gates=(gate_orientation, gate_attribution),
+    )
+    print(f"{verdict.rejected_by}: {verdict.notes}")
+    assert verdict.rejected_by == "too few sessions to attribute"
+    assert verdict.attribution.n_obs < 30
+
+
 def test_days_without_factor_data_are_counted(monkeypatch, tmp_path, world, caplog):
     ctx, factors = world
     # The published file ends before the prices do: 40 sessions short of the training end.

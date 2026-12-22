@@ -43,10 +43,9 @@ from backtesting.metrics import (
     sharpe,
 )
 from backtesting.returns import alpha_returns, forward_returns
-from data.factors import factors_on_realization
 from dsl import Context, Expr, evaluate_alpha
 
-from .attribution import attribute, require_factor_coverage
+from .attribution import attribute, segment_factors
 from .redundancy import PCAReport, effective_trials, screen_correlation
 from .resampling import permutation_test, walk_forward
 from .sensitivity import window_sensitivity
@@ -255,14 +254,11 @@ def gate_attribution(a: Assessment) -> str:
     if a.factors is None:
         return ""
     assert a.oriented is not None
-    a.verdict.attribution = attribute(
-        a.oriented,
-        factors_on_realization(a.factors, pd.DatetimeIndex(a.oriented.index), a.ctx.index),
-    )
-    fit = a.verdict.attribution
-    require_factor_coverage(
-        fit.n_obs, fit.n_obs + fit.n_missing_factors, a.thresholds.min_oos_dates
-    )
+    aligned, *_ = segment_factors(a.factors, a.ctx, a.thresholds.min_oos_dates)
+    a.verdict.attribution = attribute(a.oriented, aligned)
+    if not np.isfinite(a.verdict.attribution.alpha_tstat):
+        a.verdict.notes = f"{a.verdict.attribution.n_obs} sessions have a return and factors"
+        return "too few sessions to attribute"
     if a.verdict.attribution.explained_by_factors(a.thresholds.min_alpha_tstat):
         a.verdict.notes = f"dominant: {a.verdict.attribution.dominant_factor()}"
         return "explained by known factors"

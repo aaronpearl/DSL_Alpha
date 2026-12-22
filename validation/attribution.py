@@ -25,7 +25,9 @@ import numpy as np
 import pandas as pd
 
 from backtesting.metrics import TRADING_DAYS
-from data.factors import FactorError
+from backtesting.returns import EXECUTION_GAP
+from data.factors import FactorError, factors_on_realization
+from dsl import Context
 
 
 @dataclass(frozen=True)
@@ -54,13 +56,24 @@ class Attribution:
         return str(self.betas.abs().idxmax())
 
 
-def require_factor_coverage(covered: int, sessions: int, minimum: int) -> None:
-    """A segment the factor file does not reach is an error, not an unexplained alpha."""
+def segment_factors(
+    factors: pd.DataFrame, ctx: Context, minimum: int
+) -> tuple[pd.DataFrame, int, int]:
+    """Factor rows for the scored sessions of `ctx`, how many are missing, and of how many.
+
+    A file that lacks a column or does not reach the segment is an error, not an alpha the
+    factors explain. Only dates are read here, never a price.
+    """
+    aligned = factors_on_realization(factors, pd.DatetimeIndex(ctx.score_index), ctx.index)
+    # The last signals of a segment are paid after it ends, so no row is expected for them.
+    expected = aligned.iloc[: -(EXECUTION_GAP + 1)]
+    sessions, covered = len(expected), int(expected.notna().all(axis=1).sum())
     if covered < minimum and covered < sessions:
         raise FactorError(
             f"factor data covers {covered} of {sessions} sessions and {minimum} are needed; "
             "download it again with `python -m data.factors`"
         )
+    return aligned, sessions - covered, sessions
 
 
 def attribute(returns: pd.Series, factors: pd.DataFrame, nw_lags: int = 5) -> Attribution:

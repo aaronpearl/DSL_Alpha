@@ -36,10 +36,10 @@ import pandas as pd
 
 from backtesting.metrics import ic_summary, rank_ic, rank_ic_within_sector, sharpe
 from backtesting.returns import alpha_returns, forward_returns
-from data.factors import factors_on_realization, fetch_factors
+from data.factors import fetch_factors
 from dsl import Context, Expr, evaluate_alpha, parse
 from search.evolve import split_context
-from validation.attribution import require_factor_coverage
+from validation.attribution import segment_factors
 from validation.pipeline import DEFAULT_PERMUTATIONS, Thresholds, Verdict, build_library
 from validation.redundancy import PCAReport, effective_trials, pca_report
 
@@ -193,10 +193,18 @@ def validate_library(
         return pd.DataFrame()
 
     snapshot = record_snapshot(conn, full.panels, as_of)
+    # Before the claim and before the first candidate: a claim is spent once, and verdicts
+    # are committed one at a time. Injectable so the suite never reaches the network.
+    thresholds = thresholds or Thresholds()
+    factors = fetch_factors() if factors is None else factors
+    _, lost, sessions = segment_factors(factors, oos, thresholds.min_oos_dates)
+    if lost:
+        print(
+            f"no factor data for {lost} of {sessions} sessions; "
+            "they are left out of the attribution"
+        )
     if segment == "holdout":
         claim_holdout(conn, snapshot.snapshot_id, "library validation")
-    # Injectable so the suite can run without reaching Ken French's server.
-    factors = fetch_factors() if factors is None else factors
     n_trials = total_trials(conn)
 
     # Two population statistics, both measured on the segment being judged and both
@@ -205,18 +213,6 @@ def validate_library(
     sample: dict[str, pd.DataFrame] = {}
     sample_returns: list[pd.Series] = []
     daily_fwd = forward_returns(oos.panels["close"], 1)
-    thresholds = thresholds or Thresholds()
-
-    # Checked before the first candidate, because verdicts are committed one at a time.
-    earned = factors_on_realization(factors, oos.score_index, oos.index).notna().all(axis=1)
-    paid = daily_fwd.loc[oos.score_index].notna().any(axis=1)
-    covered, sessions = int((earned & paid).sum()), int(paid.sum())
-    require_factor_coverage(covered, sessions, thresholds.min_oos_dates)
-    if covered < sessions:
-        print(
-            f"no factor data for {sessions - covered} of {sessions} sessions; "
-            "they are left out of the attribution"
-        )
     bar = Progress(min(len(frame), PCA_SAMPLE), label="pca sample") if show_progress else None
     for position, row in enumerate(frame.head(PCA_SAMPLE).itertuples(), start=1):
         if bar:

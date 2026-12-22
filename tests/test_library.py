@@ -682,11 +682,12 @@ def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys)
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3)], trials=100)
     factors = _factor_frame(ctx.index)
 
-    def run(frame):
+    def run(frame, segment="validation"):
         validate_library(
             conn,
             ctx,
             pd.Timestamp("2024-01-02"),
+            segment=segment,
             factors=frame,
             permutations=5,
             show_progress=False,
@@ -696,7 +697,11 @@ def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys)
         run(factors.drop(columns="ST_Rev"))
     with pytest.raises(FactorError, match="covers 0 of"):
         run(factors.iloc[:900])
+    with pytest.raises(FactorError, match="ST_Rev"):
+        run(factors.drop(columns="ST_Rev"), segment="holdout")
     assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 0
+    claims = conn.execute("SELECT count(*) AS n FROM holdout_access").fetchone()["n"]
+    assert claims == 0, "a run that never started may not use up the one-time claim"
 
     # The segment ends 5 sessions before row 1200; 10 of its sessions lose their factors.
     run(factors.drop(index=ctx.index[1000:1010]))
