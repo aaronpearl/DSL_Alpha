@@ -79,7 +79,7 @@ def count_distinct(individuals: list[Individual], rho: float = DISTINCT_RHO) -> 
 #:
 #: **Both engines must be truncated to the same number or the comparison is a fiction.**
 #: `EvolutionResult.best` is the accumulated hall of fame and grows past `keep_best`, while
-#: `RandomSearchResult.best` is exactly `keep_best`. The first run of this bakeoff compared
+#: `RandomSearchResult.best` is at most `keep_best`. The first run of this bakeoff compared
 #: 206 genetic candidates against 60 random ones and reported the genetic algorithm finding
 #: "4.09x the distinct alphas per 1,000 trials" — most of which was 3.4x the candidates.
 TOP_N = 60
