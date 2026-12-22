@@ -11,9 +11,9 @@ finding something, or is it re-expressing a risk premium that has been documente
 thirty years? A signal that loads heavily on HML is a value tilt with extra steps, and
 paying for it as alpha means paying for beta.
 
-Six series are used — the five-factor model plus momentum. Momentum ships separately
-from French's five-factor file but matters most here, because a great deal of what a
-price-based DSL can express is some flavour of momentum or reversal.
+Seven series are used: the five-factor model, momentum, and short-term reversal. The last
+two ship separately from French's five-factor file but matter most here, because a great
+deal of what a price-based DSL can express is some flavour of momentum or reversal.
 
 Returns arrive as daily percentages and are converted to decimals on load.
 """
@@ -31,12 +31,13 @@ import requests
 BASE = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp"
 FIVE_FACTOR_URL = f"{BASE}/F-F_Research_Data_5_Factors_2x3_daily_CSV.zip"
 MOMENTUM_URL = f"{BASE}/F-F_Momentum_Factor_daily_CSV.zip"
+REVERSAL_URL = f"{BASE}/F-F_ST_Reversal_Factor_daily_CSV.zip"
 
 CACHE_DIR = Path(__file__).parent.parent / "data" / "cache"
 FACTOR_CACHE = CACHE_DIR / "ff_factors.parquet"
 
-#: Market, size, value, profitability, investment, momentum.
-FACTOR_COLUMNS = ("Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom")
+#: Market, size, value, profitability, investment, momentum, short-term reversal.
+FACTOR_COLUMNS = ("Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom", "ST_Rev")
 USER_AGENT = "DSL_Alpha research (aaronpearlman45@gmail.com)"
 
 
@@ -97,20 +98,43 @@ def fetch_factors(cache: Path = FACTOR_CACHE, refresh: bool = False) -> pd.DataF
     five = _parse(_download_csv(FIVE_FACTOR_URL))
     momentum = _parse(_download_csv(MOMENTUM_URL))
     momentum.columns = ["Mom"] + list(momentum.columns[1:])
+    reversal = _parse(_download_csv(REVERSAL_URL))
+    reversal.columns = ["ST_Rev"] + list(reversal.columns[1:])
 
-    factors = five.join(momentum[["Mom"]], how="left").sort_index()
+    factors = five.join([momentum[["Mom"]], reversal[["ST_Rev"]]], how="left").sort_index()
     cache.parent.mkdir(parents=True, exist_ok=True)
     factors.to_parquet(cache, compression="zstd")
     return factors
 
 
-def align_factors(
+def factors_on_realization(
     factors: pd.DataFrame,
-    index: pd.DatetimeIndex,
+    signal_index: pd.DatetimeIndex,
+    calendar: pd.DatetimeIndex,
+    exit_lag: int = 2,
     columns: Sequence[str] = FACTOR_COLUMNS,
 ) -> pd.DataFrame:
-    """Restrict factors to the panel's dates, keeping only those actually available."""
-    available = [c for c in columns if c in factors.columns]
-    if not available:
-        raise FactorError(f"none of {columns} present; got {list(factors.columns)}")
-    return factors.reindex(index)[available]
+    """Factor returns for the session in which each signal's one-day return is *earned*.
+
+    A signal dated t is traded at close t+1 and earns close t+1 -> t+2, so it must be
+    compared with the factor row dated t+2. The lookup goes through the full exchange
+    calendar, never through a frame that already had rows dropped.
+    """
+    missing = [c for c in columns if c not in factors.columns]
+    if missing:
+        raise FactorError(
+            f"factor file is missing {missing}; download it again with `python -m data.factors`"
+        )
+    position = calendar.get_indexer(signal_index)
+    if (position < 0).any():
+        raise FactorError("signal dates are not all on the exchange calendar")
+    target = position + exit_lag
+    known = target < len(calendar)
+    out = pd.DataFrame(float("nan"), index=signal_index, columns=list(columns))
+    out.loc[known] = factors.reindex(calendar[target[known]])[list(columns)].to_numpy()
+    return out
+
+
+if __name__ == "__main__":
+    fetched = fetch_factors(refresh=True)
+    print(f"{len(fetched)} days to {fetched.index[-1]:%Y-%m-%d}: {', '.join(fetched.columns)}")

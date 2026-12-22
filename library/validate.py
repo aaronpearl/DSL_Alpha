@@ -358,6 +358,9 @@ def main() -> None:
     print(f"accepted {len(passed)}\n")
     if not passed.empty:
         print(passed.drop(columns=["accepted", "rejected_by"]).to_string(index=False))
+    lost = report["factor_days_lost"].max()
+    if lost > 0:
+        print(f"up to {lost:.0f} sessions per alpha had no factor data and were not attributed\n")
     print("\nwhere the rest stopped:")
     print(report[~report.accepted].rejected_by.value_counts().to_string())
 

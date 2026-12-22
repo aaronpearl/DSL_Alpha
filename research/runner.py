@@ -476,21 +476,35 @@ def library_fingerprints(
     return prints
 
 
-def load_factor_matrix(index: pd.DatetimeIndex) -> np.ndarray | None:
-    """Fama-French factor returns aligned to the training dates, or None if unavailable.
+def load_factor_matrix(index: pd.DatetimeIndex, calendar: pd.DatetimeIndex) -> np.ndarray:
+    """Factor returns for the session each training signal is paid on.
+
+    `calendar` is the whole panel's session index: the last training signals are paid
+    after the training segment ends.
 
     Returned as a plain array rather than a frame because it is passed to every worker
     in the pool and then into the inner scoring loop, where a DataFrame lookup per
     candidate would be pure overhead.
     """
-    try:
-        from data.factors import align_factors, fetch_factors
+    from data.factors import factors_on_realization, fetch_factors
 
-        aligned = align_factors(fetch_factors(), index)
-    except Exception:  # noqa: BLE001 - an offline run is better than no run
-        return None
+    try:
+        aligned = factors_on_realization(fetch_factors(), index, calendar)
+    except Exception as exc:
+        raise FactorModeError(
+            f"factor-orthogonal scoring needs factor data: {exc}. "
+            "Fix the factor file, or pass --raw-ic to score without factors"
+        ) from exc
     values = aligned.to_numpy(dtype=float)
-    return values if np.isfinite(values).any() else None
+    missing = int((~np.isfinite(values).all(axis=1)).sum())
+    if missing == len(values):
+        raise FactorModeError("the factor file covers none of the training sessions")
+    if missing:
+        log.warning(
+            f"no factor data for {missing} of {len(values)} training sessions; "
+            "they are left out of every score"
+        )
+    return values
 
 
 def _factor_data_hash(factors: np.ndarray | None) -> str | None:
@@ -615,12 +629,7 @@ def run_loop(
     fitness_kwargs: dict[str, Any] = {}
     factors = None
     if config.factor_orthogonal:
-        factors = load_factor_matrix(train.index)
-        if factors is None:
-            raise FactorModeError(
-                "factor-orthogonal scoring requires cached FF5+MOM data; "
-                "refresh the factor cache or pass --raw-ic explicitly"
-            )
+        factors = load_factor_matrix(train.index, full.index)
         fitness_kwargs["factors"] = factors
         if verbose:
             log.info(f"scoring residual of {factors.shape[1]} risk factors")

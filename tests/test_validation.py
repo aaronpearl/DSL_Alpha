@@ -12,11 +12,10 @@ import pytest
 
 from backtesting.metrics import deflated_sharpe_ratio
 from backtesting.returns import forward_returns
-from data.factors import FactorError, _parse
+from data.factors import FACTOR_COLUMNS, FactorError, _parse, factors_on_realization
 from dsl import canonical, parse
 from validation import (
     Thresholds,
-    align_factors,
     alpha_returns,
     attribute,
     build_library,
@@ -35,8 +34,8 @@ def factors():
     """Synthetic daily factors with realistic magnitudes."""
     rng = np.random.default_rng(0)
     idx = pd.DatetimeIndex(list(pd.bdate_range("2018-01-01", periods=N)))
-    names = ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom"]
-    return pd.DataFrame(rng.normal(0.0002, 0.008, (N, len(names))), index=idx, columns=names)
+    draws = rng.normal(0.0002, 0.008, (N, len(FACTOR_COLUMNS)))
+    return pd.DataFrame(draws, index=idx, columns=FACTOR_COLUMNS)
 
 
 # --- parsing French's files --------------------------------------------------
@@ -64,16 +63,26 @@ def test_parse_rejects_a_file_with_no_daily_rows():
         _parse(["header only", ",A,B"])
 
 
-def test_align_factors_restricts_to_panel_dates(factors):
-    idx = factors.index[:100]
-    out = align_factors(factors, idx)
-    assert out.index.equals(idx)
-    assert list(out.columns) == ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom"]
+def test_a_signal_gets_the_factor_row_of_the_session_it_is_paid_on(factors):
+    calendar = pd.DatetimeIndex(factors.index)
+    out = factors_on_realization(factors, calendar[:100], calendar)
+    assert out.index.equals(calendar[:100])
+    np.testing.assert_array_equal(out.to_numpy(), factors.iloc[2:102].to_numpy())
+
+    last = factors_on_realization(factors, calendar[-3:], calendar)
+    assert last.notna().all(axis=1).tolist() == [True, False, False], "not paid yet"
 
 
-def test_align_factors_errors_when_nothing_matches(factors):
-    with pytest.raises(FactorError, match="none of"):
-        align_factors(factors, factors.index, columns=("NOPE",))
+def test_a_missing_factor_column_is_an_error(factors):
+    calendar = pd.DatetimeIndex(factors.index)
+    with pytest.raises(FactorError, match="missing.*NOPE"):
+        factors_on_realization(factors, calendar, calendar, columns=("HML", "NOPE"))
+
+
+def test_a_signal_date_off_the_calendar_is_an_error(factors):
+    calendar = pd.DatetimeIndex(factors.index)
+    with pytest.raises(FactorError, match="calendar"):
+        factors_on_realization(factors, calendar, calendar[1:])
 
 
 # --- attribution -------------------------------------------------------------
@@ -393,9 +402,9 @@ def _oos_setup(seed=11, n_dates=900):
     ctx = make_context(seed=seed, n_dates=n_dates)
     rng = np.random.default_rng(seed)
     factors = pd.DataFrame(
-        rng.normal(0, 0.008, (len(ctx.index), 3)),
+        rng.normal(0, 0.008, (len(ctx.index), len(FACTOR_COLUMNS))),
         index=ctx.index,
-        columns=["Mkt-RF", "SMB", "HML"],
+        columns=FACTOR_COLUMNS,
     )
     return ctx, factors
 

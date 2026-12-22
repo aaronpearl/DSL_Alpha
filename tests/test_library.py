@@ -609,11 +609,13 @@ def test_counts_survive_a_missing_table():
 
 def _factor_frame(index):
     """Synthetic factors, so validation never depends on a network fetch."""
+    from data.factors import FACTOR_COLUMNS
+
     rng = np.random.default_rng(3)
     return pd.DataFrame(
-        rng.normal(0, 0.008, (len(index), 3)),
+        rng.normal(0, 0.008, (len(index), len(FACTOR_COLUMNS))),
         index=index,
-        columns=["Mkt-RF", "SMB", "HML"],
+        columns=FACTOR_COLUMNS,
     )
 
 

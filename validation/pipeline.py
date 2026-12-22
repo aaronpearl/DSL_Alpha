@@ -137,6 +137,9 @@ class Verdict:
             "perm_p": self.permutation_p,
             "alpha_t": self.attribution.alpha_tstat if self.attribution else np.nan,
             "factor_r2": self.attribution.r_squared if self.attribution else np.nan,
+            "factor_days_lost": (
+                self.attribution.n_missing_factors if self.attribution else np.nan
+            ),
             "max_corr": self.redundancy.max_correlation if self.redundancy else np.nan,
             "monotonicity": self.monotonicity,
             "win_retention": self.sensitivity.retention if self.sensitivity else np.nan,

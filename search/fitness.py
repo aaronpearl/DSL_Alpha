@@ -9,7 +9,7 @@ that number.
 
 **The magnitude term.** By default `|ICIR|` — predictive power per unit of its own
 instability. When a factor matrix is supplied, which production always does, it is
-instead the per-period Sharpe ratio of the alpha's return stream *after* FF5+MOM are
+instead the per-period Sharpe ratio of the alpha's return stream *after* the known factors are
 regressed out, so the search is paid only for what the known premia do not already
 explain. These are different statistics on different objects and their scales differ by
 an order of magnitude, so `Fitness.scored_on` records which one produced `value`. Nothing
@@ -115,9 +115,11 @@ UNMEASURED_STABILITY = 0.5
 #: incomparable. Version 1 *subtracted* `turnover_penalty * churn` and
 #: `complexity_penalty * complexity`; version 2 multiplies by `(1 - discount * ...)`,
 #: scores the factor residual rather than the raw ICIR, and measures IC within sector.
+#: Version 3 joins factor returns on the session the return is earned and adds the
+#: short-term-reversal factor, so its residuals are different numbers from version 2's.
 #: Those parameters kept their names and their values across the change, so nothing in a
 #: stored config, checkpoint or CLI invocation marked which arithmetic produced a row.
-FITNESS_VERSION = 2
+FITNESS_VERSION = 3
 
 
 #: Cells sampled from a signal to fingerprint it. Enough to estimate a correlation,

@@ -459,28 +459,18 @@ def test_the_factor_matrix_actually_reaches_the_scorer():
     assert 'fitness_kwargs["factors"]' in source
 
 
-def test_factor_loader_reports_unavailable_data(monkeypatch):
-    import research.runner as runner
-
-    monkeypatch.setattr(
-        "data.factors.fetch_factors",
-        lambda *a, **k: (_ for _ in ()).throw(OSError("no network")),
-    )
-    assert (
-        runner.load_factor_matrix(pd.DatetimeIndex(pd.bdate_range("2020-01-01", periods=50)))
-        is None
-    )
-
-
 def test_factor_orthogonal_run_fails_closed_when_factors_are_missing(
     monkeypatch, tmp_path, dsl_context
 ):
     import research.runner as runner
 
     monkeypatch.setattr(runner, "load_context", lambda _: dsl_context)
-    monkeypatch.setattr(runner, "load_factor_matrix", lambda _: None)
+    monkeypatch.setattr(
+        "data.factors.fetch_factors",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("no network")),
+    )
     monkeypatch.setattr(runner, "connect", None, raising=False)
-    with pytest.raises(FactorModeError, match="--raw-ic"):
+    with pytest.raises(FactorModeError, match="no network.*--raw-ic"):
         runner.run_loop(
             LoopConfig(factor_orthogonal=True, persist_results=False),
             snapshot=tmp_path / "2026-01-01",
@@ -488,14 +478,14 @@ def test_factor_orthogonal_run_fails_closed_when_factors_are_missing(
         )
 
 
-def test_the_factor_matrix_lines_up_with_the_training_dates():
+def test_the_factor_matrix_has_one_row_per_training_date(monkeypatch):
+    from data.factors import FACTOR_COLUMNS
     from research.runner import load_factor_matrix
 
-    index = pd.DatetimeIndex(list(pd.bdate_range("2010-01-04", periods=500)))
-    matrix = load_factor_matrix(index)
-    if matrix is None:
-        pytest.skip("no cached factor returns available")
-    assert matrix.shape[0] == len(index)
+    calendar = pd.DatetimeIndex(list(pd.bdate_range("2010-01-04", periods=500)))
+    factors = pd.DataFrame(0.01, index=calendar, columns=FACTOR_COLUMNS)
+    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    assert load_factor_matrix(calendar[:300], calendar).shape == (300, len(FACTOR_COLUMNS))
 
 
 def test_the_cli_does_not_shadow_the_config_defaults():

@@ -215,10 +215,7 @@ def main(argv: list[str] | None = None) -> None:
     if not args.raw_ic:
         from research.runner import load_factor_matrix
 
-        factors = load_factor_matrix(train.index)
-        if factors is None:
-            parser.error("factor data unavailable; pass --raw-ic to score raw IC instead")
-        fitness_kwargs["factors"] = factors
+        fitness_kwargs["factors"] = load_factor_matrix(train.index, ctx.index)
 
     result = Bakeoff()
     for seed in range(args.seeds):

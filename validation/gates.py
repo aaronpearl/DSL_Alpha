@@ -43,7 +43,7 @@ from backtesting.metrics import (
     sharpe,
 )
 from backtesting.returns import alpha_returns, forward_returns
-from data.factors import align_factors
+from data.factors import factors_on_realization
 from dsl import Context, Expr, evaluate_alpha
 
 from .attribution import attribute
@@ -246,8 +246,10 @@ def gate_attribution(a: Assessment) -> str:
     if a.factors is None:
         return ""
     assert a.oriented is not None
-    oriented_index = pd.DatetimeIndex(a.oriented.index)
-    a.verdict.attribution = attribute(a.oriented, align_factors(a.factors, oriented_index))
+    a.verdict.attribution = attribute(
+        a.oriented,
+        factors_on_realization(a.factors, pd.DatetimeIndex(a.oriented.index), a.ctx.index),
+    )
     if a.verdict.attribution.explained_by_factors(a.thresholds.min_alpha_tstat):
         a.verdict.notes = f"dominant: {a.verdict.attribution.dominant_factor()}"
         return "explained by known factors"

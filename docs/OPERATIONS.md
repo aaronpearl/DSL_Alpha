@@ -12,7 +12,8 @@ machine and the inputs. It says nothing about whether a result is believable.
 1. `python -m data.universe`, then read the diff of `data/reference/` before committing it.
 2. `python -m data.ingest`
 3. `python -m data.release` builds a new snapshot. It never changes an old one.
-4. `python -m research doctor`
+4. `python -m data.factors` downloads Ken French's daily factor files again.
+5. `python -m research doctor`
 
 ## Database
 

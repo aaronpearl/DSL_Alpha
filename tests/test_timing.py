@@ -208,12 +208,14 @@ def _validation_setup():
     import pandas as pd
     from conftest import make_context
 
+    from data.factors import FACTOR_COLUMNS
+
     ctx = make_context(seed=11, n_dates=900)
     rng = np.random.default_rng(11)
     factors = pd.DataFrame(
-        rng.normal(0, 0.008, (len(ctx.index), 3)),
+        rng.normal(0, 0.008, (len(ctx.index), len(FACTOR_COLUMNS))),
         index=ctx.index,
-        columns=["Mkt-RF", "SMB", "HML"],
+        columns=FACTOR_COLUMNS,
     )
     return ctx, factors
 
