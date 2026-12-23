@@ -42,7 +42,6 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--snapshot", type=Path, default=None, help="defaults to the latest")
     parser.add_argument("--horizon", type=int, default=5)
-    parser.add_argument("--train-fraction", type=float, default=TRAIN_FRACTION)
     parser.add_argument("--iterations", type=int, default=300, help="formulas to draw")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
@@ -52,7 +51,7 @@ def main(argv: list[str] | None = None) -> None:
     from data.panels_io import latest_snapshot, load_context
 
     path = args.snapshot or latest_snapshot()
-    train, *_ = split_context(load_context(path), args.train_fraction, purge=args.horizon)
+    train, _ = split_context(load_context(path), TRAIN_FRACTION, purge=args.horizon)
     scores = random_scores(train, args.horizon, args.iterations, args.seed)
 
     print(f"snapshot {path.name}, training segment, {len(train.index)} sessions")

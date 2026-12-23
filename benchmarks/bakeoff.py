@@ -185,7 +185,6 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seeds", type=int, default=3, help="independent repetitions")
     parser.add_argument("--population", type=int, default=60, help="GA population size")
     parser.add_argument("--horizon", type=int, default=5)
-    parser.add_argument("--train-fraction", type=float, default=TRAIN_FRACTION)
     parser.add_argument("--snapshot", type=Path, default=None, help="defaults to the latest")
     parser.add_argument("--output", type=Path, default=None, help="write the rows as JSON")
     parser.add_argument(
@@ -205,7 +204,7 @@ def main(argv: list[str] | None = None) -> None:
     from search import split_context
 
     ctx = load_context(args.snapshot or latest_snapshot())
-    train, *_ = split_context(ctx, args.train_fraction, purge=args.horizon)
+    train, _ = split_context(ctx, TRAIN_FRACTION, purge=args.horizon)
     scoring = campaign_scoring(train, args.horizon, factor_orthogonal=not args.raw_ic)
 
     result = Bakeoff()

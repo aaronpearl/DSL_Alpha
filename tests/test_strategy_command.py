@@ -18,6 +18,9 @@ from dsl import evaluate_alpha, parse
 from research import strategy
 from search import split_context
 
+#: Before any session these panels are judged on.
+EARLY = pd.Timestamp("2004-01-01").date()
+
 
 class FakeConn:
     """Just enough of a connection for `accepted_alphas` to be stubbed around."""
@@ -38,6 +41,7 @@ def stubbed(monkeypatch):
             "alpha_hash": [f"{i:012x}" for i in range(len(ALPHAS))],
             "expression": ALPHAS,
             "orientation": [1.0, -1.0, 1.0, 1.0],
+            "judged_through": EARLY,
         }
     )
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
@@ -45,13 +49,17 @@ def stubbed(monkeypatch):
     return FakeConn()
 
 
-def validation_of(full):
+def admission_of(full):
     return split_context(full, purge=5)[1]
+
+
+def signals_of(conn, ctx, limit=10):
+    return strategy.build_signals(conn, ctx, limit, first_judged=ctx.index[-1])
 
 
 @pytest.fixture(scope="module")
 def long_history():
-    """Long enough that the validation segment holds the first training window and more."""
+    """Long enough that the days left to judge clear the 250 that Tier 2 asks for."""
     return make_context(seed=4, n_dates=4200)
 
 
@@ -91,9 +99,9 @@ def test_the_chain_reaches_a_tier_two_verdict(stubbed, long_history):
 def test_every_configuration_is_judged_on_the_same_out_of_sample_days(stubbed, long_history):
     _, evidence = strategy.assess(stubbed, long_history, horizon=5)
     returns, fits = evidence["net_returns"], evidence["fits"]
-    scored = validation_of(long_history).score_index
-    assert returns.index[0] == fits["first_prediction"].iloc[0] == scored[504]
-    assert returns.index[-1] == scored[-1]
+    judged = split_context(long_history, purge=5)[2].score_index
+    assert returns.index[0] == fits["first_prediction"].iloc[0] == judged[0]
+    assert returns.index[-1] == judged[-1] == long_history.index[-1]
     # Only the last signals of the segment, which are paid after it, have no return.
     assert returns.iloc[:-2].notna().all().all()
     assert returns.iloc[-2:].isna().all().all()
@@ -103,9 +111,37 @@ def test_every_configuration_is_judged_on_the_same_out_of_sample_days(stubbed, l
     )
 
 
+def test_an_alpha_let_in_on_a_judged_day_is_left_out_by_name(stubbed, monkeypatch, capsys):
+    """Also one whose verdict does not say which days it read: old rows do not."""
+    full = make_context(seed=4, n_dates=1400)
+    judged = split_context(full, purge=5)[2].score_index
+    rows = pd.DataFrame(
+        {
+            "alpha_hash": ["before", "sameday", "after", "unknown"],
+            "expression": ALPHAS,
+            "orientation": 1.0,
+            "judged_through": [d.date() for d in full.index[full.index < judged[0]][-1:]]
+            + [judged[0].date(), judged[-1].date(), None],
+        }
+    )
+    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    signals = strategy.build_signals(stubbed, full, 10, first_judged=judged[0])
+    assert list(signals) == ["before"]
+    said = capsys.readouterr().out
+    assert "leaving out 3" in said and "after, sameday, unknown" in said
+    with pytest.raises(ValueError, match="only 1 accepted alpha"):
+        strategy.assess(stubbed, full)
+
+
+def test_an_empty_library_says_what_to_run(stubbed, monkeypatch):
+    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: pd.DataFrame())
+    with pytest.raises(ValueError, match="only 0 accepted.*library validate"):
+        strategy.assess(stubbed, make_context(seed=4, n_dates=1400))
+
+
 def test_an_alpha_is_traded_in_its_stored_direction(stubbed):
-    ctx = validation_of(make_context(seed=4, n_dates=800))
-    signals = strategy.build_signals(stubbed, ctx, limit=10)
+    ctx = admission_of(make_context(seed=4, n_dates=800))
+    signals = signals_of(stubbed, ctx)
     raw = evaluate_alpha(parse(ALPHAS[1]), ctx)
     pd.testing.assert_frame_equal(signals[f"{1:012x}"], -raw)
 
@@ -113,12 +149,17 @@ def test_an_alpha_is_traded_in_its_stored_direction(stubbed):
 @pytest.mark.parametrize("direction", [None, float("nan"), 0.0])
 def test_an_alpha_without_a_stored_direction_is_an_error(stubbed, monkeypatch, direction):
     rows = pd.DataFrame(
-        {"alpha_hash": ["abc"], "expression": [ALPHAS[0]], "orientation": [direction]}
+        {
+            "alpha_hash": ["abc"],
+            "expression": [ALPHAS[0]],
+            "orientation": [direction],
+            "judged_through": EARLY,
+        }
     )
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
-    ctx = validation_of(make_context(seed=4, n_dates=800))
+    ctx = admission_of(make_context(seed=4, n_dates=800))
     with pytest.raises(ValueError, match="abc has no stored direction"):
-        strategy.build_signals(stubbed, ctx, limit=10)
+        signals_of(stubbed, ctx)
 
 
 def test_the_latest_verdict_decides_the_direction(stubbed, monkeypatch):
@@ -128,11 +169,12 @@ def test_the_latest_verdict_decides_the_direction(stubbed, monkeypatch):
             "alpha_hash": ["abc", "abc"],
             "expression": [ALPHAS[0], ALPHAS[0]],
             "orientation": [-1.0, 1.0],
+            "judged_through": EARLY,
         }
     )
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
-    ctx = validation_of(make_context(seed=4, n_dates=800))
-    signals = strategy.build_signals(stubbed, ctx, limit=10)
+    ctx = admission_of(make_context(seed=4, n_dates=800))
+    signals = signals_of(stubbed, ctx)
     pd.testing.assert_frame_equal(signals["abc"], -evaluate_alpha(parse(ALPHAS[0]), ctx))
 
 
@@ -142,25 +184,33 @@ def test_an_alpha_judged_twice_takes_one_place_in_the_limit(stubbed, monkeypatch
             "alpha_hash": ["abc", "abc", "def"],
             "expression": [ALPHAS[0], ALPHAS[0], ALPHAS[1]],
             "orientation": [1.0, 1.0, 1.0],
+            "judged_through": EARLY,
         }
     )
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
-    ctx = validation_of(make_context(seed=4, n_dates=800))
-    assert list(strategy.build_signals(stubbed, ctx, limit=2)) == ["abc", "def"]
+    ctx = admission_of(make_context(seed=4, n_dates=800))
+    assert list(signals_of(stubbed, ctx, limit=2)) == ["abc", "def"]
 
 
 def test_a_thin_pool_is_refused_rather_than_answered(stubbed, monkeypatch):
     """Tier 2 asks about a pool. Below a pool it would answer the Tier 1 question."""
-    one = pd.DataFrame({"alpha_hash": ["abc"], "expression": [ALPHAS[0]], "orientation": [1.0]})
+    one = pd.DataFrame(
+        {
+            "alpha_hash": ["abc"],
+            "expression": [ALPHAS[0]],
+            "orientation": [1.0],
+            "judged_through": EARLY,
+        }
+    )
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: one)
     full = make_context(seed=4, n_dates=1400)
     with pytest.raises(ValueError, match="judges a pool"):
         strategy.assess(stubbed, full)
 
 
-def test_signals_cover_every_validation_session(stubbed):
-    validation = validation_of(make_context(seed=4, n_dates=1400))
-    signals = strategy.build_signals(stubbed, validation, limit=10)
+def test_signals_cover_every_scored_session(stubbed):
+    validation = admission_of(make_context(seed=4, n_dates=1400))
+    signals = signals_of(stubbed, validation)
     assert signals, "no signals evaluated"
     for signal in signals.values():
         scored = signal.iloc[validation.warmup :]
@@ -174,18 +224,19 @@ def test_a_broken_stored_expression_does_not_stop_the_run(stubbed, monkeypatch, 
             "alpha_hash": ["good1", "broken", "good2", "good3"],
             "expression": [ALPHAS[0], "ts_mean(close", ALPHAS[1], ALPHAS[2]],
             "orientation": 1.0,
+            "judged_through": EARLY,
         }
     )
     monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
-    ctx = validation_of(make_context(seed=4, n_dates=800))
-    signals = strategy.build_signals(stubbed, ctx, limit=10)
+    ctx = admission_of(make_context(seed=4, n_dates=800))
+    signals = signals_of(stubbed, ctx)
     assert len(signals) == 3
     assert "skipping" in capsys.readouterr().out
 
 
 def test_the_signals_are_evaluated_not_fabricated(stubbed):
     """Guards against the chain 'working' on placeholder data."""
-    ctx = validation_of(make_context(seed=4, n_dates=800))
-    signals = strategy.build_signals(stubbed, ctx, limit=10)
+    ctx = admission_of(make_context(seed=4, n_dates=800))
+    signals = signals_of(stubbed, ctx)
     expected = evaluate_alpha(parse(ALPHAS[0]), ctx)
     pd.testing.assert_frame_equal(signals[f"{0:012x}"[:12]], expected)

@@ -5,19 +5,16 @@ construction, differing only in a window or a price field. A library full of the
 larger than it is, seeds the next search back into the same corner, and hands the
 ensemble collinearity to overfit.
 
-Pruning keeps the better of any correlated pair. "Better" is the out-of-sample verdict
-where one exists and search fitness otherwise, so a validated alpha is never displaced
-by an unvalidated one that merely scored well in-sample. That ordering only does its job
-once `python -m library validate` has run: with no verdicts every alpha ties at zero and
-the tie is broken by in-sample fitness, which is the quantity most inflated by the search
-that selected it. Validate first, then prune.
+Pruning keeps the better of any correlated pair, and "better" is the training score. A
+verdict does not count, and neither does any later price: the next search starts from what
+pruning keeps, and it would then be admitted on the days that chose where it started.
 
 **Superseded alphas are marked, not deleted.** The deflated Sharpe ratio needs to know
 how many candidates were examined — that is the whole basis of the multiple-testing
 correction. Deleting the losers of each comparison would shrink the recorded trial count
 and make every surviving alpha look more significant than it is, which is precisely the
 error the correction exists to prevent. Marking removes them from seeding, listing and
-the ensemble while keeping the count honest.
+validation while keeping the count honest. An alpha already accepted stays accepted.
 """
 
 from __future__ import annotations
@@ -30,9 +27,10 @@ import pandas as pd
 
 from backtesting.metrics import alpha_correlation
 from dsl import Context, evaluate_alpha, parse
+from search.evolve import split_context
 
 from .progress import Progress
-from .store import Connection
+from .store import Connection, best_in_training
 
 #: Above this absolute rank correlation, two alphas are the same idea.
 DEFAULT_THRESHOLD = 0.8
@@ -61,30 +59,6 @@ def ensure_column(conn: Connection) -> None:
     conn.commit()
 
 
-def candidates(conn: Connection, limit: int = 500) -> pd.DataFrame:
-    """Live alphas, best first. Already-superseded ones are not reconsidered."""
-    return pd.DataFrame(
-        conn.execute(
-            """
-            SELECT a.alpha_hash, a.expression,
-                   coalesce(max(v.oos_icir), 0) AS oos_icir,
-                   bool_or(coalesce(v.accepted, false)) AS accepted,
-                   max(coalesce(r.fitness, -1e9)) AS fitness
-            FROM alpha a
-            LEFT JOIN verdict v USING (alpha_hash)
-            LEFT JOIN search_result r USING (alpha_hash)
-            WHERE a.superseded_by IS NULL
-            GROUP BY a.alpha_hash, a.expression
-            ORDER BY bool_or(coalesce(v.accepted, false)) DESC,
-                     abs(coalesce(max(v.oos_icir), 0)) DESC,
-                     max(coalesce(r.fitness, -1e9)) DESC
-            LIMIT %s
-            """,
-            (limit,),
-        ).fetchall()
-    )
-
-
 def prune_correlated(
     conn: Connection,
     ctx: Context,
@@ -100,13 +74,14 @@ def prune_correlated(
     the sign flipped, which the search treats as equivalent and so must this.
     """
     ensure_column(conn)
-    frame = candidates(conn, limit)
+    searched, admission, _ = split_context(ctx)
+    frame = best_in_training(conn, admission.score_index[0], limit)
     if frame.empty:
         return PruneReport(pairs=pd.DataFrame())
 
     kept: list[tuple[str, pd.DataFrame]] = []
     superseded: list[dict[str, Any]] = []
-    # Each candidate is evaluated against the whole panel and compared with everything
+    # Each candidate is evaluated on every search day and compared with everything
     # kept so far, so this is slow enough to be worth reporting on.
     bar = Progress(len(frame), label="pruning") if show_progress else None
 
@@ -115,7 +90,7 @@ def prune_correlated(
             bar.update(position, f"kept {len(kept)}, superseded {len(superseded)}")
         try:
             expression = str(row.expression)
-            signal = evaluate_alpha(parse(expression), ctx)
+            signal = evaluate_alpha(parse(expression), searched)
         except Exception:  # noqa: BLE001 - an unevaluable alpha is left alone
             continue
 

@@ -130,7 +130,7 @@ def one_alpha(conn: Connection, prefix: str) -> dict[str, Any]:
         "verdicts": pd.DataFrame(
             conn.execute(
                 "SELECT accepted, rejected_by, oos_icir, ic_tstat, p_value, ic_intervals, "
-                "decision_p, p_bar, judged_with, "
+                "decision_p, p_bar, judged_with, judged_through, "
                 "strict_discovery, alpha_tstat, attributed_sessions, factor_days_lost, "
                 "max_correlation, monotonicity, window_retention, walk_forward_agreement "
                 "FROM verdict WHERE alpha_hash = %s",

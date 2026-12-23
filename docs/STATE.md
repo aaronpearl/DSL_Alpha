@@ -3,7 +3,7 @@
 Overwrite this file. Never append to it. Change it only when a decision, a blocker or the
 next step changes.
 
-**Phase** - 0, installing the new workflow. No searches, no campaigns, no strategy claims.
+**Phase** - 1, repairing the tests. No searches, no campaigns, no strategy claims.
 
 **What we know**
 - No strategy is validated. Every verdict recorded before the tag `pre-overhaul` is void in
@@ -16,7 +16,7 @@ next step changes.
   scored on different quantities. Neither has earned a claim.
 - The reserved segment was looked at in the past. It can never support a final claim.
 
-**Next** - the first ready task in `tasks.json`.
+**Next** - gate A, which the owner starts. Until then, the first ready task in `tasks.json`.
 
 **Blocked** - everything in Phase 4, until gates A and B pass.
 

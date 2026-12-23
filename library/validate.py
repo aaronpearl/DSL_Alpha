@@ -1,9 +1,12 @@
-"""Judging the stored library on the validation segment, which the search never loads.
+"""Judging the stored library on the admission days, which the search never loads.
+
+The days after them are not read here. `research strategy` judges the combined book there,
+and an alpha chosen on those days would arrive with its luck already counted.
 
 The search is deliberately permissive: it optimises in-sample fitness on the training
 segment and writes whatever it finds. Nothing it stores has been tested.
 
-Every alpha ever judged on the segment belongs to one set, because how many were tried
+Every alpha ever judged on these days belongs to one set, because how many were tried
 decides how surprising the best of them is. A run therefore counts the alphas of earlier
 runs too, and judging a few of them again is no easier. An alpha that a later run leaves
 out keeps the verdict, and the bar, it had. So the promise about luck holds for one run,
@@ -35,6 +38,7 @@ from .progress import Progress, _duration
 from .store import (
     CANNOT_BE_READ,
     Connection,
+    best_in_training,
     connect,
     judged_before,
     record_evaluation,
@@ -50,35 +54,29 @@ from .store import (
 PCA_SAMPLE = 80
 
 
-def candidates(conn: Connection, limit: int) -> pd.DataFrame:
+def candidates(conn: Connection, limit: int, first_admitted: pd.Timestamp) -> pd.DataFrame:
     """Live alphas, strongest first by the only evidence available before validation.
 
-    `in_sample_ic` gives the direction, which has to come from data the search already saw.
-    It is signed, so it is taken from the same run as the fitness: an average over runs
-    that disagree about the sign is a direction nobody measured.
+    Only searches that ended before `first_admitted` count. An alpha that no such search
+    found was fitted on the days that would admit it, and is left out by name.
     """
-    return pd.DataFrame(
-        conn.execute(
-            """
-            WITH ranked AS (
-                SELECT a.alpha_hash, a.expression, r.fitness,
-                       r.ic_mean AS in_sample_ic,
-                       row_number() OVER (
-                           PARTITION BY a.alpha_hash
-                           ORDER BY r.fitness DESC NULLS LAST, r.run_id DESC
-                       ) AS rank
-                FROM alpha a JOIN search_result r USING (alpha_hash)
-                WHERE a.superseded_by IS NULL
-            )
-            SELECT alpha_hash, expression, fitness, in_sample_ic
-            FROM ranked
-            WHERE rank = 1
-            ORDER BY fitness DESC NULLS LAST, alpha_hash
-            LIMIT %s
-            """,
-            (limit,),
-        ).fetchall()
-    )
+    late = conn.execute(
+        """
+        SELECT a.expression
+        FROM alpha a JOIN search_result r USING (alpha_hash) JOIN search_run s USING (run_id)
+        WHERE a.superseded_by IS NULL
+        GROUP BY a.alpha_hash, a.expression
+        HAVING min(s.train_end) >= %s
+        ORDER BY a.expression
+        """,
+        (first_admitted.date(),),
+    ).fetchall()
+    if late:
+        print(
+            f"leaving out {len(late)} found only by searches that read days from "
+            f"{first_admitted:%Y-%m-%d} on: " + "; ".join(row["expression"] for row in late)
+        )
+    return best_in_training(conn, first_admitted, limit)
 
 
 def total_trials(conn: Connection) -> int:
@@ -163,9 +161,9 @@ def validate_library(
     """
     require_current_schema(conn)
     require_unexposed(conn, full.index)
-    train, oos = split_context(full, purge=horizon)
+    train, oos, judgement = split_context(full, purge=horizon)
 
-    frame = candidates(conn, limit)
+    frame = candidates(conn, limit, oos.score_index[0])
     if frame.empty:
         return pd.DataFrame()
 
@@ -232,7 +230,8 @@ def validate_library(
             f"{len(unreadable)} stored formula{'s' if plural else ''} cannot be read and "
             f"count{'' if plural else 's'} as tried: " + "; ".join(v.expression for v in unreadable)
         )
-    earlier = judged_before(conn, snapshot, but=[str(value) for value in frame.alpha_hash])
+    offered = [str(value) for value in frame.alpha_hash]
+    earlier = judged_before(conn, snapshot, offered, judgement.score_index[0])
     if earlier:
         print(f"{len(earlier)} other alphas were judged on these days before and count as tried")
     earlier += [v.decision_p for v in unreadable]
@@ -247,8 +246,9 @@ def validate_library(
         # than only in aggregate.
         for name, ctx in (("train", train), ("validation", oos)):
             metrics = _metrics(parsed[len(rows)], ctx, horizon)
+            days = ctx.score_index
             record_evaluation(
-                conn, row.alpha_hash, snapshot, name, horizon, ctx.index, metrics, commit=False
+                conn, row.alpha_hash, snapshot, name, horizon, days, metrics, commit=False
             )
         rows.append({"expression": row.expression, **verdict.row()})
 
@@ -301,7 +301,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(
         prog="python -m library validate",
-        description="Judge stored alphas on the validation segment, as one set with earlier runs.",
+        description="Judge stored alphas on the admission days, as one set with earlier runs.",
     )
     parser.add_argument("--limit", type=int, default=300, help="how many alphas to validate")
     parser.add_argument("--horizon", type=int, default=5)
@@ -331,7 +331,7 @@ def main() -> None:
     pd.set_option("display.max_colwidth", 46)
     pd.set_option("display.float_format", lambda v: f"{v:+.4f}")
     passed = report[report.accepted]
-    print(f"\nvalidated {len(report)} alphas on the validation segment")
+    print(f"\nvalidated {len(report)} alphas on the admission days")
     print(
         f"accepted {len(passed)}; on average at most a tenth of those let in are luck. "
         f"{int(passed.strict.sum())} also pass the stricter rule\n"

@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 from conftest import TEST_DSN
 
-from dsl import canonical, expr_hash, parse
+from dsl import Context, canonical, expr_hash, parse
 from library import LibraryError, panel_fingerprint
 from library.store import _f, _i, _redact_dsn
 from validation.pipeline import Verdict
@@ -419,18 +419,19 @@ def _corr_context(seed=0, n_dates=260):
     return make_context(seed=seed, n_dates=n_dates)
 
 
+TWINS = [("cs_rank(ts_mean(close, 20))", 0.3), ("cs_rank(ts_mean(close, 21))", 0.2)]
+
+
 def test_pruning_supersedes_the_weaker_of_a_correlated_pair(conn):
     """A converging search produces families; the library should keep one of each."""
-    from library import record_alpha
     from library.prune import ensure_column, prune_correlated
 
     ctx = _corr_context()
     ensure_column(conn)
     # Two windows of the same idea: highly correlated. Plus one unrelated alpha.
-    strong = record_alpha(conn, parse("cs_rank(ts_mean(close, 20))"))
-    twin = record_alpha(conn, parse("cs_rank(ts_mean(close, 21))"))
-    other = record_alpha(conn, parse("cs_rank(ts_returns(volume, 5))"))
-    conn.commit()
+    unrelated = "cs_rank(ts_returns(volume, 5))"
+    _record_run(conn, ctx, [*TWINS, (unrelated, 0.1)], trials=9)
+    strong, twin, other = (expr_hash(parse(text)) for text in (*dict(TWINS), unrelated))
 
     report = prune_correlated(conn, ctx, threshold=0.8)
     assert report.superseded >= 1, "near-duplicate windows should collapse"
@@ -447,14 +448,11 @@ def test_pruning_supersedes_the_weaker_of_a_correlated_pair(conn):
 
 def test_pruning_is_reversible_because_it_marks_rather_than_deletes(conn):
     """Deleting the losers would shrink the trial count and inflate every survivor."""
-    from library import record_alpha
     from library.prune import ensure_column, prune_correlated
 
     ctx = _corr_context()
     ensure_column(conn)
-    record_alpha(conn, parse("cs_rank(ts_mean(close, 20))"))
-    record_alpha(conn, parse("cs_rank(ts_mean(close, 21))"))
-    conn.commit()
+    _record_run(conn, ctx, TWINS, trials=9)
 
     before = conn.execute("SELECT count(*) AS n FROM alpha").fetchone()["n"]
     prune_correlated(conn, ctx, threshold=0.8)
@@ -463,14 +461,11 @@ def test_pruning_is_reversible_because_it_marks_rather_than_deletes(conn):
 
 
 def test_dry_run_changes_nothing(conn):
-    from library import record_alpha
     from library.prune import ensure_column, prune_correlated
 
     ctx = _corr_context()
     ensure_column(conn)
-    record_alpha(conn, parse("cs_rank(ts_mean(close, 20))"))
-    record_alpha(conn, parse("cs_rank(ts_mean(close, 21))"))
-    conn.commit()
+    _record_run(conn, ctx, TWINS, trials=9)
 
     report = prune_correlated(conn, ctx, threshold=0.8, apply=False)
     marked = conn.execute(
@@ -566,9 +561,10 @@ def _factor_frame(index):
     )
 
 
-def _record_run(conn, ctx, scored, trials, ic_mean=0.01):
+def _record_run(conn, ctx, scored, trials, ic_mean=0.01, trained_on=None):
     """Store a search run and its results the way the runner does."""
     from library import record_search_run, record_snapshot
+    from search import split_context
     from search.evolve import EvolutionResult, Individual
     from search.fitness import FITNESS_VERSION, Fitness
 
@@ -583,7 +579,7 @@ def _record_run(conn, ctx, scored, trials, ic_mean=0.01):
         conn,
         snapshot,
         result,
-        ctx.index,
+        split_context(ctx, purge=5)[0].index if trained_on is None else trained_on,
         seed=0,
         generations=1,
         population=len(scored),
@@ -671,15 +667,15 @@ def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
     from search import split_context
     from validation import build_library
 
-    ctx = _corr_context(n_dates=1500)
+    ctx = _corr_context(n_dates=3000)
     formulas = ["ts_mean(close, 20)", "ts_returns(close, 5)", "ts_slope(volume, 10)"]
     scored = [(text, 0.3 - 0.1 * i) for i, text in enumerate(formulas)]
     _record_run(conn, ctx, scored, trials=500, ic_mean=0.01)
-    # Ten sessions of the segment have no factor row.
-    factors = _factor_frame(ctx.index).drop(index=ctx.index[1200:1210])
+    # Ten of the admission days have no factor row.
+    factors = _factor_frame(ctx.index).drop(index=ctx.index[2400:2410])
     validate_library(conn, ctx, pd.Timestamp("2024-01-02"), factors=factors, show_progress=False)
 
-    _, oos = split_context(ctx, purge=5)
+    _, oos, _ = split_context(ctx, purge=5)
     expected = build_library(
         [parse(text) for text in formulas], oos, factors, n_trials=1, in_sample_ic=[0.01] * 3
     ).verdicts
@@ -701,6 +697,52 @@ def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
         if verdict.attribution:
             assert row["attributed_sessions"] == verdict.attribution.n_obs > 300
             assert row["factor_days_lost"] == verdict.attribution.n_missing_factors == 10
+
+
+def test_nothing_after_the_admission_days_reaches_a_verdict(conn):
+    """Those days judge the book, so they may not help to choose what goes into it."""
+    from library.validate import validate_library
+    from search import split_context
+
+    ctx = _corr_context(n_dates=3000)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3), ("ts_returns(close, 5)", 0.2)], trials=9)
+    train, admission, judgement = split_context(ctx, purge=5)
+    changed = {name: panel.copy() for name, panel in ctx.panels.items()}
+    for panel in changed.values():
+        panel.iloc[judgement.warmup :] *= 7.0
+    reports = [
+        validate_library(
+            conn,
+            Context(panels=panels, market=ctx.market, sectors=ctx.sectors),
+            pd.Timestamp(as_of),
+            factors=_factor_frame(ctx.index),
+            show_progress=False,
+        )
+        for panels, as_of in ((ctx.panels, "2024-01-02"), (changed, "2024-01-03"))
+    ]
+    pd.testing.assert_frame_equal(*reports)
+    assert np.isfinite(reports[0].ic_t).all()
+
+    read = conn.execute("SELECT DISTINCT judged_through FROM verdict").fetchall()
+    assert [row["judged_through"] for row in read] == [admission.index[-1].date()]
+    dates = conn.execute("SELECT DISTINCT segment, start_date, end_date FROM evaluation").fetchall()
+    assert {row["segment"]: (row["start_date"], row["end_date"]) for row in dates} == {
+        "train": (train.index[0].date(), train.index[-1].date()),
+        "validation": (admission.score_index[0].date(), admission.index[-1].date()),
+    }
+
+
+def test_judging_again_replaces_the_dates_with_the_scores(conn, judge_top):
+    """The days that decide can move. A new score may not keep the days of the old one."""
+    judge_top(limit=1)
+    kept = "SELECT v.judged_through, e.start_date, e.end_date FROM verdict v JOIN evaluation e "
+    kept += "USING (alpha_hash) WHERE e.segment = 'validation'"
+    first = conn.execute(kept).fetchall()
+    conn.execute("UPDATE verdict SET judged_through = NULL")
+    conn.execute("UPDATE evaluation SET start_date = '1999-01-04', end_date = '1999-01-05'")
+    judge_top(limit=1)
+    assert conn.execute(kept).fetchall() == first
+    assert first[0]["judged_through"] == first[0]["end_date"]
 
 
 def _verdicts(conn):
@@ -725,12 +767,13 @@ def judge_top(conn, monkeypatch):
     _record_run(conn, ctx, [(text, 0.5 - i / 100) for i, text in enumerate(formulas)], trials=500)
     p_values = dict(zip(formulas, [0.03, *np.linspace(0.2, 0.9, 19)], strict=True))
 
-    def measured(expr, *args, **kwargs):
+    def measured(expr, ctx, factors, n_trials, in_sample_ic, **kwargs):
         text = canonical(expr)
         return Verdict(
             expression=text,
             alpha_hash=expr_hash(expr),
-            significance=Significance(tstat=2.2, p_value=p_values[text]),
+            orientation=float(np.sign(in_sample_ic)),
+            significance=Significance(tstat=2.2, p_value=p_values.get(text, 0.9)),
             attribution=Attribution(0.001, 0.25, alpha_tstat=5.0, r_squared=0.0, n_obs=900),
         )
 
@@ -783,6 +826,169 @@ def test_verdicts_from_before_the_p_value_was_stored_count_as_tried(conn, judge_
     assert "19 other alphas were judged on these days before" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("sessions", [None, 0, -1])
+def test_a_verdict_counts_only_if_it_was_reached_before_the_judged_days(conn, judge_top, sessions):
+    """One that read them, or does not say, may not lower the bar for the others."""
+    from search import split_context
+
+    ctx = _corr_context(n_dates=900)
+    first_judged = split_context(ctx, purge=5)[2].warmup
+    through = None if sessions is None else ctx.index[first_judged + sessions].date()
+    judge_top(limit=20, rest=1e-6)
+    conn.execute("UPDATE verdict SET judged_through = %s", (through,))
+    conn.commit()
+    judge_top(limit=1)
+    first = _verdicts(conn)["ts_mean(close, 10)"]
+    if sessions == -1:
+        assert first["accepted"], "the last day before them is allowed"
+    else:
+        assert first == FIRST_OF_TWENTY
+
+
+def test_an_alpha_whose_search_read_later_days_is_left_out_by_name(conn, judge_top, capsys):
+    """It was fitted on the days that would admit it, and its direction comes from them."""
+    from search import split_context
+
+    ctx = _corr_context(n_dates=900)
+    train, admission, _ = split_context(ctx, purge=5)
+    late, both = "ts_mean(close, 40)", "ts_mean(close, 10)"
+    through = ctx.index[: admission.warmup + 1]
+    _record_run(conn, ctx, [(late, 0.9), (both, 0.8)], trials=9, ic_mean=-0.01, trained_on=through)
+    report = judge_top(limit=2)
+    assert set(report.expression) == {both, "ts_mean(close, 11)"}
+    said = capsys.readouterr().out
+    assert "leaving out 1" in said and late in said and both not in said
+    turned = conn.execute("SELECT orientation FROM verdict").fetchall()
+    assert {row["orientation"] for row in turned} == {1.0}, "a direction from the later search"
+
+
+def test_a_stored_verdict_reaches_the_strategy_test_with_its_last_day(conn, judge_top, capsys):
+    from research.strategy import build_signals
+    from search import split_context
+
+    ctx = _corr_context(n_dates=900)
+    first_judged = split_context(ctx, purge=5)[2].score_index[0]
+    judge_top(limit=1)
+    assert len(build_signals(conn, ctx, 10, first_judged)) == 1
+    assert "leaving out" not in capsys.readouterr().out
+
+    # The same alpha let in once more, by a row that does not say which days it read.
+    judge_top(limit=1, as_of="2024-02-01")
+    undated = "UPDATE verdict SET judged_through = NULL"
+    conn.execute(undated + " WHERE snapshot_id = (SELECT min(snapshot_id) FROM verdict)")
+    capsys.readouterr()
+    assert len(build_signals(conn, ctx, 10, first_judged)) == 1
+    assert "leaving out" not in capsys.readouterr().out, "it named an alpha that it used"
+
+    conn.execute(undated)
+    assert build_signals(conn, ctx, 10, first_judged) == {}
+    assert "leaving out 1" in capsys.readouterr().out
+
+
+def test_a_new_search_starts_from_the_best_in_training(conn, judge_top):
+    """Starting from what was let in would bring the later days into the search."""
+    from research import library_seed
+
+    judge_top(limit=20)
+    weakest = "ts_mean(close, 29)"
+    conn.execute(
+        "UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (expr_hash(parse(weakest)),)
+    )
+    later = pd.Timestamp("2100-01-01")
+    seeds = [canonical(e) for e in library_seed(conn, later, 3, max_share=1.0)]
+    assert seeds == ["ts_mean(close, 10)", "ts_mean(close, 11)", "ts_mean(close, 12)"]
+
+
+def test_a_campaign_reads_only_what_earlier_searches_found(conn, monkeypatch, tmp_path):
+    """Seeds and the formulas to steer away from: a score from later days brings them back."""
+    from research import runner
+    from search import split_context
+    from tests.test_research_loop import write_snapshot
+
+    class Started(Exception):
+        pass
+
+    def started(*args, **kwargs):
+        raise Started([canonical(e) for e in kwargs["seed_population"]], kwargs["crowding_prior"])
+
+    ctx = _corr_context(n_dates=900)
+    first_admitted = split_context(ctx, purge=5)[1].score_index[0]
+    through = ctx.index[ctx.index <= first_admitted]
+    clean = [("ts_slope(volume, 10)", 0.3), ("ts_returns(close, 5)", 0.2)]
+    _record_run(conn, ctx, clean, trials=9)
+    _record_run(conn, ctx, [("ts_mean(close, 40)", 0.9)], trials=9, trained_on=through)
+
+    monkeypatch.setattr("library.connect", lambda: conn)
+    monkeypatch.setattr(runner, "load_context", lambda path: ctx)
+    monkeypatch.setattr(runner, "evolve", started)
+    passed = {"data_quality": {"release_passed": True}}
+    monkeypatch.setattr("data.panels_io.snapshot_manifest", lambda path: passed)
+    config = runner.LoopConfig(factor_orthogonal=False, random_cycle_fraction=0.0, processes=1)
+    snapshot = write_snapshot(tmp_path / "2026-01-01", ctx)
+    with pytest.raises(Started) as campaign:
+        runner.run_loop(config, snapshot=snapshot, checkpoint_dir=tmp_path)
+    seeds, steered_from = campaign.value.args
+    assert seeds == [text for text, _ in clean]
+    assert len(steered_from) == len(clean)
+
+
+@pytest.mark.parametrize("later", ["a score", "an acceptance"])
+def test_pruning_keeps_the_twin_that_was_best_in_training(conn, judge_top, later):
+    """Whatever later days say: the next search starts from what pruning keeps."""
+    from library.prune import prune_correlated
+
+    ctx = _corr_context(n_dates=900)
+    judge_top(limit=20)
+    weakest = "ts_mean(close, 29)"
+    if later == "a score":
+        _record_run(conn, ctx, [(weakest, 0.95)], trials=9, trained_on=ctx.index)
+    else:
+        conn.execute(
+            "UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (expr_hash(parse(weakest)),)
+        )
+    prune_correlated(conn, ctx)
+    kept = conn.execute("SELECT expression FROM alpha WHERE superseded_by IS NULL").fetchall()
+    assert [row["expression"] for row in kept] == ["ts_mean(close, 10)"]
+
+
+def test_pruning_compares_twins_on_the_search_days_only(conn):
+    """Later prices may not decide what counts as a twin either."""
+    from dataclasses import replace
+
+    from library.prune import prune_correlated
+    from search import split_context
+
+    ctx = _corr_context(n_dates=900)
+    _record_run(conn, ctx, TWINS, trials=9)
+    cut = split_context(ctx, purge=5)[1].warmup
+    other = _corr_context(seed=1, n_dates=900).panels["close"].to_numpy()
+    close = ctx.panels["close"].copy()
+    close.iloc[cut:] = other[cut:]
+    edited = replace(ctx, panels={**ctx.panels, "close": close})
+    before, after = (
+        prune_correlated(conn, panel, threshold=0.5, apply=False).pairs for panel in (ctx, edited)
+    )
+    assert len(before) == 1
+    pd.testing.assert_frame_equal(before, after)
+
+
+def test_migration_11_clears_the_old_pruning_marks(conn):
+    """They were made by verdicts that do not say which days they read."""
+    from library import create_schema
+
+    ctx = _corr_context(n_dates=300)
+    _record_run(conn, ctx, [("ts_mean(close, 10)", 0.3), ("ts_mean(close, 11)", 0.2)], trials=9)
+    conn.execute(
+        "UPDATE alpha SET superseded_by = (SELECT max(alpha_hash) FROM alpha) "
+        "WHERE alpha_hash = (SELECT min(alpha_hash) FROM alpha)"
+    )
+    conn.execute("ALTER TABLE verdict DROP COLUMN judged_through")
+    conn.execute("DELETE FROM schema_migration WHERE version = 11")
+    create_schema(conn)
+    marks = conn.execute("SELECT superseded_by FROM alpha").fetchall()
+    assert [row["superseded_by"] for row in marks] == [None, None]
+
+
 def test_the_others_count_as_they_did_on_the_same_snapshot(conn, judge_top):
     """On a later download the rest look real, which would make the first easier to believe."""
     judge_top(limit=20)
@@ -832,7 +1038,7 @@ def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys)
     from data.factors import FactorError
     from library.validate import validate_library
 
-    ctx = _corr_context(n_dates=1500)
+    ctx = _corr_context(n_dates=3000)
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3)], trials=100)
     factors = _factor_frame(ctx.index)
 
@@ -851,9 +1057,9 @@ def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys)
         run(factors.iloc[:900])
     assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 0
 
-    # The segment is rows 1140 to 1500, the last 2 unpaid; 10 of its sessions lose factors.
-    run(factors.drop(index=ctx.index[1200:1210]))
-    assert "no factor data for 10 of 358 sessions" in capsys.readouterr().out
+    # The admission days are rows 2280 to 2635, the last 2 unpaid; 10 of them lose factors.
+    run(factors.drop(index=ctx.index[2400:2410]))
+    assert "no factor data for 10 of 353 sessions" in capsys.readouterr().out
     assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 1
 
 
@@ -914,7 +1120,7 @@ def test_orientation_and_selection_come_from_the_same_run(conn):
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.9)], trials=100, ic_mean=+0.04)
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.1)], trials=100, ic_mean=-0.04)
 
-    row = candidates(conn, limit=10).iloc[0]
+    row = candidates(conn, 10, first_admitted=ctx.index[-1]).iloc[0]
     assert row.fitness == pytest.approx(0.9), "selection takes the best run"
     assert row.in_sample_ic == pytest.approx(0.04), "and orientation comes from that run"
     assert row.in_sample_ic != 0.0, "the mean of the two would have been exactly zero"
@@ -927,7 +1133,7 @@ def test_candidate_limit_is_applied_after_global_fitness_ordering(conn):
 
     from library.validate import candidates
 
-    top = candidates(conn, limit=3)
+    top = candidates(conn, 3, first_admitted=ctx.index[-1])
     assert list(top.fitness) == [24.0, 23.0, 22.0]
 
 

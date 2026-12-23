@@ -215,8 +215,11 @@ class LoopConfig:
         ):
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} must be between 0 and 1")
-        if not 0.0 < self.train_fraction < 1.0:
-            raise ValueError("train_fraction must leave sessions for training and validation")
+        if not 0.0 < self.train_fraction <= TRAIN_FRACTION:
+            raise ValueError(
+                f"train_fraction must be above 0 and at most {TRAIN_FRACTION}: later sessions "
+                "decide which alphas are let in"
+            )
 
 
 @dataclass
@@ -393,9 +396,15 @@ MAX_SEED_SHARE_PER_OPERATOR = 0.25
 
 
 def library_seed(
-    conn: Connection | None, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATOR
+    conn: Connection | None,
+    before: pd.Timestamp,
+    limit: int,
+    max_share: float = MAX_SEED_SHARE_PER_OPERATOR,
 ) -> list[Expr]:
-    """Best expressions the library holds, spread across operator families.
+    """Best expressions that searches ending before `before` found, across operator families.
+
+    Neither a score nor a verdict from later days counts: a search that starts from what
+    those days chose has read them.
 
     Taking the top `limit` by fitness returns one family: the strongest candidates are
     near-duplicates of each other by construction, since that is what a converging
@@ -404,28 +413,15 @@ def library_seed(
     """
     if conn is None or limit <= 0:
         return []
-    rows = conn.execute(
-        """
-        SELECT a.expression
-        FROM alpha a
-        LEFT JOIN verdict v USING (alpha_hash)
-        LEFT JOIN search_result r USING (alpha_hash)
-        WHERE a.superseded_by IS NULL
-        GROUP BY a.expression
-        ORDER BY bool_or(coalesce(v.accepted, false)) DESC,
-                 max(coalesce(r.fitness, -1e9)) DESC
-        LIMIT %s
-        """,
-        (limit * 20,),
-    ).fetchall()
+    from library.store import best_in_training
 
+    rows = best_in_training(conn, before, limit * 20)
     cap = max(1, int(limit * max_share))
     per_family: dict[str, int] = {}
     seeds: list[Expr] = []
-    for row in rows:
+    for text in rows["expression"]:
         if len(seeds) >= limit:
             break
-        text = row["expression"]
         family = text.split("(")[0]
         if per_family.get(family, 0) >= cap:
             continue
@@ -438,9 +434,9 @@ def library_seed(
 
 
 def library_fingerprints(
-    conn: Connection | None, ctx: Context, limit: int = 50
+    conn: Connection | None, ctx: Context, before: pd.Timestamp, limit: int
 ) -> list[np.ndarray]:
-    """Fingerprints of the strongest alphas the library already holds.
+    """Fingerprints of the strongest alphas that searches ending before `before` found.
 
     The crowding reference set used to start empty every generation, so the search knew
     what this generation contained and nothing about what it had already found. With most
@@ -454,17 +450,11 @@ def library_fingerprints(
     """
     if conn is None:
         return []
-    try:
-        from dsl import parse
-        from library.show import top_alphas
-        from search.fitness import fingerprint
-
-        rows = top_alphas(conn, limit)
-    except Exception:  # noqa: BLE001 - a search without a library still runs
-        return []
+    from library.store import best_in_training
+    from search.fitness import fingerprint
 
     prints: list[np.ndarray] = []
-    for expression in rows.get("expression", []):
+    for expression in best_in_training(conn, before, limit)["expression"]:
         try:
             prints.append(fingerprint(evaluate_alpha(parse(expression), ctx)))
         except Exception:  # noqa: BLE001 - an unevaluable stored alpha is not a crash
@@ -569,7 +559,8 @@ def run_loop(
         raise RuntimeError(
             "persistent research requires a release-passing cross-source data-quality report"
         )
-    train, _ = split_context(full, config.train_fraction, purge=config.horizon)
+    train, later = split_context(full, config.train_fraction, purge=config.horizon)
+    first_unseen = later.score_index[0]
 
     scoring = campaign_scoring(train, config.horizon, config.factor_orthogonal)
     if verbose and scoring.factors is not None:
@@ -658,7 +649,9 @@ def run_loop(
                 population
                 if resuming_cycle
                 else (
-                    [] if explore else (population or library_seed(conn, config.seed_from_library))
+                    []
+                    if explore
+                    else population or library_seed(conn, first_unseen, config.seed_from_library)
                 )
             )
             # A cycle with nothing to seed from starts on the hand-written catalogue
@@ -680,7 +673,7 @@ def run_loop(
                     mode="explore" if explore else "seeded",
                     seeds=len(seeds),
                 )
-            prior = library_fingerprints(conn, train, config.crowding_prior_size)
+            prior = library_fingerprints(conn, train, first_unseen, config.crowding_prior_size)
             if verbose and prior:
                 log.info(f"  crowding against {len(prior)} library alphas")
 

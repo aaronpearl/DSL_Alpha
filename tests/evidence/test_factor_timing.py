@@ -136,9 +136,9 @@ def test_the_gate_explains_a_factor_clone(world):
 
 
 def test_a_factor_clone_is_significant_and_rejected_because_of_the_factors(world):
-    """On a segment with its warm-up history, as `library validate` runs it."""
+    """On a segment with its warm-up history, longer than the admission days of this panel."""
     ctx, factors = world
-    validation = split_context(ctx)[1]
+    validation = split_context(ctx, TRAIN_FRACTION)[1]
     assert validation.warmup > 0
     verdict = attributed(validation, factors)
     print(f"fold agreement {verdict.walk_forward_agreement:.2f}, stopped by: {verdict.rejected_by}")

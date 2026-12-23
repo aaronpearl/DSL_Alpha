@@ -30,6 +30,7 @@ from research import (
 )
 from research.runner import run_loop
 from search import evolve, split_context
+from search.evolve import TRAIN_FRACTION
 from search.parallel import ParallelEvaluator
 
 
@@ -375,7 +376,7 @@ def test_checkpoint_survives_a_round_trip_through_json(tmp_path):
 
 def test_seeding_carries_prior_work_into_the_next_cycle(dsl_context):
     """Without this, ten overnight runs are ten samples rather than progress."""
-    train, _ = split_context(dsl_context)
+    train, *_ = split_context(dsl_context)
     seeds = [parse("cs_rank(ts_returns(close, 5))"), parse("cs_rank(neg(ts_returns(close, 20)))")]
     result = evolve(
         train,
@@ -391,7 +392,7 @@ def test_seeding_carries_prior_work_into_the_next_cycle(dsl_context):
 
 
 def test_seeding_is_optional(dsl_context):
-    train, _ = split_context(dsl_context)
+    train, *_ = split_context(dsl_context)
     result = evolve(
         train, scoring_for(train), generations=1, population_size=8, seed=1, seed_population=[]
     )
@@ -401,7 +402,7 @@ def test_seeding_is_optional(dsl_context):
 def test_library_seed_is_empty_without_a_connection():
     from research import library_seed
 
-    assert library_seed(None, 10) == []
+    assert library_seed(None, pd.Timestamp("2021-12-31"), 10) == []
 
 
 # --- parallel scoring --------------------------------------------------------
@@ -453,6 +454,9 @@ def test_loop_config_defaults_are_sane():
         ("horizon", 0),
         ("processes", 0),
         ("random_cycle_fraction", 1.1),
+        ("train_fraction", 0.0),
+        # Later sessions decide which alphas are let in, so a search may not learn on them.
+        ("train_fraction", TRAIN_FRACTION + 0.01),
     ],
 )
 def test_loop_config_rejects_invalid_values(field, value):
@@ -500,7 +504,7 @@ def test_factor_scoring_is_the_default_and_has_a_row_per_training_date(monkeypat
     from data.factors import FACTOR_COLUMNS
     from research.runner import campaign_scoring
 
-    train, _ = split_context(dsl_context)
+    train, *_ = split_context(dsl_context)
     factors = pd.DataFrame(0.01, index=dsl_context.index, columns=FACTOR_COLUMNS)
     monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
     # 72 training dates is under the scoring minimum; the shape is what is checked here.

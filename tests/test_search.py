@@ -6,12 +6,13 @@ can actually find something rather than merely running — and
 out-of-sample claim in Phase 5 would be hollow.
 """
 
+import itertools
 from collections import Counter
 
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import scoring_for
+from conftest import make_context, scoring_for
 
 from backtesting.returns import forward_returns
 from dsl import Context, EvaluationError, Type, canonical, parse
@@ -33,7 +34,7 @@ from search import (
     split_context,
     tournament,
 )
-from search.evolve import DEFAULT_PURGE, TRAIN_FRACTION, Individual
+from search.evolve import ADMISSION_FRACTION, DEFAULT_PURGE, TRAIN_FRACTION, Individual
 
 
 @pytest.fixture
@@ -193,12 +194,28 @@ def test_split_rejects_degenerate_fractions(dsl_context, bad):
         split_context(dsl_context, bad)
 
 
-def test_the_default_split_is_training_then_validation(dsl_context):
-    train, validation = split_context(dsl_context)
+def test_the_default_split_is_search_then_admission_then_judgement(dsl_context):
+    train, admission, judgement = split_context(dsl_context)
     n = len(dsl_context.index)
-    assert len(train.score_index) == int(n * TRAIN_FRACTION) - DEFAULT_PURGE
-    assert validation.score_index[0] == dsl_context.index[int(n * TRAIN_FRACTION)]
-    assert validation.score_index[-1] == dsl_context.index[-1]
+    first_cut = int(n * TRAIN_FRACTION)
+    second_cut = first_cut + int(n * ADMISSION_FRACTION)
+    assert len(train.score_index) == first_cut - DEFAULT_PURGE
+    assert admission.score_index[0] == dsl_context.index[first_cut]
+    assert len(admission.score_index) == second_cut - first_cut - DEFAULT_PURGE
+    assert judgement.score_index[0] == dsl_context.index[second_cut]
+    assert judgement.score_index[-1] == dsl_context.index[-1]
+
+
+@pytest.mark.parametrize("horizon", [5, 20])
+def test_both_cuts_leave_out_the_label_and_an_embargo(horizon):
+    """A label is paid `1 + horizon` sessions later; `horizon` more are dropped on top."""
+    ctx = make_context(n_dates=1000)
+    periods = split_context(ctx, purge=horizon)
+    for earlier, later in itertools.pairwise(periods):
+        labels = forward_returns(earlier.panels["close"], horizon).dropna(how="all")
+        last_label = ctx.index.get_loc(labels.index[-1])
+        first_scored = ctx.index.get_loc(later.score_index[0])
+        assert first_scored - last_label - 1 == (1 + horizon) + horizon
 
 
 def test_a_three_way_split_is_ordered(dsl_context):

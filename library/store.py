@@ -400,6 +400,7 @@ def record_evaluation(
              ic_universe)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id, segment, horizon) DO UPDATE SET
+            start_date = EXCLUDED.start_date, end_date = EXCLUDED.end_date,
             ic_mean = EXCLUDED.ic_mean, icir = EXCLUDED.icir,
             ic_tstat = EXCLUDED.ic_tstat, spread_sharpe = EXCLUDED.spread_sharpe,
             turnover = EXCLUDED.turnover, coverage = EXCLUDED.coverage,
@@ -458,9 +459,9 @@ def record_verdict(
              walk_forward_agreement, spread_sharpe, n_trials_charged,
              orientation, sign_agrees, walk_forward_decay, monotonicity, eval_seconds,
              ic_tstat, p_value, ic_intervals, strict_discovery, attributed_sessions,
-             factor_days_lost, decision_p, p_bar, judged_with)
+             factor_days_lost, decision_p, p_bar, judged_with, judged_through)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (alpha_hash, snapshot_id, segment) DO UPDATE SET
             accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
             n_trials = EXCLUDED.n_trials,
@@ -483,7 +484,7 @@ def record_verdict(
             attributed_sessions = EXCLUDED.attributed_sessions,
             factor_days_lost = EXCLUDED.factor_days_lost,
             decision_p = EXCLUDED.decision_p, p_bar = EXCLUDED.p_bar,
-            judged_with = EXCLUDED.judged_with
+            judged_with = EXCLUDED.judged_with, judged_through = EXCLUDED.judged_through
         """,
         (
             alpha_hash,
@@ -519,27 +520,68 @@ def record_verdict(
             _f(verdict.decision_p),
             _f(verdict.p_bar),
             verdict.judged_with or None,
+            verdict.judged_through,
         ),
     )
     if commit:
         conn.commit()
 
 
-def judged_before(conn: Connection, snapshot: SnapshotRef, but: Sequence[str]) -> list[float]:
-    """The `decision_p` of every alpha already judged on the validation days, except `but`.
+def best_in_training(conn: Connection, before: pd.Timestamp, limit: int) -> pd.DataFrame:
+    """Live alphas by their best score from a search that ended before `before`.
+
+    Whatever picks stored alphas to work on picks them here: a score from later days would
+    bring those days into the choice. An alpha that only later searches scored is absent.
+
+    `in_sample_ic` comes from the same run as the fitness. It is signed, so an average over
+    runs that disagree about the sign is a direction nobody measured.
+    """
+    return pd.DataFrame(
+        conn.execute(
+            """
+            WITH ranked AS (
+                SELECT a.alpha_hash, a.expression, r.fitness,
+                       r.ic_mean AS in_sample_ic,
+                       row_number() OVER (
+                           PARTITION BY a.alpha_hash
+                           ORDER BY r.fitness DESC NULLS LAST, r.run_id DESC
+                       ) AS rank
+                FROM alpha a JOIN search_result r USING (alpha_hash)
+                             JOIN search_run s USING (run_id)
+                WHERE a.superseded_by IS NULL AND s.train_end < %s
+            )
+            SELECT alpha_hash, expression, fitness, in_sample_ic
+            FROM ranked
+            WHERE rank = 1
+            ORDER BY fitness DESC NULLS LAST, alpha_hash
+            LIMIT %s
+            """,
+            (before.date(), limit),
+        ).fetchall(),
+        columns=["alpha_hash", "expression", "fitness", "in_sample_ic"],
+    )
+
+
+def judged_before(
+    conn: Connection, snapshot: SnapshotRef, but: Sequence[str], first_judged: pd.Timestamp
+) -> list[float]:
+    """The `decision_p` of every alpha already judged after the search period, except `but`.
 
     One per alpha, from this snapshot if it was judged on it and else from the latest. A
-    verdict from before the number was stored counts as a miss. A second horizon replaces
-    the first and is not counted twice (task ST-02).
+    verdict without the number counts as a miss, and so does one that read `first_judged`
+    or later, or does not say: the days that judge the book may not lower the bar. A second
+    horizon replaces the first and is not counted twice (task ST-02).
     """
     rows = conn.execute(
         """
-        SELECT DISTINCT ON (alpha_hash) coalesce(decision_p, 1) AS decision_p
+        SELECT DISTINCT ON (alpha_hash)
+               CASE WHEN judged_through < %s THEN coalesce(decision_p, 1) ELSE 1 END
+                   AS decision_p
         FROM verdict
         WHERE segment = 'validation' AND alpha_hash <> ALL(%s)
         ORDER BY alpha_hash, (snapshot_id = %s) DESC, verdict_id DESC
         """,
-        (list(but), snapshot.snapshot_id),
+        (first_judged.date(), list(but), snapshot.snapshot_id),
     ).fetchall()
     return [float(row["decision_p"]) for row in rows]
 
@@ -549,7 +591,7 @@ def accepted_alphas(conn: Connection, snapshot_id: int | None = None) -> pd.Data
     sql = """
         SELECT a.alpha_hash, a.expression, a.complexity, a.lookback, v.orientation,
                v.oos_icir, v.ic_tstat, v.p_value, v.deflated_sharpe, v.alpha_tstat,
-               v.factor_r2, v.dominant_factor, v.n_trials, v.created_at
+               v.factor_r2, v.dominant_factor, v.n_trials, v.judged_through, v.created_at
         FROM verdict v JOIN alpha a USING (alpha_hash)
         WHERE v.accepted
     """
