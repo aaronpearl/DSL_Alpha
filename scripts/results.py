@@ -75,7 +75,11 @@ def checked(path: Path, tasks: set) -> dict:
     if not re.match(r"[0-9a-f]{7,40}\b|not recorded$", run["commit"]):
         sys.exit(f'{path}: commit must start with a commit hash, or be "not recorded"')
     day = run["date"]
-    if not re.fullmatch(r"\d{4}-\d\d-\d\d", day) or day > date.today().isoformat():
+    try:
+        past = date.fromisoformat(day).isoformat() == day <= date.today().isoformat()
+    except ValueError:
+        past = False
+    if not past:
         sys.exit(f"{path}: date must be a past day, written like 2026-12-22")
     if day < OVERHAUL:
         sys.exit(f"{path}: from before the tag pre-overhaul, so it is void")
@@ -85,8 +89,8 @@ def checked(path: Path, tasks: set) -> dict:
 def load(folder: Path = ROOT / "results") -> list:
     """Every recorded run, newest first."""
     tasks = {task["id"] for task in json.loads((ROOT / "tasks.json").read_text())["tasks"]}
-    paths = [path for path in folder.iterdir() if not path.name.startswith(".")]
-    if stray := [str(path) for path in paths if path.is_dir() or path.suffix != ".json"]:
+    paths = [path for path in folder.iterdir() if path.name != ".DS_Store"]
+    if stray := [str(path) for path in paths if not re.fullmatch(r"[\w-]+\.json", path.name)]:
         sys.exit(f"not a result file, so nobody would see it: {', '.join(stray)}")
     runs = [checked(path, tasks) for path in paths]
     return sorted(runs, key=lambda run: (run["date"], run["name"]), reverse=True)

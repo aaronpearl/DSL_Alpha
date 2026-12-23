@@ -5,7 +5,7 @@
   "commit": "0b12b7d",
   "data": "synthetic",
   "dates_covered": "4500 synthetic sessions",
-  "trials": "6 pools of 800, 9 of 20 worthless signals, 4 with a real edge",
+  "trials": "6 pools of 800 worthless signals, 9 pools of 20, 4 pools with a real edge",
   "numbers": {
     "best 20 of 800, equal weight": "0 of 6 accepted, -1.49 to -0.53",
     "best 20 of 800, model": "0 of 6, -2.06 to -0.55",

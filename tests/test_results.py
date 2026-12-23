@@ -60,6 +60,7 @@ def test_every_run_is_on_the_page_failures_included():
         ({"date": "2026-09-04"}, "pre-overhaul"),
         ({"date": "20261222"}, "date"),
         ({"date": "2999-01-01"}, "date"),
+        ({"date": "2026-11-31"}, "date must be"),
         ({"task": "gate-a"}, "task"),
         ({"commit": "the latest one"}, "commit"),
         # Either would write its own row, or its own heading, on the page.
@@ -79,7 +80,9 @@ def test_a_field_given_twice_is_refused(tmp_path):
         results.load(tmp_path)
 
 
-@pytest.mark.parametrize("name", ["one.JSON", "more/one.json", "one.txt"])
+@pytest.mark.parametrize(
+    "name", ["one.JSON", "more/one.json", "one.txt", ".one.json", "a | b.json"]
+)
 def test_a_file_that_would_be_left_out_is_an_error(tmp_path, name):
     (tmp_path / name).parent.mkdir(exist_ok=True)
     (tmp_path / name).write_text(json.dumps(RUN))
