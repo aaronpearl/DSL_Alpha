@@ -1,0 +1,14 @@
+{
+  "task": "EV-06",
+  "tested": "The same sets after the review",
+  "date": "2026-12-22",
+  "commit": "efaf26d",
+  "data": "synthetic",
+  "dates_covered": "262 synthetic sessions",
+  "trials": "30 sets",
+  "numbers": {
+    "sets letting something in": "0"
+  },
+  "result": "pass",
+  "command": "python nullset.py . 262 30 0.98 0 (this script was not kept in the repository)"
+}

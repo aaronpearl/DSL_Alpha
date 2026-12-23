@@ -462,6 +462,7 @@ Three modules are complete, tested and never called: `research/registry.py` (`Ex
 
 - **Wire** `ExperimentDefinition`: `research study` loads one from `studies/`, refuses to run if the file is uncommitted, and stores its digest with the run.
 - **Wire** `EvaluationKey`. Add what it lacks: factor-file hash, gap, eligibility version, score version, code commit. A checkpoint resume must check the factor hash too.
+- **Results page.** From here on `scripts/results.py` reads real-data results from the experiment store. Delete any real-data file in `results/`, so that no number is kept twice.
 - **Delete** `GateLedger`, `validation/monotone.py` and `validation/perturbation.py`. The gates they served are gone after EV-06. **Judgement.**
 
 ### ST-02

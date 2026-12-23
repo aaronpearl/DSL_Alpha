@@ -1,0 +1,18 @@
+{
+  "task": "EV-01",
+  "tested": "The same signal, factors joined on the day the return is earned",
+  "date": "2026-12-22",
+  "commit": "5e997a3",
+  "data": "synthetic",
+  "dates_covered": "1500 synthetic sessions",
+  "trials": "1 signal",
+  "numbers": {
+    "R2 through run_loop": "0.997",
+    "R2 through the gate": "0.998",
+    "shifted to the signal date": "0.013 and 0.007",
+    "daily Sharpe after factors": "-0.014",
+    "full check": "1213 passed and 27 on PostgreSQL"
+  },
+  "result": "pass",
+  "command": "bash scripts/check.sh full"
+}

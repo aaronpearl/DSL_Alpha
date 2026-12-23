@@ -1,0 +1,15 @@
+{
+  "task": "EV-08",
+  "tested": "Choosing the split: admission 12% and judgement 12%, against 8/16 and 16/8",
+  "date": "2026-12-23",
+  "commit": "387bf77",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "20 sets for admission, 12 trials for judgement, edge 0.01",
+  "numbers": {
+    "real signals let in, 8/16, 12/12, 16/8": "49%, 78%, 88%",
+    "model's book accepted, 8/16, 12/12, 16/8": "92%, 83%, 33%"
+  },
+  "result": "not recorded",
+  "command": "python admission_power.py; python judgement_power.py (this script was not kept in the repository)"
+}

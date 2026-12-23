@@ -1,0 +1,16 @@
+{
+  "task": "EV-02",
+  "tested": "One scoring function on every route",
+  "date": "2026-12-22",
+  "commit": "8e2834b",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "20 formulas on 7 routes, horizons 1, 5 and 10",
+  "numbers": {
+    "scored differently": "0 of 20 on all seven",
+    "resumed campaign": "0",
+    "full check": "1229 passed and 29 on PostgreSQL"
+  },
+  "result": "pass",
+  "command": "bash scripts/check.sh full"
+}

@@ -1,0 +1,15 @@
+{
+  "task": "EV-06",
+  "tested": "Old loop: sets of 10 real and 10 worthless signals, and sets with nothing real",
+  "date": "2026-12-22",
+  "commit": "e57ca5a",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "10 sets of each kind, per threshold",
+  "numbers": {
+    "threshold file 0.1755": "real found 56%, noise sets letting something in 0%",
+    "without the file 0.03": "real found 88%, noise sets letting something in 30%"
+  },
+  "result": "fail",
+  "command": "python ev06_old_sets.py (this script was not kept in the repository)"
+}

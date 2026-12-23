@@ -1,0 +1,17 @@
+{
+  "task": "EV-01",
+  "tested": "Old code: a signal made only of factor exposure should be explained by the factors",
+  "date": "2026-12-22",
+  "commit": "b51eaa9",
+  "data": "synthetic",
+  "dates_covered": "1500 synthetic sessions",
+  "trials": "1 signal",
+  "numbers": {
+    "R2 through run_loop": "0.006",
+    "R2 through the gate": "0.004",
+    "daily Sharpe after factors": "0.300, of a raw 0.281",
+    "tests failed": "10 of 10"
+  },
+  "result": "fail",
+  "command": "python -m pytest -q -s -p no:cacheprovider --no-header tests/evidence/test_factor_timing.py"
+}

@@ -1,0 +1,15 @@
+{
+  "task": "EV-06",
+  "tested": "New significance test (limit 2-9%, and at least 85% of real ones found)",
+  "date": "2026-12-22",
+  "commit": "efaf26d",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "400 worthless and 100 real signals per persistence",
+  "numbers": {
+    "at persistence 0 / 0.5 / 0.9 / 0.98 / 0.998": "6.0 / 6.8 / 5.5 / 6.0 / 5.5%",
+    "real edge found": "98-99%"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -p no:cacheprovider tests/evidence/test_false_alarms.py -m slow -s"
+}

@@ -1,0 +1,18 @@
+{
+  "task": "EV-07",
+  "tested": "The same items, repaired",
+  "date": "2026-12-22",
+  "commit": "2852166",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "6 items",
+  "numbers": {
+    "stored t-statistic of the IC": "1.4325",
+    "IC when later prices are edited": "does not move at horizons 1, 5 and 10",
+    "coverage of a formula defined everywhere": "1.0",
+    "stored without a direction": "none",
+    "full check": "1229 passed and 40 on PostgreSQL"
+  },
+  "result": "pass",
+  "command": "bash scripts/check.sh full"
+}

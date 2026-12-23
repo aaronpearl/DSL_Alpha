@@ -1,0 +1,18 @@
+{
+  "task": "EV-08",
+  "tested": "Signals picked on earlier days than the strategy is judged on",
+  "date": "2026-12-23",
+  "commit": "0b12b7d",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "6 pools of 800, 9 of 20 worthless signals, 4 with a real edge",
+  "numbers": {
+    "best 20 of 800, equal weight": "0 of 6 accepted, -1.49 to -0.53",
+    "best 20 of 800, model": "0 of 6, -2.06 to -0.55",
+    "twenty worthless": "9 of 9 refused, -2.17 to -0.80",
+    "planted edge 0.02": "accepted on both seeds, +10.09 and +10.80",
+    "half that edge": "refused, +3.54 and +3.86, deflated Sharpe 0.923 and 0.914"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s -rA -p no:cacheprovider tests/evidence/test_final_strategy.py"
+}
