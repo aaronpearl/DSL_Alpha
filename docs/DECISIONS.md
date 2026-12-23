@@ -32,3 +32,9 @@ second opinion for fast signals only; it misses most real edges in slow ones.
 
 **D9. No rented server.** (2026-12) The studies here fit on a laptop. The deployment files are
 in Git history at `pre-overhaul`.
+
+**D10. Search 76%, admission 12%, judgement 12% of the development period.** (2026-12, chosen
+at the owner's request) Judged on the days that picked them, the best 20 of 800 worthless
+alphas passed 5 times in 6. Of a weak real signal, 12/12 lets in 78% and accepts the book 83%
+of the time; 8/16 gives 49% and 92%, 16/8 gives 88% and 33%. The search keeps 76% because
+stored alphas were fitted there. Shorten it, to lengthen the other two, once those are gone.

@@ -215,8 +215,11 @@ class LoopConfig:
         ):
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} must be between 0 and 1")
-        if not 0.0 < self.train_fraction < 1.0:
-            raise ValueError("train_fraction must leave sessions for training and validation")
+        if not 0.0 < self.train_fraction <= TRAIN_FRACTION:
+            raise ValueError(
+                f"train_fraction must be above 0 and at most {TRAIN_FRACTION}: later sessions "
+                "decide which alphas are let in"
+            )
 
 
 @dataclass

@@ -2,10 +2,10 @@
 
 Two structural guarantees matter more than the search mechanics.
 
-**The search never sees validation.** `split_context` cuts the panel by date and the
-search only ever receives the earlier segment, so the out-of-sample result is a test
-rather than a number the search already optimised against. The panel itself ends with the
-development period: `load_context` never returns a later row.
+**The search never sees the days that judge it.** `split_context` cuts the panel by date
+into search, admission and judgement, and the search only ever receives the first, so the
+out-of-sample result is a test rather than a number the search already optimised against.
+The panel itself ends with the development period: `load_context` never returns a later row.
 
 **Every distinct candidate is counted.** The cache doubles as the trial counter, which
 is what the deflated Sharpe ratio needs: after examining tens of thousands of
@@ -61,10 +61,13 @@ DEFAULT_GRAMMAR = "productive"
 #: seam. Matches the default 5-day horizon; raise it with the horizon.
 DEFAULT_PURGE = 5
 
-#: Share of the development period the search trains on; the rest is validation. It ends
-#: just after the sessions earlier searches trained on, so no stored alpha is validated on
-#: a session it was fitted to.
+#: Share of the development period the search trains on. It ends just after the sessions
+#: earlier searches trained on, so no stored alpha is admitted on a session it was fitted to.
 TRAIN_FRACTION = 0.76
+#: Share on which `library validate` admits alphas. `research strategy` judges the book on
+#: what is left. Picking alphas and judging them on the same days accepts the luckiest noise.
+#: Why these shares: decision D10.
+ADMISSION_FRACTION = 0.12
 
 
 def slice_context(ctx: Context, lo: int, hi: int, warmup: int | None = None) -> Context:
@@ -76,8 +79,8 @@ def slice_context(ctx: Context, lo: int, hi: int, warmup: int | None = None) -> 
     recursive filter is a decaying error with no clean cutoff. Pass an integer to bound
     the prefix when memory matters more than exactness.
 
-    The search is unaffected: the first segment has no history to carry. Validation carries
-    the whole training period, which matters only to an offline command that holds it once.
+    The search is unaffected: the first segment has no history to carry. Later segments
+    carry all of it, which matters only to an offline command that holds it once.
     """
     start = 0 if warmup is None else max(0, lo - warmup)
     return Context(
@@ -98,14 +101,14 @@ def split_context(
     """Cut the panel into consecutive date segments, purged at the seams.
 
     Each fraction is the share of the whole panel taken by that segment; the final
-    segment takes whatever remains. The default gives training and validation.
+    segment takes whatever remains. The default gives search, admission and judgement.
 
     `purge` drops that many dates from the end of every segment but the last. Labels must
     be built from the cut segment, as `build_scoring` does: its last ones are then empty
-    instead of made of the next segment's prices. Labels cut from the full panel would
-    need the wait to trade added to the horizon here.
+    instead of made of the next segment's prices, so the dropped dates are an embargo on
+    top. Labels cut from the full panel would need the wait to trade added to the horizon.
     """
-    fractions = fractions or (TRAIN_FRACTION,)
+    fractions = fractions or (TRAIN_FRACTION, ADMISSION_FRACTION)
     if any(f <= 0 for f in fractions) or sum(fractions) >= 1:
         raise ValueError(f"fractions must be positive and sum to < 1, got {fractions}")
     if purge < 0:

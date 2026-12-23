@@ -1,9 +1,12 @@
-"""Judging the stored library on the validation segment, which the search never loads.
+"""Judging the stored library on the admission days, which the search never loads.
+
+The days after them are not read here. `research strategy` judges the combined book there,
+and an alpha chosen on those days would arrive with its luck already counted.
 
 The search is deliberately permissive: it optimises in-sample fitness on the training
 segment and writes whatever it finds. Nothing it stores has been tested.
 
-Every alpha ever judged on the segment belongs to one set, because how many were tried
+Every alpha ever judged on these days belongs to one set, because how many were tried
 decides how surprising the best of them is. A run therefore counts the alphas of earlier
 runs too, and judging a few of them again is no easier. An alpha that a later run leaves
 out keeps the verdict, and the bar, it had. So the promise about luck holds for one run,
@@ -163,7 +166,7 @@ def validate_library(
     """
     require_current_schema(conn)
     require_unexposed(conn, full.index)
-    train, oos = split_context(full, purge=horizon)
+    train, oos, _ = split_context(full, purge=horizon)
 
     frame = candidates(conn, limit)
     if frame.empty:
@@ -247,8 +250,9 @@ def validate_library(
         # than only in aggregate.
         for name, ctx in (("train", train), ("validation", oos)):
             metrics = _metrics(parsed[len(rows)], ctx, horizon)
+            days = ctx.score_index
             record_evaluation(
-                conn, row.alpha_hash, snapshot, name, horizon, ctx.index, metrics, commit=False
+                conn, row.alpha_hash, snapshot, name, horizon, days, metrics, commit=False
             )
         rows.append({"expression": row.expression, **verdict.row()})
 
@@ -301,7 +305,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(
         prog="python -m library validate",
-        description="Judge stored alphas on the validation segment, as one set with earlier runs.",
+        description="Judge stored alphas on the admission days, as one set with earlier runs.",
     )
     parser.add_argument("--limit", type=int, default=300, help="how many alphas to validate")
     parser.add_argument("--horizon", type=int, default=5)
@@ -331,7 +335,7 @@ def main() -> None:
     pd.set_option("display.max_colwidth", 46)
     pd.set_option("display.float_format", lambda v: f"{v:+.4f}")
     passed = report[report.accepted]
-    print(f"\nvalidated {len(report)} alphas on the validation segment")
+    print(f"\nvalidated {len(report)} alphas on the admission days")
     print(
         f"accepted {len(passed)}; on average at most a tenth of those let in are luck. "
         f"{int(passed.strict.sum())} also pass the stricter rule\n"

@@ -7,7 +7,9 @@ Tier 2 judges the combined net forecast, not any single alpha: admission to the 
 permissive because its value is collective, and the strict question is asked once, of the
 thing that would be traded.
 
-The book that is judged holds only forecasts from models fitted on earlier sessions. The
+It is asked on days that played no part in choosing the alphas: the best of many worthless
+signals look good on the days that made them the best. The model learns from the admission
+days, and the book that is judged holds only forecasts for later ones. The
 equal-weight mix and every single alpha are traded beside it over the same days, names and
 costs, from the same empty book. They are the configurations the ensemble was chosen over,
 so the overfitting statistic and the spread of Sharpe ratios are measured on all of them.
@@ -34,7 +36,7 @@ from library.store import (
     require_current_schema,
     require_unexposed,
 )
-from search import split_context
+from search import slice_context, split_context
 from validation.strategy import StrategyVerdict, Tier2Thresholds, assess_strategy
 
 #: Smallest pool worth combining. Below this the "ensemble" is a rename of one alpha and
@@ -42,10 +44,26 @@ from validation.strategy import StrategyVerdict, Tier2Thresholds, assess_strateg
 MIN_POOL = 3
 
 
-def build_signals(conn: Connection, ctx: Context, limit: int) -> dict[str, pd.DataFrame]:
-    """Every accepted alpha on `ctx` in the direction it was accepted in, keyed by hash."""
+def build_signals(
+    conn: Connection, ctx: Context, limit: int, first_judged: pd.Timestamp
+) -> dict[str, pd.DataFrame]:
+    """Every accepted alpha on `ctx` in the direction it was accepted in, keyed by hash.
+
+    An alpha that was let in on a session from `first_judged` on is left out by name. So is
+    one whose verdict does not say which sessions it read.
+    """
     signals: dict[str, pd.DataFrame] = {}
-    for row in accepted_alphas(conn).itertuples():
+    rows = accepted_alphas(conn)
+    if rows.empty:
+        return signals
+    before = pd.to_datetime(rows["judged_through"]) < first_judged
+    if not before.all():
+        names = sorted({str(name)[:12] for name in rows["alpha_hash"][~before]})
+        print(
+            f"  leaving out {len(names)} accepted on days about to be judged, or on days "
+            f"nobody recorded; run `python -m library validate` again: {', '.join(names)}"
+        )
+    for row in rows[before].itertuples():
         if len(signals) == limit:
             break
         name = str(row.alpha_hash)[:12]
@@ -98,8 +116,10 @@ def assess(
 ) -> tuple[StrategyVerdict, dict[str, Any]]:
     """Run the whole Tier 2 chain and return `(verdict, evidence)`."""
     require_unexposed(conn, full.index)
-    _, ctx = split_context(full, purge=horizon)
-    signals = build_signals(conn, ctx, limit)
+    _, admission, judgement = split_context(full, purge=horizon)
+    # From the first admission day on, because the model needs earlier days to learn from.
+    ctx = slice_context(full, admission.warmup, len(full.index))
+    signals = build_signals(conn, ctx, limit, judgement.score_index[0])
     if len(signals) < MIN_POOL:
         raise ValueError(
             f"only {len(signals)} accepted alpha(s) available; Tier 2 judges a pool, and "
@@ -107,9 +127,16 @@ def assess(
             "Run `python -m library validate` first."
         )
 
-    print(f"combining {len(signals)} accepted alphas on the validation segment...")
+    print(
+        f"judging {len(signals)} accepted alphas on {len(judgement.score_index)} sessions "
+        f"from {judgement.score_index[0]:%Y-%m-%d}..."
+    )
     forecast, fits = walk_forward_forecast(
-        signals, ctx, functools.partial(default_model, seed), horizon=horizon
+        signals,
+        ctx,
+        functools.partial(default_model, seed),
+        horizon=horizon,
+        min_train=judgement.warmup - admission.warmup,
     )
     books = trade_configurations(signals, forecast.loc[fits["first_prediction"].iloc[0] :], ctx)
     net_returns = pd.DataFrame({name: book.returns for name, book in books.items()})

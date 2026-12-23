@@ -23,6 +23,7 @@ nothing about the search.
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -63,6 +64,8 @@ class Verdict:
     decision_p: float = float("nan")
     p_bar: float = float("nan")
     judged_with: int = 0
+    #: The last session whose prices it used. The strategy is judged on later ones only.
+    judged_through: dt.date | None = None
     #: Whether it would also be let in by the stricter rule, which holds however the
     #: alphas of the set depend on each other. Reported only.
     strict_discovery: bool = False
@@ -301,6 +304,8 @@ def build_library(
             on_measured(len(result.verdicts))
 
     decide(result.verdicts, thresholds, earlier)
+    for verdict in result.verdicts:
+        verdict.judged_through = oos_ctx.index[-1].date()
 
     for expr, verdict in zip(candidates, result.verdicts, strict=True):
         if verdict.accepted:

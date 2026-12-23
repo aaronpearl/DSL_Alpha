@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 from conftest import TEST_DSN
 
-from dsl import canonical, expr_hash, parse
+from dsl import Context, canonical, expr_hash, parse
 from library import LibraryError, panel_fingerprint
 from library.store import _f, _i, _redact_dsn
 from validation.pipeline import Verdict
@@ -671,15 +671,15 @@ def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
     from search import split_context
     from validation import build_library
 
-    ctx = _corr_context(n_dates=1500)
+    ctx = _corr_context(n_dates=3000)
     formulas = ["ts_mean(close, 20)", "ts_returns(close, 5)", "ts_slope(volume, 10)"]
     scored = [(text, 0.3 - 0.1 * i) for i, text in enumerate(formulas)]
     _record_run(conn, ctx, scored, trials=500, ic_mean=0.01)
-    # Ten sessions of the segment have no factor row.
-    factors = _factor_frame(ctx.index).drop(index=ctx.index[1200:1210])
+    # Ten of the admission days have no factor row.
+    factors = _factor_frame(ctx.index).drop(index=ctx.index[2400:2410])
     validate_library(conn, ctx, pd.Timestamp("2024-01-02"), factors=factors, show_progress=False)
 
-    _, oos = split_context(ctx, purge=5)
+    _, oos, _ = split_context(ctx, purge=5)
     expected = build_library(
         [parse(text) for text in formulas], oos, factors, n_trials=1, in_sample_ic=[0.01] * 3
     ).verdicts
@@ -701,6 +701,52 @@ def test_a_stored_verdict_keeps_every_number_it_was_decided_on(conn):
         if verdict.attribution:
             assert row["attributed_sessions"] == verdict.attribution.n_obs > 300
             assert row["factor_days_lost"] == verdict.attribution.n_missing_factors == 10
+
+
+def test_nothing_after_the_admission_days_reaches_a_verdict(conn):
+    """Those days judge the book, so they may not help to choose what goes into it."""
+    from library.validate import validate_library
+    from search import split_context
+
+    ctx = _corr_context(n_dates=3000)
+    _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3), ("ts_returns(close, 5)", 0.2)], trials=9)
+    train, admission, judgement = split_context(ctx, purge=5)
+    changed = {name: panel.copy() for name, panel in ctx.panels.items()}
+    for panel in changed.values():
+        panel.iloc[judgement.warmup :] *= 7.0
+    reports = [
+        validate_library(
+            conn,
+            Context(panels=panels, market=ctx.market, sectors=ctx.sectors),
+            pd.Timestamp(as_of),
+            factors=_factor_frame(ctx.index),
+            show_progress=False,
+        )
+        for panels, as_of in ((ctx.panels, "2024-01-02"), (changed, "2024-01-03"))
+    ]
+    pd.testing.assert_frame_equal(*reports)
+    assert np.isfinite(reports[0].ic_t).all()
+
+    read = conn.execute("SELECT DISTINCT judged_through FROM verdict").fetchall()
+    assert [row["judged_through"] for row in read] == [admission.index[-1].date()]
+    dates = conn.execute("SELECT DISTINCT segment, start_date, end_date FROM evaluation").fetchall()
+    assert {row["segment"]: (row["start_date"], row["end_date"]) for row in dates} == {
+        "train": (train.index[0].date(), train.index[-1].date()),
+        "validation": (admission.score_index[0].date(), admission.index[-1].date()),
+    }
+
+
+def test_judging_again_replaces_the_dates_with_the_scores(conn, judge_top):
+    """The days that decide can move. A new score may not keep the days of the old one."""
+    judge_top(limit=1)
+    kept = "SELECT v.judged_through, e.start_date, e.end_date FROM verdict v JOIN evaluation e "
+    kept += "USING (alpha_hash) WHERE e.segment = 'validation'"
+    first = conn.execute(kept).fetchall()
+    conn.execute("UPDATE verdict SET judged_through = NULL")
+    conn.execute("UPDATE evaluation SET start_date = '1999-01-04', end_date = '1999-01-05'")
+    judge_top(limit=1)
+    assert conn.execute(kept).fetchall() == first
+    assert first[0]["judged_through"] == first[0]["end_date"]
 
 
 def _verdicts(conn):
@@ -832,7 +878,7 @@ def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys)
     from data.factors import FactorError
     from library.validate import validate_library
 
-    ctx = _corr_context(n_dates=1500)
+    ctx = _corr_context(n_dates=3000)
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.3)], trials=100)
     factors = _factor_frame(ctx.index)
 
@@ -851,9 +897,9 @@ def test_bad_factor_data_stops_validation_before_the_first_verdict(conn, capsys)
         run(factors.iloc[:900])
     assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 0
 
-    # The segment is rows 1140 to 1500, the last 2 unpaid; 10 of its sessions lose factors.
-    run(factors.drop(index=ctx.index[1200:1210]))
-    assert "no factor data for 10 of 358 sessions" in capsys.readouterr().out
+    # The admission days are rows 2280 to 2635, the last 2 unpaid; 10 of them lose factors.
+    run(factors.drop(index=ctx.index[2400:2410]))
+    assert "no factor data for 10 of 353 sessions" in capsys.readouterr().out
     assert conn.execute("SELECT count(*) AS n FROM verdict").fetchone()["n"] == 1
 
 
