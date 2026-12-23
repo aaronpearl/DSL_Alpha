@@ -175,10 +175,10 @@ def _decision_p(verdict: Verdict, minimum: float) -> float:
     return float(np.max([verdict.significance.p_value, verdict.attribution.p_value]))
 
 
-def shared_bar(p_values: Sequence[float]) -> float:
+def shared_bar(p_values: Sequence[float], rate: float) -> float:
     """The highest p-value that lets one of these tests in, given that they share it."""
-    accepted, _ = discoveries(p_values)
-    return FALSE_DISCOVERY_RATE * max(int(accepted.sum()), 1) / max(len(p_values), 1)
+    accepted, _ = discoveries(p_values, rate)
+    return rate * max(int(accepted.sum()), 1) / max(len(p_values), 1)
 
 
 def decide(
@@ -193,7 +193,7 @@ def decide(
     p_values = [_decision_p(v, minimum) for v in verdicts]
     everything = [*p_values, *earlier]
     accepted, strict = discoveries(everything)
-    bar = shared_bar(everything)
+    bar = shared_bar(everything, FALSE_DISCOVERY_RATE)
     for i, verdict in enumerate(verdicts):
         verdict.decision_p, verdict.p_bar = p_values[i], bar
         verdict.judged_with = len(everything)
@@ -265,7 +265,6 @@ def build_library(
     population: PCAReport | None = None,
     trial_sr_std: float | None = None,
     on_measured: Callable[[int], None] | None = None,
-    on_verdict: Callable[[Verdict], None] | None = None,
 ) -> LibraryResult:
     """Measure every candidate, then decide on all of them together.
 
@@ -274,8 +273,7 @@ def build_library(
     the direction could only come from the segment being judged, so it is an error.
     `earlier` is for `decide`.
 
-    `on_measured` is called with the number done so far, `on_verdict` with each verdict
-    once the set is decided.
+    `on_measured` is called with the number done so far.
     """
     result = LibraryResult()
     if len(in_sample_ic) != len(candidates):
@@ -321,6 +319,4 @@ def build_library(
             if verdict.redundancy.closest:
                 verdict.notes = f"closest: {verdict.redundancy.closest}"
             result.signals[verdict.expression] = signal
-        if on_verdict is not None:
-            on_verdict(verdict)
     return result

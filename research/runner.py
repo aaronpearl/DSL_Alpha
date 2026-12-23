@@ -474,10 +474,10 @@ def library_fingerprints(
     spread *within* a top-20 and cannot tell that this top-20 is where the last five
     cycles ended up too.
 
-    Computed once per cycle rather than per generation: evaluating fifty alphas over the
-    full training panel is not something to repeat every few seconds.
+    Computed once per cycle rather than per generation: it evaluates stored formulas until
+    `limit` different ideas are found, at about half a second each on the real panel.
     """
-    if conn is None:
+    if conn is None or limit <= 0:
         return []
     from library.ideas import different_ideas
     from library.store import best_in_training

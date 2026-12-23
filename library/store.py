@@ -20,14 +20,15 @@ work or where the search is wasting itself.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Concatenate, cast
 
 import numpy as np
 import pandas as pd
@@ -585,42 +586,84 @@ def best_in_training(conn: Connection, before: pd.Timestamp) -> pd.DataFrame:
     )
 
 
+def one_at_a_time[**P, T](
+    judge: Callable[Concatenate[Connection, P], T],
+) -> Callable[Concatenate[Connection, P], T]:
+    """Refuse to judge while another run is judging.
+
+    A run counts the tries stored before it starts. One that finished in the meantime would
+    go uncounted, and the run that missed it would be the newest, so it would decide.
+    """
+    key = "hashtext('library validate')"
+
+    @functools.wraps(judge)
+    def alone(conn: Connection, /, *args: P.args, **kwargs: P.kwargs) -> T:
+        row = conn.execute(f"SELECT pg_try_advisory_lock({key}) AS held").fetchone()
+        conn.commit()
+        if row is None or not row["held"]:
+            raise LibraryError("another `library validate` is running; run it again afterwards")
+        try:
+            return judge(conn, *args, **kwargs)
+        finally:
+            conn.rollback()
+            conn.execute(f"SELECT pg_advisory_unlock({key})")
+            conn.commit()
+
+    return alone
+
+
 def tried_on(
     conn: Connection,
     snapshot: SnapshotRef,
+    inputs: dict[str, str],
     horizon: int,
     days: pd.DatetimeIndex,
-    but: Sequence[str],
+    now: Sequence[str],
     first_judged: pd.Timestamp,
 ) -> list[dict[str, Any]]:
     """Every other test already made on any of these admission days, as `{alpha, horizon, p}`.
 
-    One per alpha and horizon, from this snapshot if it was judged on it and else from the
-    latest; the alphas `but` are being tested again at `horizon`. Later studies count too. A
-    verdict without a p-value counts as a miss, and so does one that read `first_judged` or
-    later: the days that judge the book may not lower the bar. One from before judgements were
-    recorded does not say its days or horizon, and counts once.
+    A test is one formula at one horizon on one set of inputs. Repeating it is not a new try;
+    repeating it on a newer download is. The formulas `now` are being tested on `inputs`, so
+    only what was tried besides that is returned. Tests made by later studies count too.
+
+    A formula counts with one p-value, from this snapshot if it has one and else from the
+    latest. Its other tests count as misses, because the same luck may be in all of them. So
+    does a verdict without a p-value, and one that read `first_judged` or later: the days that
+    judge the book may not lower the bar.
     """
-    return conn.execute(
+    rows = conn.execute(
         """
-        SELECT DISTINCT ON (v.alpha_hash, j.horizon) v.alpha_hash AS alpha, j.horizon,
+        SELECT v.alpha_hash AS alpha, j.horizon, j.settings -> 'inputs' AS inputs,
+               s.content_hash,
                CASE WHEN v.judged_through < %s THEN coalesce(v.decision_p, 1) ELSE 1 END AS p
-        FROM verdict v LEFT JOIN judgement j USING (judgement_id)
+        FROM verdict v JOIN data_snapshot s USING (snapshot_id)
+                       LEFT JOIN judgement j USING (judgement_id)
         WHERE v.segment = 'validation'
           AND (j.judgement_id IS NULL OR (j.first_session <= %s AND j.last_session >= %s))
-          AND NOT (v.alpha_hash = ANY(%s) AND coalesce(j.horizon, %s) = %s)
-        ORDER BY v.alpha_hash, j.horizon, (v.snapshot_id = %s) DESC, v.verdict_id DESC
+        ORDER BY (v.snapshot_id = %s) DESC, v.verdict_id DESC
         """,
-        (
-            first_judged.date(),
-            days.max().date(),
-            days.min().date(),
-            list(but),
-            horizon,
-            horizon,
-            snapshot.snapshot_id,
-        ),
+        (first_judged.date(), days.max().date(), days.min().date(), snapshot.snapshot_id),
     ).fetchall()
+    # A verdict from before judgements does not say its horizon. It is the same test as any
+    # other of that formula on that data.
+    judged = {(row["alpha"], row["content_hash"]) for row in rows if row["horizon"] is not None}
+    judged |= {(alpha, snapshot.content_hash) for alpha in now}
+    done = {(alpha, horizon, json.dumps(inputs, sort_keys=True)) for alpha in now}
+    has_a_p = {(alpha, horizon) for alpha in now}
+    tries: list[dict[str, Any]] = []
+    for row in rows:
+        alpha, at = row["alpha"], row["horizon"]
+        if at is None and (alpha, row["content_hash"]) in judged:
+            continue
+        data = row["content_hash"] if at is None else json.dumps(row["inputs"], sort_keys=True)
+        if (alpha, at, data) in done:
+            continue
+        done.add((alpha, at, data))
+        p = 1.0 if (alpha, at) in has_a_p else float(row["p"])
+        has_a_p.add((alpha, at))
+        tries.append({"alpha": alpha, "horizon": at, "p": p})
+    return tries
 
 
 def recorded_verdicts(conn: Connection) -> list[dict[str, Any]]:
@@ -650,11 +693,12 @@ def replay_judgement(conn: Connection, judgement_id: int) -> pd.DataFrame:
     from validation.pipeline import shared_bar
 
     judgement = conn.execute(
-        "SELECT trials FROM judgement WHERE judgement_id = %s", (judgement_id,)
+        "SELECT trials, settings FROM judgement WHERE judgement_id = %s", (judgement_id,)
     ).fetchone()
     if judgement is None:
         raise LibraryError(f"there is no judgement {judgement_id}")
-    bar = shared_bar([trial["p"] for trial in judgement["trials"]])
+    rate = judgement["settings"]["false_discovery_rate"]
+    bar = shared_bar([trial["p"] for trial in judgement["trials"]], rate)
     frame = pd.DataFrame(
         conn.execute(
             "SELECT a.expression, v.decision_p, v.p_bar, v.accepted, v.rejected_by "
@@ -668,10 +712,15 @@ def replay_judgement(conn: Connection, judgement_id: int) -> pd.DataFrame:
     return frame
 
 
-#: The latest verdict on each alpha at each horizon. Older ones stay in the table.
+#: The latest verdict on each alpha at each horizon. Older ones stay in the table. One from
+#: before judgements does not say its horizon, so any judgement of that alpha is later.
 LATEST_VERDICTS = """
     SELECT DISTINCT ON (v.alpha_hash, j.horizon) v.*, j.horizon
     FROM verdict v LEFT JOIN judgement j USING (judgement_id)
+    WHERE v.judgement_id IS NOT NULL OR NOT EXISTS (
+        SELECT 1 FROM verdict newer
+        WHERE newer.alpha_hash = v.alpha_hash AND newer.judgement_id IS NOT NULL
+    )
     ORDER BY v.alpha_hash, j.horizon, v.verdict_id DESC
 """
 

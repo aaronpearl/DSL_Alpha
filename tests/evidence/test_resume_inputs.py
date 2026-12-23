@@ -129,3 +129,15 @@ def test_the_volume_alone_moves_scores_that_were_kept(search):
     assert abs(before - score()) > 1e-3
     with pytest.raises(runner.CheckpointError, match="changed since then: .*volume"):
         search(1)
+
+
+def test_a_checkpoint_from_before_the_inputs_were_kept_is_refused(search):
+    """Nothing says what its formulas started from, so they may not be stored as if it did."""
+    import json
+
+    bundle = search.snapshot.parent / "run_checkpoint.json"
+    saved = json.loads(bundle.read_text())
+    del saved["metadata"]["inputs"]
+    bundle.write_text(json.dumps(saved))
+    with pytest.raises(runner.CheckpointError, match="changed since then: inputs"):
+        search(1)

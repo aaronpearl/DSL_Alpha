@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import psycopg
 import pytest
-from conftest import make_context
+from conftest import TEST_DSN, make_context
 
+from library import LibraryError, connect
+from library.show import accepted
 from library.show import main as show
-from library.store import recorded_verdicts, replay_judgement
+from library.store import one_at_a_time, recorded_verdicts, replay_judgement
 from library.validate import candidates
 from research.runner import library_seed
 from research.strategy import admitted, build_signals
@@ -100,7 +102,7 @@ def test_a_judgement_says_what_it_was_made_from(conn, judge):
 @pytest.mark.parametrize(
     ("sessions", "bar"),
     # The admission days of 950 sessions overlap those of 900. Those of 1,800 do not.
-    [(950, AMONG_TWENTY), (1800, ALONE)],
+    [(950, pytest.approx(0.10 / 21)), (1800, ALONE)],
 )
 def test_later_tries_change_a_new_judgement_and_never_an_old_one(
     conn, judge, capsys, monkeypatch, sessions, bar
@@ -119,6 +121,60 @@ def test_later_tries_change_a_new_judgement_and_never_an_old_one(
     said = capsys.readouterr().out
     assert "Judgement 1, replayed from the tries it counted then" in said
     assert "the same decisions" in said
+
+
+def counted(conn):
+    """The p-value of every try the newest judgement shared its bar with."""
+    rows = conn.execute("SELECT trials FROM judgement ORDER BY judgement_id DESC").fetchall()
+    return sorted(trial["p"] for trial in rows[0]["trials"])
+
+
+def test_a_test_repeated_on_a_newer_download_is_another_try(conn, judge):
+    """Trying until it works: five downloads of the same days, and the best of them passes."""
+    for sessions, p in ((900, 0.40), (905, 0.30), (910, 0.20), (915, 0.15), (920, 0.09)):
+        on = make_context(seed=0, n_dates=sessions)
+        (last,) = judge(limit=1, on=on, first=p).to_dict("records")
+    assert counted(conn) == [0.09, 1.0, 1.0, 1.0, 1.0]
+    assert last["p_bar"] == pytest.approx(0.10 / 5) and not last["accepted"]
+    # The same test on the same data is not a new one.
+    judge(limit=1, on=on, first=0.09)
+    assert len(counted(conn)) == 5
+
+
+def test_two_validations_cannot_run_at_once(conn, judge):
+    """The second would not count what the first is about to store, and be the newest."""
+    other = connect(TEST_DSN)
+    try:
+
+        @one_at_a_time
+        def first(other):
+            with pytest.raises(LibraryError, match="another `library validate` is running"):
+                judge(limit=1)
+            assert recorded_verdicts(conn) == []
+
+        first(other)
+        assert judge(limit=1).accepted.all(), "the first one let go"
+        first_again = one_at_a_time(lambda other: "it ran")
+        assert first_again(other) == "it ran", "and so did the second"
+    finally:
+        other.close()
+
+
+def test_a_verdict_from_before_judgements_is_superseded_and_counted_once(conn, judge):
+    judge(limit=20, rest=1e-6)
+    by_hand(conn, OLD)
+    assert len(accepted(conn)) == 20
+    judge(limit=20)
+    assert len(counted(conn)) == 20, "the same formulas on the same data"
+    assert accepted(conn).empty, "a rejection takes back an older acceptance here too"
+    judge(limit=1)
+    assert len(counted(conn)) == 20
+
+
+def test_a_replay_uses_the_rate_that_was_decided_with(conn, judge, monkeypatch):
+    judge(limit=1)
+    monkeypatch.setattr("validation.pipeline.FALSE_DISCOVERY_RATE", 0.02)
+    assert replayed(conn, 1) == (ALONE, True)
 
 
 def test_a_later_judgement_does_not_speak_for_an_earlier_study(conn, judge, capsys):

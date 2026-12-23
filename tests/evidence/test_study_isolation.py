@@ -95,6 +95,7 @@ def test_a_large_family_does_not_crowd_out_the_other_ideas(conn):
     others = [("cs_rank(ts_returns(volume, 5))", 0.2), ("cs_rank(ts_slope(volume, 10))", 0.1)]
     _record_run(conn, study, [*family, *others], trials=99)
     assert len(library_fingerprints(conn, searched, before, 3)) == 3
+    assert library_fingerprints(conn, searched, before, 0) == [], "0 lets it rediscover them"
     seeds = [canonical(e) for e in library_seed(conn, searched, before, 3, max_share=1.0)]
     assert seeds == [family[0][0], *(text for text, _ in others)]
 

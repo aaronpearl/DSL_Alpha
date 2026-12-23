@@ -738,9 +738,11 @@ def judge_top(conn, monkeypatch):
 
     monkeypatch.setattr("validation.pipeline.measure", measured)
 
-    def run(limit, as_of="2024-01-02", rest=None, horizon=5, on=ctx):
-        """`rest`, when given, is the p-value of every alpha but the first."""
+    def run(limit, as_of="2024-01-02", rest=None, horizon=5, on=ctx, first=None):
+        """`first` and `rest`, when given, are the p-values of the first alpha and the others."""
         with monkeypatch.context() as patch:
+            if first is not None:
+                patch.setitem(p_values, formulas[0], first)
             if rest is not None:
                 for text in formulas[1:]:
                     patch.setitem(p_values, text, rest)
@@ -782,7 +784,7 @@ def test_verdicts_from_before_the_p_value_was_stored_count_as_tried(conn, judge_
     by_hand(conn, OLD + ", decision_p = NULL, p_bar = NULL, judged_with = NULL")
     judge_top(limit=1)
     assert _verdicts(conn)["ts_mean(close, 10)"] == FIRST_OF_TWENTY
-    assert "19 other alphas were judged on these days before" in capsys.readouterr().out
+    assert "19 other tests were made on these days before" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("sessions", [None, 0, -1])

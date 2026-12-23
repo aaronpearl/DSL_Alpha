@@ -47,6 +47,7 @@ from .store import (
     Connection,
     best_in_training,
     connect,
+    one_at_a_time,
     record_evaluation,
     record_judgement,
     record_snapshot,
@@ -152,6 +153,7 @@ def _metrics(expr: Expr, ctx: Context, horizon: int) -> dict[str, Any]:
     }
 
 
+@one_at_a_time
 def validate_library(
     conn: Connection,
     full: Context,
@@ -241,9 +243,13 @@ def validate_library(
             f"count{'' if plural else 's'} as tried: " + "; ".join(v.expression for v in unreadable)
         )
     offered = [str(value) for value in frame.alpha_hash]
-    others = tried_on(conn, snapshot, horizon, oos.score_index, offered, judgement.score_index[0])
+    # What a verdict reads: nothing after the admission days.
+    inputs = fingerprint_inputs(oos, factors=factors.loc[: oos.index[-1]])
+    others = tried_on(
+        conn, snapshot, inputs, horizon, oos.score_index, offered, judgement.score_index[0]
+    )
     if others:
-        print(f"{len(others)} other alphas were judged on these days before and count as tried")
+        print(f"{len(others)} other tests were made on these days before and count as tried")
 
     bar = Progress(len(parsed), label="validating") if show_progress else None
 
@@ -270,7 +276,7 @@ def validate_library(
         judged = [{"alpha": v.alpha_hash, "horizon": horizon, "p": v.decision_p} for v in verdicts]
         trials = [*judged, *others]
         for verdict in unreadable:
-            verdict.p_bar = shared_bar([trial["p"] for trial in trials])
+            verdict.p_bar = shared_bar([trial["p"] for trial in trials], FALSE_DISCOVERY_RATE)
             verdict.judged_with = len(trials)
             verdict.judged_through = oos.index[-1].date()
         judgement_id = record_judgement(
@@ -283,7 +289,7 @@ def validate_library(
                 "false_discovery_rate": FALSE_DISCOVERY_RATE,
                 "limit": limit,
                 "code": code_version(),
-                "inputs": fingerprint_inputs(full, factors=factors),
+                "inputs": inputs,
             },
             trials,
         )

@@ -57,10 +57,10 @@ sessions, up from 30. The overfitting statistic keeps rejecting when it cannot b
 whether a study may declare that it does not apply waits for ST-01.
 
 **D14. Judgements are added, and a study reads the newest it may.** (2026-12) An acceptance used
-to outlive a later rejection. A study takes the newest judgement at its horizon that ended
-before its judged days, then asks what it said. A replay uses the tries counted then; a new
-judgement counts every try so far, later studies included. Formulas from searches that did not
-record what they started from are exploratory and can never support a claim.
+to outlive a later rejection. A study takes the judgement made last at its horizon, of those that
+ended before its judged days, then asks what it said. A replay uses the tries counted then. A new
+judgement counts every try so far on overlapping days; repeating a test on a newer download is a
+new try. Formulas from searches that did not record what they started from are exploratory.
 
 ## Tried and rejected
 
