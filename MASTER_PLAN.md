@@ -368,6 +368,84 @@ Before deleting, check whether `benchmarks/` or `research/` imports anything fro
 
 *Proof.* The 800-noise trial on six seeds: refused for equal weight and for the model. The planted edge of EV-04 is still accepted.
 
+### EV-09
+
+**Later pruning must not change an earlier study.** EV-09 to EV-17 were added 2026-12-23, after an outside review of `7b1a20e` said not ready for GATE-A. The owner settled the decisions in them.
+
+*Problem.* `best_in_training` respects dates, but pruning wrote a permanent mark on the formula that every earlier study then obeyed. Two near-copies, 0.30 and 0.20 on a 900-session history: once a longer history had scored the second 0.93 and pruned, the earlier study fell from 2 candidates to 1 and lost its stronger formula.
+
+*Change.* A duplicate decision may affect a study only if it used nothing after that study's own training boundary. Work duplicates out at read time, or store the boundary with each decision, whichever is simpler.
+
+*Proof.* The two-history case leaves seeds, fingerprints, candidates and directions unchanged.
+
+### EV-10
+
+**Keep every judgement, and use the right one.**
+
+*Problem.* An acceptance survived a later rejection, because the strategy looked for acceptances first. Judging again overwrote the old verdict, also at another horizon. Later verdicts changed an earlier study's bar. A verdict with the wrong segment or a search from later dates was used.
+
+*Change.* Judgements are only added. Each stores horizon, segment, dates, data and settings identity, bar and the exact set of trials it counted. A study takes the newest complete judgement at its horizon that ended before its judged days, then asks whether it accepted. A replay uses the stored trials; a new judgement counts every try so far on overlapping days. The strategy refuses, by name, a verdict without the right segment, an end date, a direction, or a search that trained before the admission days. Formulas from searches whose origin nobody recorded are exploratory.
+
+*Proof.* Each case above has a test, and the old judgement is still readable afterwards.
+
+### EV-11
+
+**Resume must not reuse scores from different data.**
+
+*Problem.* With `--no-library` and only the volume changed, 5 of 29 cached scores were stale after a resume, one with the wrong direction.
+
+*Change.* Fingerprint every input that affects a score: prices, volume, market, sectors, universe, factors, settings. Refuse to resume when any changed.
+
+*Proof.* Changing any single input makes resume refuse and name it, on both routes.
+
+### EV-12
+
+**No command may read a reserved row, not even to discard it.**
+
+*Problem.* Files were read and hashed whole and cut afterwards. The exposure record ended on 2026-08-17.
+
+*Change.* Separate price, sector, market and factor files that end on 2021-12-31. Every command, worker, benchmark and the doctor opens and hashes only those and refuses a file with a later row. One publishing command makes them; nothing else opens the full files, and it scores nothing. Everything from 2022-01-01 on is closed, with no end date. RS-07 defines any paper trading dates.
+
+*Proof.* At the lowest read level, no route reads a reserved row.
+
+### EV-13
+
+**Migration 008 must not lose old exposure.**
+
+*Problem.* It assumed every old exposure began on 2022-01-01 and deleted the snapshot id and status.
+
+*Change.* Take the interval from the old records and keep the old columns. If an interval is unclear or overlaps the development period, stop before changing anything. Add a read-only check to run first.
+
+*Proof.* The two old histories of the review, an empty database and a normal version 7 database; running it twice is safe.
+
+### EV-14
+
+**A missing comparison must reject.**
+
+*Problem.* With one of 22 compared strategies entirely missing, the result was still accepted.
+
+*Change.* Before the deflated Sharpe or the overfitting probability, check that every declared comparison exists, covers the judged dates and has enough observations. Report the noise-only reference, the measured spread, the number of comparisons and the hurdle. Do not change the hurdle.
+
+*Proof.* Remove or shorten one comparison: rejected, and named.
+
+### EV-15
+
+**Count ideas, not copies.**
+
+*Problem.* With 40 copies of one real signal, 7 of 20 sets let noise in, against 4 of 20 without them.
+
+*Change.* One discovery is one independent idea. `library validate` groups near-copies on the search days, judges the one with the best training score, and reports ideas and formulas.
+
+*Proof.* The same 20 paired sets, seeds 73700 to 73719, and the numbers of EV-06 measured again on the new path.
+
+### EV-16
+
+**One command that really tests GATE-A.** `scripts/check.sh gate-a` runs the full check, the database tests, all synthetic evidence and every new test above on one clean commit, and saves each batch as it finishes. A skipped or missing test is a failure. Slow synthetic evidence and tests that need real data get separate markers. Ridge and trees both go through the production acceptance decision. It is a tool: running it is not GATE-A.
+
+### EV-17
+
+**Correct the written record**, where the review found a claim stronger than the evidence. Name the commit beside every number that differs between pull requests.
+
 ### GATE-A
 
 **Can the instrument tell signal from noise?** All must hold, in one run, recorded:
