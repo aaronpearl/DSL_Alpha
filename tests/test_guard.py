@@ -85,6 +85,7 @@ MUST_STOP = [
     "git -C a\\ b push origin main",
     "git -C /x;dropdb dsl_alpha",
     "git add ./",
+    "git pull --no-verify origin task/x",
 ]
 MUST_ALLOW = [
     "detect-secrets scan --baseline .secrets.baseline --no-verify",

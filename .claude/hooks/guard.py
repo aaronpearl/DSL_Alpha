@@ -32,7 +32,7 @@ BLOCKED_COMMANDS = [
     (r"\bgit\s+(reset\s+--hard|clean\s+-\w*f)", "This discards work that may not be yours."),
     # Not only the rest of the command: a message before it may hold any character.
     (
-        r"\bgit\s+(commit|push|merge|rebase|revert|cherry-pick|am)\b[\s\S]*\s--no-verify\b",
+        r"\bgit\s+(commit|push|pull|merge|rebase|revert|cherry-pick|am)\b[\s\S]*\s--no-verify\b",
         "Do not skip checks.",
     ),
 ]
