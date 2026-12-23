@@ -1,0 +1,15 @@
+{
+  "task": "EV-14",
+  "tested": "The same sets, and the limit of the hurdle (D15)",
+  "date": "2026-12-23",
+  "commit": "79811dc",
+  "data": "synthetic",
+  "dates_covered": "538 synthetic sessions",
+  "trials": "6 damaged sets; one book of net Sharpe +3.25 beside ten rivals",
+  "numbers": {
+    "damaged sets": "6 of 6 rejected, the book named",
+    "hurdle with rivals at +0 / +2 / +4": "3.10 / 3.61 / 5.19"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q tests/test_strategy_tier.py"
+}

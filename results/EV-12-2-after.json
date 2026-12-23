@@ -1,0 +1,15 @@
+{
+  "task": "EV-12",
+  "tested": "Research opens only files that end with 2021",
+  "date": "2026-12-23",
+  "commit": "b31759b",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "8 commands",
+  "numbers": {
+    "closed rows read": "0 on all eight",
+    "a file with one later or undated row": "refused before a row is read"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s tests/evidence/test_reserve_unread.py"
+}

@@ -1,0 +1,15 @@
+{
+  "task": "EV-15",
+  "tested": "Old rule: one real signal and 40 worthless ones, with 40 copies of the real one counted as finds",
+  "date": "2026-12-23",
+  "commit": "961b499, which works out the old rule beside the new one",
+  "data": "synthetic",
+  "dates_covered": "1,100 synthetic sessions",
+  "trials": "20 sets, seeds 73700 to 73719",
+  "numbers": {
+    "without the copies, sets letting something worthless in": "0 of 20",
+    "with the copies": "11 of 20, 16 signals"
+  },
+  "result": "fail",
+  "command": "python -m pytest -q -s tests/evidence/test_admission.py -k copies_of_a_real"
+}

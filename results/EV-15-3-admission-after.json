@@ -1,0 +1,16 @@
+{
+  "task": "EV-15",
+  "tested": "The admission figures of EV-06, measured again on the new path",
+  "date": "2026-12-23",
+  "commit": "961b499",
+  "data": "synthetic",
+  "dates_covered": "1,100 synthetic sessions",
+  "trials": "80 sets",
+  "numbers": {
+    "worthless among those let in": "1.2%",
+    "real ones found": "80%",
+    "noise sets letting something in": "2.5%"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s tests/evidence/test_admission.py -k tenth"
+}

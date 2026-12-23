@@ -1,0 +1,15 @@
+{
+  "task": "EV-15",
+  "tested": "The same sets, with the copies judged as one idea",
+  "date": "2026-12-23",
+  "commit": "961b499",
+  "data": "synthetic",
+  "dates_covered": "1,100 synthetic sessions",
+  "trials": "20 sets, seeds 73700 to 73719",
+  "numbers": {
+    "sets letting something worthless in": "0 of 20",
+    "signals decided differently because of the copies": "0"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s tests/evidence/test_admission.py -k copies_of_a_real"
+}

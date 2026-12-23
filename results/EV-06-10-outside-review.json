@@ -1,0 +1,18 @@
+{
+  "task": "EV-06",
+  "tested": "Outside review of the new significance test and admission, on seeds of its own",
+  "date": "2026-12-23",
+  "commit": "7b1a20e",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "400 worthless signals per persistence, 40 sets of 10 real signals, 30 short sets",
+  "numbers": {
+    "false alarms at persistence 0 / 0.5 / 0.9 / 0.98 / 0.998": "7.25 / 6.00 / 5.25 / 8.50 / 5.00%",
+    "real signals found by the whole admission": "337 of 400, 84.25%",
+    "worthless among those let in": "1.39%",
+    "noise sets letting something in": "1 of 40",
+    "short noise sets letting something in": "2 of 30, so not zero"
+  },
+  "result": "pass",
+  "command": "not recorded (run by the reviewer)"
+}

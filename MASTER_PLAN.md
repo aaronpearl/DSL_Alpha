@@ -360,7 +360,7 @@ Before deleting, check whether `benchmarks/` or `research/` imports anything fro
 
 **Pick signals on earlier days than the strategy is judged on.** Added 2026-12-22, approved by the owner.
 
-*Problem.* `library validate` admits alphas on the validation segment, and `research strategy` judges the combined book on later sessions of that same segment. Each forecast is honest; the choice of alphas is not. **Measured** in the EV-04 review, picking the best 20 of 800 noise alphas on those days, six times: the model's book was still refused every time, and the equal-weight book, which D5 makes the primary test, would have passed every time.
+*Problem.* `library validate` admits alphas on the validation segment, and `research strategy` judges the combined book on later sessions of that same segment. Each forecast is honest; the choice of alphas is not. **Measured** in the EV-04 review, picking the best 20 of 800 noise alphas on those days, six times: the model's book was still refused every time, and the equal-weight book, which D5 makes the primary test, passed 5 times in 6 (`387bf77` with the EV-08 test; the EV-04 review had said every time, on another set-up).
 
 *Change.* Cut the development period into three: search, admission, judgement, with a purge of 6 sessions and an embargo at each cut. `library validate` reads the second and `research strategy` scores the third. The strategy test refuses an alpha admitted on a session it is about to judge.
 

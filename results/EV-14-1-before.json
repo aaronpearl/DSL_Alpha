@@ -1,0 +1,14 @@
+{
+  "task": "EV-14",
+  "tested": "Old code: a comparison that is missing or short",
+  "date": "2026-12-23",
+  "commit": "56ac276",
+  "data": "synthetic",
+  "dates_covered": "538 synthetic sessions",
+  "trials": "6 damaged sets of 22 books",
+  "numbers": {
+    "accepted": "6 of 6, net Sharpe +4.00, deflated Sharpe 0.998"
+  },
+  "result": "fail",
+  "command": "python -m pytest -q tests/test_strategy_tier.py"
+}

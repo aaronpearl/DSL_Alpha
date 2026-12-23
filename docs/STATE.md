@@ -3,14 +3,15 @@
 Overwrite this file. Never append to it. Change it only when a decision, a blocker or the
 next step changes.
 
-**Phase** - 1. The repairs EV-01 to EV-08 are done and reviewed, but not merged. No searches,
+**Phase** - 1. The repairs EV-01 to EV-18 are done and reviewed, but not merged. No searches,
 no campaigns, no strategy claims.
 
 **What we know**
 - No strategy is validated. Every verdict recorded before the tag `pre-overhaul` is void in
   both directions: the acceptances and the rejections.
-- On made-up prices the repaired tests refuse noise and find a planted edge. The numbers are in
-  `docs/RESULTS.md`. There is no result on real prices yet.
+- On made-up prices the repaired tests refuse noise and find a strong planted edge. It has to be
+  0.02: at 0.01 both seeds are refused. The numbers and their commits are in `docs/RESULTS.md`.
+  There is no result on real prices yet.
 - `research strategy` rarely accepts a good but realistic strategy on two judged years: 0 of 12
   made-up books near a net Sharpe of 1.2, 6 of 12 near 3.2 (EV-08 in `tasks.json`). Its "no"
   means not proven. The 31-signal study is judged on about 13 years instead (D12).
@@ -18,11 +19,11 @@ no campaigns, no strategy claims.
 - The reserved segment was looked at in the past. It can never support a final claim.
 
 **Next**
-1. The owner merges #38, #39, #40, #41, #42, in that order, each with "Create a merge commit".
-   Delete the merged branch each time, so that GitHub points the next one at `main`. #37 is
-   contained in #38.
-2. The owner says "start GATE-A". It has not been run. That session adds its own file to
-   `results/` and runs `scripts/results.py`.
+1. The owner merges #38, #39, #40, #41, #42, #43, in that order, each with "Create a merge
+   commit". Delete the merged branch each time, so that GitHub points the next one at `main`.
+   #37 is contained in #38.
+2. The owner says "start GATE-A". It has not been run. That session runs
+   `bash scripts/check.sh gate-a`, adds its own file to `results/` and runs `scripts/results.py`.
 3. Until then an agent may only do CL-03.
 
 **Blocked** - Phase 2 until GATE-A passes. Everything in Phase 4 until gates A and B pass.
@@ -34,4 +35,4 @@ no campaigns, no strategy claims.
 **Waiting on the owner** - the merges and GATE-A. Tasks marked `"owner": true` are the owner's
 to start.
 
-**Known problems, not fixed** - noted in the evidence of ST-01, ST-02 and CL-01.
+**Known problems, not fixed** - noted in the evidence of DA-01, ST-01, ST-02 and CL-01.

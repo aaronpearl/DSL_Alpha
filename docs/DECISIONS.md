@@ -44,7 +44,7 @@ The search keeps 76% because stored alphas were fitted there. Revisit once those
 formulas a search is steered away from, and the one that stands for its near-copies are chosen
 by training score, from searches that ended before the admission days. Untrue until EV-09: a mark
 left by pruning a longer history changed earlier studies. Each study now works out copies from
-its own search days; nothing is stored and `library prune` is gone. D3's library is not affected.
+its own search days; no formula carries a mark, `library prune` is gone. D3 is not affected.
 
 **D12. The 76/12/12 split is for searched alphas.** (2026-12) It limits D10. The main test of the
 fixed 31-signal study fits and picks nothing, so that study follows section 6 of MASTER_PLAN.md:

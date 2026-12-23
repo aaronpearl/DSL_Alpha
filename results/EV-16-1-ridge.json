@@ -1,0 +1,16 @@
+{
+  "task": "EV-16",
+  "tested": "Ridge in place of trees, through the whole production decision",
+  "date": "2026-12-23",
+  "commit": "61a848c",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "9 pools of 20, 6 pools of 800, 2 pools with a real edge",
+  "numbers": {
+    "twenty worthless": "9 of 9 refused, net Sharpe -1.67 to -0.55",
+    "best 20 of 800": "6 of 6 refused, -1.51 to -0.52",
+    "planted edge 0.02": "accepted on both seeds, +11.28 and +12.42"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s tests/evidence/test_final_strategy.py -k ridge"
+}
