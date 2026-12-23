@@ -90,11 +90,11 @@ def _parse(lines: list[str]) -> pd.DataFrame:
     return frame / 100.0  # French publishes percentages
 
 
-def fetch_factors(cache: Path = FACTOR_CACHE, refresh: bool = False) -> pd.DataFrame:
-    """Daily factor returns as decimals, cached locally."""
-    if cache.exists() and not refresh:
-        return pd.read_parquet(cache)
+def download_factors(cache: Path = FACTOR_CACHE) -> pd.DataFrame:
+    """Download the daily factor returns, as decimals, up to today.
 
+    The file holds closed dates. Research reads the part that `data.publish` cut from it.
+    """
     five = _parse(_download_csv(FIVE_FACTOR_URL))
     momentum = _parse(_download_csv(MOMENTUM_URL))
     momentum.columns = ["Mom"] + list(momentum.columns[1:])
@@ -123,7 +123,8 @@ def factors_on_realization(
     missing = [c for c in columns if c not in factors.columns]
     if missing:
         raise FactorError(
-            f"factor file is missing {missing}; download it again with `python -m data.factors`"
+            f"factor file is missing {missing}; download it again with `python -m data.factors` "
+            "and run `python -m data.publish` for a new release"
         )
     position = calendar.get_indexer(signal_index)
     if (position < 0).any():
@@ -136,5 +137,6 @@ def factors_on_realization(
 
 
 if __name__ == "__main__":
-    fetched = fetch_factors(refresh=True)
+    fetched = download_factors()
     print(f"{len(fetched)} days to {fetched.index[-1]:%Y-%m-%d}: {', '.join(fetched.columns)}")
+    print("research reads them after `python -m data.publish`")

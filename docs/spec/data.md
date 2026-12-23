@@ -12,6 +12,14 @@
 - Rolling windows count sessions, not calendar days. All panels share one exchange calendar.
 - History starts 2004-01-01. The membership record is materially incomplete before that.
 
+## Full files and development files
+
+A release in `data/cache/panels/` and the downloaded factor file run up to the day they were
+made, so they hold closed dates. `python -m data.publish` cuts both at 2021-12-31 into one new
+directory in `data/cache/development/`. It is the only code that opens the full files after they
+are built, and it scores nothing. Everything else opens only the development files. It looks in
+the footer of each file for the last date, and refuses a later one before it hashes or reads.
+
 ## Things Tiingo does that will hurt you
 
 - **Dead stocks keep printing.** After a name stops trading, its last close repeats with

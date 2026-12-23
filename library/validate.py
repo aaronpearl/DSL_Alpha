@@ -32,7 +32,6 @@ import pandas as pd
 
 from backtesting.metrics import ic_summary, rank_ic, rank_ic_within_sector, sharpe
 from backtesting.returns import alpha_returns, forward_returns
-from data.factors import fetch_factors
 from data.panels import code_version
 from data.panels_io import fingerprint_inputs
 from dsl import Context, Expr, evaluate_alpha, parse
@@ -157,10 +156,10 @@ def validate_library(
     conn: Connection,
     full: Context,
     as_of: pd.Timestamp,
+    factors: pd.DataFrame,
     limit: int = 300,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
-    factors: pd.DataFrame | None = None,
     show_progress: bool = True,
     timing: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
@@ -180,9 +179,7 @@ def validate_library(
 
     snapshot = record_snapshot(conn, full.panels, as_of)
     # Before the first candidate, so that a bad file stops the run while it is cheap.
-    # Injectable so the suite never reaches the network.
     thresholds = thresholds or Thresholds()
-    factors = fetch_factors() if factors is None else factors
     _, lost, sessions = segment_factors(factors, oos, thresholds.min_oos_dates)
     if lost:
         print(
@@ -326,7 +323,7 @@ def validate_library(
 
 
 def main() -> None:
-    from data.panels_io import latest_snapshot, load_context
+    from data.panels_io import latest_snapshot, load_context, load_factors
 
     parser = argparse.ArgumentParser(
         prog="python -m library validate",
@@ -346,6 +343,7 @@ def main() -> None:
         conn,
         load_context(path),
         pd.Timestamp(path.name),
+        load_factors(path),
         limit=args.limit,
         horizon=args.horizon,
         show_progress=not args.quiet,

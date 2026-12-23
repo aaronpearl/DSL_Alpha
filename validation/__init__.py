@@ -1,7 +1,7 @@
 """Deciding which alphas are real: holdout, multiple testing, factors, redundancy."""
 
 from backtesting.returns import alpha_returns
-from data.factors import FactorError, factors_on_realization, fetch_factors
+from data.factors import FactorError, factors_on_realization
 
 from .attribution import Attribution, attribute, kalman_betas
 from .attribution_report import redundancy_attribution, summarise
@@ -79,7 +79,6 @@ __all__ = [
     "correlation_matrix",
     "effective_trials",
     "factors_on_realization",
-    "fetch_factors",
     "kalman_betas",
     "measure",
     "pca_report",

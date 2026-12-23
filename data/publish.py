@@ -1,0 +1,87 @@
+"""Cut a full download at the end of the development period.
+
+    python -m data.publish
+
+The prices, sectors and market series of a release, and the factor returns, are written once
+more with nothing after the development period in them. Every other command opens only those
+files. This is the only code that opens the full ones after they are built, and it computes
+nothing from them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from .factors import FACTOR_CACHE, FACTOR_COLUMNS
+from .panels import code_version, write_snapshot
+from .panels_io import (
+    DEVELOPMENT_END,
+    DEVELOPMENT_FILES,
+    SNAPSHOT_MANIFEST,
+    SNAPSHOT_SCHEMA_VERSION,
+    SnapshotIntegrityError,
+    check_hashes,
+    newest,
+    snapshot_manifest,
+)
+from .paths import DEVELOPMENT_DIR, PANEL_DIR
+
+
+def publish_development(full: Path, factor_file: Path, directory: Path) -> Path:
+    """Write the development part of `full` and of the factor file as one new snapshot."""
+    manifest = snapshot_manifest(full)
+    if manifest is None:
+        raise SnapshotIntegrityError(f"{full} has no manifest; build it with `data.release`")
+    check_hashes(full, manifest)
+
+    frames: dict[str, pd.DataFrame] = {}
+    for name in DEVELOPMENT_FILES:
+        path = factor_file if name == "factors" else full / f"{name}.parquet"
+        frames[name] = pd.read_parquet(path).loc[:DEVELOPMENT_END]
+        if frames[name].empty:
+            raise SnapshotIntegrityError(f"{path} has nothing up to {DEVELOPMENT_END:%Y-%m-%d}")
+    missing = sorted(set(FACTOR_COLUMNS).difference(frames["factors"].columns))
+    if missing:
+        raise SnapshotIntegrityError(f"{factor_file} has no {', '.join(missing)}")
+
+    close = frames["close"]
+    # Only whether the release passed, and why not. Its other numbers cover the closed years.
+    quality: dict[str, Any] = manifest.get("data_quality", {})
+    return write_snapshot(
+        directory / full.name,
+        frames,
+        {
+            "schema_version": SNAPSHOT_SCHEMA_VERSION,
+            "code_version": code_version(),
+            "as_of": manifest["as_of"],
+            "start_date": close.index[0].date().isoformat(),
+            "end_date": close.index[-1].date().isoformat(),
+            "n_dates": len(close.index),
+            "n_tickers": len(close.columns),
+            "made_from": hashlib.sha256((full / SNAPSHOT_MANIFEST).read_bytes()).hexdigest(),
+            "data_quality": {
+                name: quality[name] for name in ("release_passed", "reason") if name in quality
+            },
+        },
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="python -m data.publish",
+        description="Write the files that research reads: a release up to the development end.",
+    )
+    parser.add_argument("--release", type=Path, help="a full snapshot; defaults to the newest")
+    args = parser.parse_args()
+    full = args.release or newest(PANEL_DIR, "python -m data.release")
+    target = publish_development(full, FACTOR_CACHE, DEVELOPMENT_DIR)
+    print(f"published {target}, which ends on {DEVELOPMENT_END:%Y-%m-%d}")
+
+
+if __name__ == "__main__":
+    main()

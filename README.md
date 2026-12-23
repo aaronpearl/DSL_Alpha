@@ -36,7 +36,8 @@ bash scripts/check.sh full
 |---|---|
 | Refresh membership and sectors | `python -m data.universe` |
 | Download prices | `python -m data.ingest` |
-| Publish a snapshot | `python -m data.release` |
+| Build a full release | `python -m data.release` |
+| Cut the files research may read | `python -m data.publish` |
 | Check the environment | `python -m research doctor` |
 | Search for formulas | `python -m research --help` |
 | Test stored alphas | `python -m library validate --help` |

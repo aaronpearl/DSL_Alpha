@@ -569,7 +569,9 @@ def test_validation_checks_the_schema_and_never_changes_it(conn, monkeypatch):
     current = store.schema_version(conn)
     monkeypatch.setattr(store, "required_schema_version", lambda: current + 1)
     with pytest.raises(LibraryError, match="run `python -m library migrate`"):
-        validate_library(conn, _corr_context(n_dates=300), pd.Timestamp("2024-01-02"))
+        validate_library(
+            conn, _corr_context(n_dates=300), pd.Timestamp("2024-01-02"), factors=pd.DataFrame()
+        )
     assert store.schema_version(conn) == current
 
 

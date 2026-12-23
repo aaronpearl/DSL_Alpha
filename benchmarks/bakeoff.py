@@ -203,9 +203,9 @@ def main(argv: list[str] | None = None) -> None:
     from research.runner import campaign_scoring
     from search import split_context
 
-    ctx = load_context(args.snapshot or latest_snapshot())
-    train, _ = split_context(ctx, TRAIN_FRACTION, purge=args.horizon)
-    scoring = campaign_scoring(train, args.horizon, factor_orthogonal=not args.raw_ic)
+    snapshot = args.snapshot or latest_snapshot()
+    train, _ = split_context(load_context(snapshot), TRAIN_FRACTION, purge=args.horizon)
+    scoring = campaign_scoring(train, args.horizon, not args.raw_ic, snapshot)
 
     result = Bakeoff()
     for seed in range(args.seeds):

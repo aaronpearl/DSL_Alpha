@@ -178,13 +178,15 @@ def require_current_schema(conn: Connection) -> int:
 def require_unexposed(conn: Connection, sessions: pd.Index) -> None:
     """Refuse a panel that holds a session from a period already on record as looked at.
 
-    The record is kept by date, so the same sessions in a newer download are refused too.
+    The record is kept by date, so the same sessions in a newer download are refused too. A
+    period without a last date has no end.
     """
-    for period in conn.execute("SELECT first_date, last_date, purpose FROM exposed_dates"):
-        inside = sessions[
-            (sessions >= pd.Timestamp(period["first_date"]))
-            & (sessions <= pd.Timestamp(period["last_date"]))
-        ]
+    for period in conn.execute(
+        "SELECT first_date, last_date, purpose FROM exposed_dates ORDER BY first_date, last_date"
+    ):
+        inside = sessions[sessions >= pd.Timestamp(period["first_date"])]
+        if period["last_date"] is not None:
+            inside = inside[inside <= pd.Timestamp(period["last_date"])]
         if len(inside):
             raise LibraryError(
                 f"{inside[0]:%Y-%m-%d} to {inside[-1]:%Y-%m-%d} are closed: {period['purpose']}"

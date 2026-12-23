@@ -60,7 +60,7 @@ def search(request, monkeypatch, tmp_path):
         # A manifest that notices nothing, so that only the contents can refuse.
         monkeypatch.setattr("data.panels_io.snapshot_manifest", lambda path: passed)
         monkeypatch.setattr("data.panels_io.verify_snapshot", lambda path: passed)
-    monkeypatch.setattr("data.factors.fetch_factors", lambda: FACTORS)
+    monkeypatch.setattr("data.panels_io.load_factors", lambda path: FACTORS)
     snapshot = write_snapshot(tmp_path / "2026-01-01", DATA)
 
     def run(cycles, **settings):
@@ -104,7 +104,7 @@ def test_any_changed_input_refuses_to_resume(search, monkeypatch):
         write_snapshot(search.snapshot, DATA)
 
     with monkeypatch.context() as patch:
-        patch.setattr("data.factors.fetch_factors", lambda: nudged(FACTORS))
+        patch.setattr("data.panels_io.load_factors", lambda path: nudged(FACTORS))
         with pytest.raises(runner.CheckpointError, match="changed since then: .*factors"):
             search(1)
     with pytest.raises(runner.CheckpointError, match="changed since then: .*tournament_k"):

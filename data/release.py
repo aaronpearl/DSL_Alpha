@@ -47,6 +47,7 @@ def main() -> None:
     require_release_quality(report)
     target = save_panels(replace(panels, data_quality_report=report))
     print(f"released {target} after {len(results)} independent price checks")
+    print("research reads it after `python -m data.publish`")
 
 
 if __name__ == "__main__":

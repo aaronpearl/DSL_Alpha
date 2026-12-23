@@ -11,36 +11,23 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
-from conftest import make_context
+from conftest import make_context, published
 
 import data.panels_io
-from data.panels import PanelSet, save_panels
-from data.panels_io import PRICE_FIELDS, load_context
-from library import LibraryError
+from data.panels_io import load_context, load_factors
+from library import LibraryError, require_unexposed
 
 DEVELOPMENT_END = pd.Timestamp("2021-12-31")
 
 
-def crossing(seed=0):
+def crossing(seed=0, n_dates=300):
     """A synthetic panel with its last 60 sessions after the development period."""
-    ctx = make_context(seed=seed, n_dates=300)
-    index = pd.bdate_range(end="2022-03-25", periods=300)
+    ctx = make_context(seed=seed, n_dates=n_dates)
+    index = pd.bdate_range(end="2022-03-25", periods=n_dates)
     for frame in (*ctx.panels.values(), *ctx.market.values(), ctx.sectors):
         frame.index = index
     assert (index > DEVELOPMENT_END).sum() == 60
     return ctx
-
-
-def written(ctx, directory):
-    return save_panels(
-        PanelSet(
-            panels={name: ctx.panels[name] for name in PRICE_FIELDS},
-            sectors=ctx.sectors,
-            market={"vix": ctx.market["vix"]},
-            as_of=pd.Timestamp("2022-03-25"),
-        ),
-        directory,
-    )
 
 
 # --- loading ------------------------------------------------------------------
@@ -48,20 +35,22 @@ def written(ctx, directory):
 
 def test_a_loaded_panel_ends_with_the_development_period(tmp_path):
     ctx = crossing()
-    loaded = load_context(written(ctx, tmp_path))
+    snapshot = published(ctx, tmp_path)
+    loaded = load_context(snapshot)
     assert loaded.index[-1] == DEVELOPMENT_END
     assert len(loaded.index) == 240
     for frame in (*loaded.panels.values(), *loaded.market.values(), loaded.sectors):
         assert frame.index.equals(loaded.index)
+    assert load_factors(snapshot).index[-1] == DEVELOPMENT_END
 
 
 def test_nothing_that_is_loaded_depends_on_a_later_row(tmp_path):
     ctx = crossing()
-    before = load_context(written(ctx, tmp_path / "a"))
+    before = load_context(published(ctx, tmp_path / "a"))
     for name in ("open", "high", "low", "close", "volume"):
         ctx.panels[name].iloc[240:] *= 3.0
     ctx.market["vix"].iloc[240:] = 99.0
-    after = load_context(written(ctx, tmp_path / "b"))
+    after = load_context(published(ctx, tmp_path / "b"))
     for name, frame in before.panels.items():
         pd.testing.assert_frame_equal(frame, after.panels[name])
     for name, series in before.market.items():
@@ -122,15 +111,25 @@ def test_no_production_code_names_the_segment():
 
 
 def exposed(conn):
-    rows = conn.execute("SELECT * FROM exposed_dates ORDER BY first_date").fetchall()
+    rows = conn.execute("SELECT * FROM exposed_dates ORDER BY first_date, last_date").fetchall()
     conn.commit()
     return rows
 
 
 def test_the_old_reserve_is_on_record_in_every_database(conn):
-    (row,) = exposed(conn)
-    assert row["first_date"] == dt.date(2022, 1, 1)
-    assert row["last_date"] >= dt.date(2026, 8, 17)
+    was_read, closed = exposed(conn)
+    assert was_read["first_date"] == closed["first_date"] == dt.date(2022, 1, 1)
+    assert was_read["last_date"] >= dt.date(2026, 8, 17)
+    assert closed["last_date"] is None
+
+
+@pytest.mark.parametrize("day", ["2022-01-03", "2026-08-17", "2026-08-18", "2041-05-01"])
+def test_every_day_after_the_development_period_is_closed_with_no_end(conn, day):
+    """The record used to end with the last download, which left the next one open."""
+    sessions = pd.DatetimeIndex(["2021-12-31", day])
+    with pytest.raises(LibraryError, match=f"{day} to {day} are closed"):
+        require_unexposed(conn, sessions)
+    require_unexposed(conn, sessions[:1])
 
 
 def test_a_refreshed_snapshot_of_the_same_dates_is_refused(conn):
@@ -149,7 +148,9 @@ def test_validation_and_the_strategy_test_refuse_a_panel_that_reaches_them(conn,
     rows = pd.DataFrame({"alpha_hash": ["a"], "expression": ["cs_rank(close)"]})
     monkeypatch.setattr(validate, "candidates", lambda *args: rows)
     with pytest.raises(LibraryError, match="are closed"):
-        validate.validate_library(conn, crossing(), pd.Timestamp("2026-08-17"))
+        validate.validate_library(
+            conn, crossing(), pd.Timestamp("2026-08-17"), factors=pd.DataFrame()
+        )
     with pytest.raises(LibraryError, match="are closed"):
         strategy.assess(conn, crossing())
 

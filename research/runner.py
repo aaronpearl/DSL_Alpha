@@ -492,14 +492,16 @@ def library_fingerprints(
     return prints
 
 
-def campaign_scoring(train: Context, horizon: int, factor_orthogonal: bool) -> Scoring:
+def campaign_scoring(
+    train: Context, horizon: int, factor_orthogonal: bool, snapshot: Path
+) -> Scoring:
     """What every formula of a run is scored against. Fails here, before the first one."""
     if not factor_orthogonal:
         return build_scoring(train, "raw_ic", horizon)
-    from data.factors import fetch_factors
+    from data.panels_io import load_factors
 
     try:
-        scoring = build_scoring(train, "factor_residual", horizon, fetch_factors())
+        scoring = build_scoring(train, "factor_residual", horizon, load_factors(snapshot))
     except MissingLabelsError:
         raise
     except Exception as exc:
@@ -592,7 +594,7 @@ def run_loop(
     train, later = split_context(full, config.train_fraction, purge=config.horizon)
     first_unseen = later.score_index[0]
 
-    scoring = campaign_scoring(train, config.horizon, config.factor_orthogonal)
+    scoring = campaign_scoring(train, config.horizon, config.factor_orthogonal, snapshot)
     if verbose and scoring.factors is not None:
         log.info(f"scoring residual of {scoring.factors.shape[1]} risk factors")
 

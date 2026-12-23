@@ -6,6 +6,7 @@ out by hand rather than against whatever the data happens to do.
 
 import datetime
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -13,6 +14,10 @@ import pytest
 
 from backtesting.returns import forward_returns
 from data.derived import with_derived
+from data.factors import FACTOR_COLUMNS
+from data.panels import PanelSet, save_panels
+from data.panels_io import PRICE_FIELDS
+from data.publish import publish_development
 from dsl import Context
 from library import LibraryError
 from search.scoring import Scoring
@@ -101,6 +106,29 @@ def recorded(rows: pd.DataFrame) -> list[dict]:
         "offered_before": datetime.date(2000, 1, 4),
     }
     return [{**usable, **row} for row in rows.to_dict("records")]
+
+
+def released(ctx: Context, directory: Path, as_of: str = "2026-01-01") -> Path:
+    """A full release of `ctx`, as `data.release` leaves it, with every date it has."""
+    return save_panels(
+        PanelSet(
+            panels={name: ctx.panels[name] for name in PRICE_FIELDS},
+            market={"vix": ctx.market["vix"]},
+            sectors=ctx.sectors,
+            as_of=pd.Timestamp(as_of),
+            data_quality_report={"summary": {"release_passed": True, "compared": 50}},
+        ),
+        directory,
+    )
+
+
+def published(ctx: Context, directory: Path, factors: pd.DataFrame | None = None) -> Path:
+    """What `data.publish` makes of that release: the snapshot research reads."""
+    if factors is None:
+        factors = pd.DataFrame(0.0, index=ctx.index, columns=FACTOR_COLUMNS)
+    full = released(ctx, directory / "full")
+    factors.to_parquet(directory / "factors.parquet")
+    return publish_development(full, directory / "factors.parquet", directory / "development")
 
 
 @pytest.fixture(autouse=True)

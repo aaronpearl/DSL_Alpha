@@ -71,7 +71,7 @@ def search_inputs(monkeypatch, tmp_path, ctx, factors):
 
     monkeypatch.setattr(runner, "load_context", lambda _: ctx)
     monkeypatch.setattr(runner, "split_context", keep_train)
-    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    monkeypatch.setattr("data.panels_io.load_factors", lambda *a, **k: factors)
     monkeypatch.setattr("search.parallel.ParallelEvaluator", capture)
     with pytest.raises(PoolReached):
         runner.run_loop(
