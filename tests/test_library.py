@@ -951,6 +951,27 @@ def test_pruning_keeps_the_twin_that_was_best_in_training(conn, judge_top, later
     assert [row["expression"] for row in kept] == ["ts_mean(close, 10)"]
 
 
+def test_pruning_compares_twins_on_the_search_days_only(conn):
+    """Later prices may not decide what counts as a twin either."""
+    from dataclasses import replace
+
+    from library.prune import prune_correlated
+    from search import split_context
+
+    ctx = _corr_context(n_dates=900)
+    _record_run(conn, ctx, TWINS, trials=9)
+    cut = split_context(ctx, purge=5)[1].warmup
+    other = _corr_context(seed=1, n_dates=900).panels["close"].to_numpy()
+    close = ctx.panels["close"].copy()
+    close.iloc[cut:] = other[cut:]
+    edited = replace(ctx, panels={**ctx.panels, "close": close})
+    before, after = (
+        prune_correlated(conn, panel, threshold=0.5, apply=False).pairs for panel in (ctx, edited)
+    )
+    assert len(before) == 1
+    pd.testing.assert_frame_equal(before, after)
+
+
 def test_migration_11_clears_the_old_pruning_marks(conn):
     """They were made by verdicts that do not say which days they read."""
     from library import create_schema

@@ -6,8 +6,8 @@ larger than it is, seeds the next search back into the same corner, and hands th
 ensemble collinearity to overfit.
 
 Pruning keeps the better of any correlated pair, and "better" is the training score. A
-verdict does not count: the next search starts from what pruning keeps, and it would then be
-admitted on the days that chose where it started.
+verdict does not count, and neither does any later price: the next search starts from what
+pruning keeps, and it would then be admitted on the days that chose where it started.
 
 **Superseded alphas are marked, not deleted.** The deflated Sharpe ratio needs to know
 how many candidates were examined — that is the whole basis of the multiple-testing
@@ -74,13 +74,14 @@ def prune_correlated(
     the sign flipped, which the search treats as equivalent and so must this.
     """
     ensure_column(conn)
-    frame = best_in_training(conn, split_context(ctx)[1].score_index[0], limit)
+    searched, admission, _ = split_context(ctx)
+    frame = best_in_training(conn, admission.score_index[0], limit)
     if frame.empty:
         return PruneReport(pairs=pd.DataFrame())
 
     kept: list[tuple[str, pd.DataFrame]] = []
     superseded: list[dict[str, Any]] = []
-    # Each candidate is evaluated against the whole panel and compared with everything
+    # Each candidate is evaluated on every search day and compared with everything
     # kept so far, so this is slow enough to be worth reporting on.
     bar = Progress(len(frame), label="pruning") if show_progress else None
 
@@ -89,7 +90,7 @@ def prune_correlated(
             bar.update(position, f"kept {len(kept)}, superseded {len(superseded)}")
         try:
             expression = str(row.expression)
-            signal = evaluate_alpha(parse(expression), ctx)
+            signal = evaluate_alpha(parse(expression), searched)
         except Exception:  # noqa: BLE001 - an unevaluable alpha is left alone
             continue
 
