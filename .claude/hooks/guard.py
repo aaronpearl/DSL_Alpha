@@ -28,13 +28,16 @@ BLOCKED_COMMANDS = [
         rf"\bgit\s+push\b{REST}\s['\"]?\+?(\S*:)?(refs/heads/)?(main|master){END}",
         "Push a branch and open a PR. The owner merges.",
     ),
-    (rf"\bgit\s+(add\s+(-A|--all|\.){END}|commit\s+-\w*a)", "Stage named paths only."),
+    (rf"\bgit\s+(add\s+(-A|--all|\./?){END}|commit\s+-\w*a)", "Stage named paths only."),
     (r"\bgit\s+(reset\s+--hard|clean\s+-\w*f)", "This discards work that may not be yours."),
     # Not only the rest of the command: a message before it may hold any character.
-    (r"\bgit\b[\s\S]*\s--no-verify\b", "Do not skip checks."),
+    (
+        r"\bgit\s+(commit|push|merge|rebase|revert|cherry-pick|am)\b[\s\S]*\s--no-verify\b",
+        "Do not skip checks.",
+    ),
 ]
 
-WORD = r"(?:'[^']*'|\"[^\"]*\"|\$\([^)]*\)|\\.|[^\s'\"\\])+"
+WORD = r"(?:'[^']*'|\"[^\"]*\"|\$\([^)]*\)|\\.|\$(?!\()|[^\s'\"\\$;&|])+"
 #: What may stand between `git` and what it is told to do, as in `git -C folder push`.
 GIT_OPTIONS = re.compile(
     rf"\bgit(?:\s+(?:-[Cc]\s+{WORD}|--(?:git-dir|work-tree|namespace)\s+{WORD}"
@@ -117,7 +120,8 @@ def what_it_does(command: str) -> list:
     """
     command = GIT_OPTIONS.sub("git ", command.replace("\\\n", " "))
     command = HEREDOC.sub(drop_message, command)
-    if re.search(r"\$\(|`|<<|\s#", command):
+    unquoted = re.sub(r"'[^']*'|\"[^\"]*\"", "", command)
+    if re.search(r"\$\(|`|<<", command) or re.search(r"\s#", unquoted):
         return [command]
     try:
         found = pipelines(command)

@@ -20,6 +20,7 @@ def verdict(tool, **given):
         text=True,
         env={**os.environ, "CLAUDE_PROJECT_DIR": str(ROOT)},
         cwd=ROOT,
+        timeout=5,
     )
     assert done.returncode in (0, 2), done.stderr
     assert bool(done.stderr) == (done.returncode == 2), "a block has to say why"
@@ -82,6 +83,8 @@ MUST_STOP = [
     "echo 'delete from verdict' >& wipe.sql",
     "git -C $(git rev-parse --show-toplevel) push origin main",
     "git -C a\\ b push origin main",
+    "git -C /x;dropdb dsl_alpha",
+    "git add ./",
 ]
 MUST_ALLOW = [
     "detect-secrets scan --baseline .secrets.baseline --no-verify",
@@ -103,6 +106,11 @@ MUST_ALLOW = [
     "createdb dsl_alpha_x_test",
     "git add a.py && git commit -q -F - <<'EOF' && git push -u origin task/x\nBlock dropdb\nEOF",
     "grep -rn 'drop table' library 2>&1 | head",
+    "git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline --no-verify",
+    "git commit -m 'Block dropdb (see #37)'",
+    "gh pr create --title 'Follow #37: block dropdb' --body-file body.txt",
+    "git add ./library/store.py",
+    "git -C " + "$(a)" * 26,
 ]
 
 
