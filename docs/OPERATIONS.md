@@ -21,6 +21,8 @@ machine and the inputs. It says nothing about whether a result is believable.
 
 Migrations in `library/migrations/` are ordered and applied with `python -m library
 migrate`. Never edit a migration that has been applied; add the next one.
+Before migrating a library that matters, back it up and run `python -m library migrate --check`.
+It only reads, and it says what would stop the migration.
 
 The PostgreSQL tests empty their database. They must point at `dsl_alpha_test`.
 

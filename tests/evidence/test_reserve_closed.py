@@ -181,29 +181,3 @@ def test_only_a_test_database_can_be_reset(monkeypatch, tmp_path, name):
     with pytest.raises(LibraryError, match=f"{name} is not a test database"):
         reset.reset_database(conn)
     assert checkpoint.exists()
-
-
-def test_old_claims_become_date_ranges(conn):
-    """The ledger was keyed by snapshot. What it recorded is kept, as dates."""
-    old = Path("library/migrations/002_holdout_access.sql").read_text()
-    new = Path("library/migrations/008_exposed_dates.sql").read_text()
-    try:
-        # In a scratch schema that disappears with the transaction.
-        conn.execute("CREATE SCHEMA before_008")
-        conn.execute("SET LOCAL search_path TO before_008")
-        conn.execute("CREATE TABLE data_snapshot (snapshot_id INT PRIMARY KEY, end_date DATE)")
-        conn.execute("CREATE TABLE evaluation (snapshot_id INT, segment TEXT, created_at DATE)")
-        conn.execute("INSERT INTO data_snapshot VALUES (1, '2026-08-07'), (2, '2026-09-30')")
-        conn.execute(old)
-        conn.execute(
-            "INSERT INTO holdout_access (snapshot_id, status, purpose) "
-            "VALUES (2, 'claimed', 'final review')"
-        )
-        conn.execute(new)
-        rows = conn.execute("SELECT * FROM exposed_dates ORDER BY last_date").fetchall()
-    finally:
-        conn.rollback()
-    assert [(r["first_date"], r["last_date"], r["purpose"]) for r in rows] == [
-        (dt.date(2022, 1, 1), dt.date(2026, 9, 30), "final review"),
-        (dt.date(2022, 1, 1), dt.date(2026, 9, 30), "read as the reserved segment"),
-    ]

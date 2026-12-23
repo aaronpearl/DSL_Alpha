@@ -7,6 +7,7 @@ python -m library show --alpha <hash>   one alpha in full
 python -m library validate              score stored alphas out of sample
 python -m library reset                 empty the library
 python -m library migrate               apply schema changes
+python -m library migrate --check       only read: say whether they can be applied
 """
 
 from __future__ import annotations

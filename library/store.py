@@ -134,6 +134,7 @@ def create_schema(conn: Connection) -> None:
             version = int(path.name.split("_", 1)[0])
             if version in applied:
                 continue
+            check_before(conn, version)
             conn.execute(path.read_text())
             conn.execute(
                 "INSERT INTO schema_migration (version, name) VALUES (%s, %s)",
@@ -143,6 +144,17 @@ def create_schema(conn: Connection) -> None:
     except Exception:
         conn.rollback()
         raise
+
+
+def check_before(conn: Connection, version: int) -> None:
+    """Run what a migration asks of the old rows. It reads only, and names what is wrong."""
+    path = MIGRATIONS_PATH / f"before_{version:03d}.sql"
+    if not path.exists():
+        return
+    try:
+        conn.execute(path.read_text())
+    except psycopg.errors.RaiseException as exc:
+        raise LibraryError(str(exc.diag.message_primary)) from exc
 
 
 def schema_version(conn: Connection) -> int:
