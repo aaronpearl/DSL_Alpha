@@ -190,7 +190,7 @@ TEST_DSN = os.environ.get("DSL_ALPHA_TEST_DSN", "postgresql:///dsl_alpha_test")
 
 
 @pytest.fixture
-def conn():
+def conn(request):
     """A clean library per test, in a database reserved for tests.
 
     The store commits inside each `record_*` call, so wrapping a test in a transaction
@@ -199,6 +199,10 @@ def conn():
     a separate database: pointed at the working library, running the suite would destroy
     every alpha ever found.
     """
+    if request.node.get_closest_marker("postgres") is None:
+        # Asked for at run time, so the hook below did not see it. In the fast lane it would
+        # be skipped for want of a database, and in the database lane nobody would select it.
+        pytest.fail("a test that uses `conn` needs the marker `postgres`")
     pytest.importorskip("psycopg")
     from library import connect, create_schema
 

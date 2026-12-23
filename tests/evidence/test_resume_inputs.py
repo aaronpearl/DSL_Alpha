@@ -50,7 +50,7 @@ FILES = {
 }
 
 
-@pytest.fixture(params=["--no-library", "library"])
+@pytest.fixture(params=["--no-library", pytest.param("library", marks=pytest.mark.postgres)])
 def search(request, monkeypatch, tmp_path):
     """One finished cycle, and a way to carry on from it."""
     persist = request.param == "library"
