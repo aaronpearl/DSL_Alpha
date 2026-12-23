@@ -528,7 +528,7 @@ def record_verdict(
 
 
 def best_in_training(conn: Connection, before: pd.Timestamp, limit: int) -> pd.DataFrame:
-    """Live alphas by their best score from a search that ended before `before`.
+    """Stored alphas by their best score from a search that ended before `before`.
 
     Whatever picks stored alphas to work on picks them here: a score from later days would
     bring those days into the choice. An alpha that only later searches scored is absent.
@@ -548,7 +548,7 @@ def best_in_training(conn: Connection, before: pd.Timestamp, limit: int) -> pd.D
                        ) AS rank
                 FROM alpha a JOIN search_result r USING (alpha_hash)
                              JOIN search_run s USING (run_id)
-                WHERE a.superseded_by IS NULL AND s.train_end < %s
+                WHERE s.train_end < %s
             )
             SELECT alpha_hash, expression, fitness, in_sample_ic
             FROM ranked

@@ -56,7 +56,6 @@ def top_alphas(conn: Connection, limit: int = 20) -> pd.DataFrame:
             JOIN alpha a USING (alpha_hash)
             JOIN run_counts c USING (alpha_hash)
             LEFT JOIN latest_validation v USING (alpha_hash)
-            WHERE a.superseded_by IS NULL
             ORDER BY w.fitness DESC NULLS LAST
             LIMIT %s
             """,
@@ -179,16 +178,14 @@ def main() -> None:
         _show("Search runs", runs(conn, args.limit))
     else:
         counts = conn.execute(
-            "SELECT (SELECT count(*) FROM alpha WHERE superseded_by IS NULL) AS alphas, "
-            "(SELECT count(*) FROM alpha WHERE superseded_by IS NOT NULL) AS superseded, "
+            "SELECT (SELECT count(*) FROM alpha) AS alphas, "
             "(SELECT count(*) FROM verdict WHERE accepted) AS accepted, "
             "(SELECT count(*) FROM search_run) AS runs"
         ).fetchone()
         if counts is None:
             raise RuntimeError("library counts query returned no row")
         print(
-            f"\nlibrary: {counts['alphas']} live alphas "
-            f"({counts['superseded']} superseded as duplicates), "
+            f"\nlibrary: {counts['alphas']} alphas, "
             f"{counts['accepted']} accepted, {counts['runs']} search runs"
         )
         _show(f"Top {args.limit} by search fitness", top_alphas(conn, args.limit))

@@ -29,7 +29,7 @@ def dispatch(monkeypatch):
 
     def run(argv: list[str]) -> str | None:
         called: dict[str, bool] = {}
-        for name in ("show", "prune", "validate", "reset", "migrate"):
+        for name in ("show", "validate", "reset", "migrate"):
             module = __import__(f"library.{name}", fromlist=["main"])
             monkeypatch.setattr(
                 module, "main", lambda n=name: called.__setitem__(n, True), raising=False
@@ -41,7 +41,7 @@ def dispatch(monkeypatch):
     return run
 
 
-@pytest.mark.parametrize("command", ["show", "prune", "validate", "reset", "migrate"])
+@pytest.mark.parametrize("command", ["show", "validate", "reset", "migrate"])
 def test_each_command_reaches_its_own_module(dispatch, command):
     assert dispatch([command]) == command
 
@@ -59,17 +59,17 @@ def test_help_runs_nothing(dispatch, argv, capsys):
 
 
 def test_the_subcommand_keeps_its_own_arguments(monkeypatch):
-    """`prune --dry-run` must not lose `--dry-run` on the way through the dispatcher."""
+    """`validate --quiet` must not lose `--quiet` on the way through the dispatcher."""
     import library.__main__ as entry
-    import library.prune as prune
+    import library.validate as validate
 
     seen: dict[str, list[str]] = {}
-    monkeypatch.setattr(prune, "main", lambda: seen.__setitem__("argv", list(sys.argv)))
-    monkeypatch.setattr(sys, "argv", ["python -m library", "prune", "--dry-run"])
+    monkeypatch.setattr(validate, "main", lambda: seen.__setitem__("argv", list(sys.argv)))
+    monkeypatch.setattr(sys, "argv", ["python -m library", "validate", "--quiet"])
     entry.main()
 
-    assert seen["argv"][1:] == ["--dry-run"]
-    assert seen["argv"][0] == "python -m library prune", "argparse prints prog on error"
+    assert seen["argv"][1:] == ["--quiet"]
+    assert seen["argv"][0] == "python -m library validate", "argparse prints prog on error"
 
 
 # --- migrate runs schema changes with the owner role --------------------------

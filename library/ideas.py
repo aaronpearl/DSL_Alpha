@@ -1,169 +1,71 @@
-"""Removing alphas that merely restate one another.
+"""Which stored formulas are different ideas, worked out for the study that asks.
 
-A converging search produces families: the top candidates are near-duplicates by
-construction, differing only in a window or a price field. A library full of them looks
-larger than it is, seeds the next search back into the same corner, and hands the
-ensemble collinearity to overfit.
+A converging search stores families: formulas that differ in a window or a price field and
+rank the stocks the same way. They are one idea. Counted as several they fill the next
+search's starting population with one corner of the space, and make worthless signals beside
+them easier to believe.
 
-Pruning keeps the better of any correlated pair, and "better" is the training score. A
-verdict does not count, and neither does any later price: the next search starts from what
-pruning keeps, and it would then be admitted on the days that chose where it started.
-
-**Superseded alphas are marked, not deleted.** The deflated Sharpe ratio needs to know
-how many candidates were examined — that is the whole basis of the multiple-testing
-correction. Deleting the losers of each comparison would shrink the recorded trial count
-and make every surviving alpha look more significant than it is, which is precisely the
-error the correction exists to prevent. Marking removes them from seeding, listing and
-validation while keeping the count honest. An alpha already accepted stays accepted.
+Nothing here is stored. The answer depends on the rows a study may see and on its search
+days, so a study that ends later cannot change what an earlier one is offered.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from backtesting.metrics import alpha_correlation
 from dsl import Context, evaluate_alpha, parse
-from search.evolve import split_context
 
-from .progress import Progress
-from .store import Connection, best_in_training
-
-#: Above this absolute rank correlation, two alphas are the same idea.
-DEFAULT_THRESHOLD = 0.8
-
-ADD_COLUMN = """
-ALTER TABLE alpha ADD COLUMN IF NOT EXISTS superseded_by TEXT
-    REFERENCES alpha (alpha_hash);
-"""
+#: At or above this absolute rank correlation, two formulas are the same idea.
+SAME_IDEA = 0.8
+#: Sessions compared, spread evenly over the search days. An average over this many days
+#: agrees with one over all of them to about two decimals, at a tenth of the memory.
+COMPARED_SESSIONS = 250
 
 
-@dataclass(frozen=True)
-class PruneReport:
-    considered: int = 0
-    superseded: int = 0
-    kept: int = 0
-    pairs: pd.DataFrame = None  # type: ignore[assignment]
+@dataclass
+class Idea:
+    """The strongest formula of a family, and the others that restate it."""
 
-    def summary(self) -> str:
-        return (
-            f"considered {self.considered} alphas, kept {self.kept}, superseded {self.superseded}"
-        )
+    #: The formula's row, as `best_in_training` returned it.
+    row: Any
+    #: None for a formula that cannot be read or evaluated. It is nobody's copy.
+    signal: pd.DataFrame | None
+    #: The rows of the formulas that restate it, strongest first.
+    copies: list[Any] = field(default_factory=list)
+
+    def restated_by(self, signal: pd.DataFrame) -> bool:
+        """An inverted formula is the same idea, so the sign of the correlation is dropped."""
+        if self.signal is None:
+            return False
+        return abs(alpha_correlation(signal, self.signal)) >= SAME_IDEA
 
 
-def ensure_column(conn: Connection) -> None:
-    conn.execute(ADD_COLUMN)
-    conn.commit()
+def different_ideas(
+    rows: Iterable[Any], searched: Context
+) -> Iterator[tuple[Idea, pd.DataFrame | None]]:
+    """Each different idea among `rows`, with its whole signal over the search days.
 
-
-def prune_correlated(
-    conn: Connection,
-    ctx: Context,
-    threshold: float = DEFAULT_THRESHOLD,
-    limit: int = 500,
-    apply: bool = True,
-    show_progress: bool = False,
-) -> PruneReport:
-    """Mark every alpha too similar to a better one already kept.
-
-    Candidates are walked best-first, so the survivor of each comparison is always the
-    stronger of the two. Correlation is absolute: an inverted alpha is the same idea with
-    the sign flipped, which the search treats as equivalent and so must this.
+    `rows` come strongest first, so an idea is represented by the first of its family. They
+    are read one at a time: a caller that has enough can stop. The copies of an idea are
+    complete only once the last row has been read.
     """
-    ensure_column(conn)
-    searched, admission, _ = split_context(ctx)
-    frame = best_in_training(conn, admission.score_index[0], limit)
-    if frame.empty:
-        return PruneReport(pairs=pd.DataFrame())
-
-    kept: list[tuple[str, pd.DataFrame]] = []
-    superseded: list[dict[str, Any]] = []
-    # Each candidate is evaluated on every search day and compared with everything
-    # kept so far, so this is slow enough to be worth reporting on.
-    bar = Progress(len(frame), label="pruning") if show_progress else None
-
-    for position, row in enumerate(frame.itertuples(), start=1):
-        if bar is not None:
-            bar.update(position, f"kept {len(kept)}, superseded {len(superseded)}")
+    step = max(1, len(searched.index) // COMPARED_SESSIONS)
+    found: list[Idea] = []
+    for row in rows:
         try:
-            expression = str(row.expression)
-            signal = evaluate_alpha(parse(expression), searched)
-        except Exception:  # noqa: BLE001 - an unevaluable alpha is left alone
+            signal = evaluate_alpha(parse(str(row.expression)), searched)
+        except Exception:  # noqa: BLE001 - whoever asked decides what a broken formula means
+            yield Idea(row, None), None
             continue
-
-        clash = None
-        for keeper_hash, keeper_signal in kept:
-            correlation = abs(alpha_correlation(signal, keeper_signal))
-            if np.isfinite(correlation) and correlation >= threshold:
-                clash = (keeper_hash, correlation)
-                break
-
-        if clash is None:
-            kept.append((str(row.alpha_hash), signal))
-        else:
-            superseded.append(
-                {
-                    "alpha_hash": str(row.alpha_hash),
-                    "expression": expression,
-                    "superseded_by": clash[0],
-                    "correlation": clash[1],
-                }
-            )
-
-    if bar is not None:
-        bar.close(f"kept {len(kept)}, superseded {len(superseded)}")
-
-    if apply and superseded:
-        for entry in superseded:
-            conn.execute(
-                "UPDATE alpha SET superseded_by = %s WHERE alpha_hash = %s",
-                (entry["superseded_by"], entry["alpha_hash"]),
-            )
-        conn.commit()
-
-    return PruneReport(
-        considered=len(frame),
-        superseded=len(superseded),
-        kept=len(kept),
-        pairs=pd.DataFrame(superseded),
-    )
-
-
-def main() -> None:
-    import argparse
-
-    from data.panels_io import latest_snapshot, load_context
-
-    from .store import connect
-
-    parser = argparse.ArgumentParser(description="Remove alphas that restate one another.")
-    parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
-    parser.add_argument("--limit", type=int, default=500, help="how many alphas to consider")
-    parser.add_argument(
-        "--dry-run", action="store_true", help="report what would be superseded, change nothing"
-    )
-    parser.add_argument("--quiet", action="store_true", help="no progress bar")
-    args = parser.parse_args()
-
-    conn = connect()
-    print("loading panels...", flush=True)
-    ctx = load_context(latest_snapshot())
-    report = prune_correlated(
-        conn,
-        ctx,
-        threshold=args.threshold,
-        limit=args.limit,
-        apply=not args.dry_run,
-        show_progress=not args.quiet,
-    )
-    print(("would supersede — " if args.dry_run else "") + report.summary())
-    if not report.pairs.empty:
-        pd.set_option("display.max_colwidth", 60)
-        print(report.pairs.head(20).to_string(index=False))
-
-
-if __name__ == "__main__":
-    main()
+        compared = signal.iloc[::step]
+        same = next((idea for idea in found if idea.restated_by(compared)), None)
+        if same is not None:
+            same.copies.append(row)
+            continue
+        found.append(Idea(row, compared))
+        yield found[-1], signal

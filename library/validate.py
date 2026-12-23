@@ -55,7 +55,7 @@ PCA_SAMPLE = 80
 
 
 def candidates(conn: Connection, limit: int, first_admitted: pd.Timestamp) -> pd.DataFrame:
-    """Live alphas, strongest first by the only evidence available before validation.
+    """Stored alphas, strongest first by the only evidence available before validation.
 
     Only searches that ended before `first_admitted` count. An alpha that no such search
     found was fitted on the days that would admit it, and is left out by name.
@@ -64,7 +64,6 @@ def candidates(conn: Connection, limit: int, first_admitted: pd.Timestamp) -> pd
         """
         SELECT a.expression
         FROM alpha a JOIN search_result r USING (alpha_hash) JOIN search_run s USING (run_id)
-        WHERE a.superseded_by IS NULL
         GROUP BY a.alpha_hash, a.expression
         HAVING min(s.train_end) >= %s
         ORDER BY a.expression

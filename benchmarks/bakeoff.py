@@ -36,7 +36,7 @@ from search.random_search import random_search
 from search.scoring import Scoring
 
 #: Correlation above which two signals are the same idea. Matches the threshold the
-#: research plan states its gate in, and `library/prune.py`'s default.
+#: research plan states its gate in.
 DISTINCT_RHO = 0.9
 
 

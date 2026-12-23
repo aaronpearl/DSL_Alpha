@@ -78,7 +78,6 @@ class DoorOpened(Exception):
 @pytest.mark.parametrize(
     "module",
     [
-        "library.prune",
         "library.reset",
         "library.show",
         "library.validate",

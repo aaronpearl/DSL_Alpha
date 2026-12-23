@@ -41,10 +41,10 @@ Equal weight always passes there; at three quarters of that edge it gives 92, 10
 The search keeps 76% because stored alphas were fitted there. Revisit once those are gone.
 
 **D11. Later days never steer a search.** (2026-12, approved with the plan for EV-08) Seeds, the
-formulas a search is steered away from, and the twin that pruning keeps are chosen by training
-score, from searches that ended before the admission days. Pruning used to keep accepted alphas
-first; an accepted alpha that is pruned still reaches the strategy test. Formulas stored before
-this may descend from such seeds, and nothing stored shows it. The library of D3 is not affected.
+formulas a search is steered away from, and the one that stands for its near-copies are chosen
+by training score, from searches that ended before the admission days. Untrue until EV-09: a mark
+left by pruning a longer history changed earlier studies. Each study now works out copies from
+its own search days; nothing is stored and `library prune` is gone. D3's library is not affected.
 
 **D12. The 76/12/12 split is for searched alphas.** (2026-12) It limits D10. The main test of the
 fixed 31-signal study fits and picks nothing, so that study follows section 6 of MASTER_PLAN.md:

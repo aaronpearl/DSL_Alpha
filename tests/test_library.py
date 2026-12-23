@@ -422,64 +422,37 @@ def _corr_context(seed=0, n_dates=260):
 TWINS = [("cs_rank(ts_mean(close, 20))", 0.3), ("cs_rank(ts_mean(close, 21))", 0.2)]
 
 
-def test_pruning_supersedes_the_weaker_of_a_correlated_pair(conn):
-    """A converging search produces families; the library should keep one of each."""
-    from library.prune import ensure_column, prune_correlated
+def _ideas(conn, study):
+    """The different ideas a study finds in the library, as `{formula: its restatements}`."""
+    from library.ideas import different_ideas
+    from library.store import best_in_training
+    from search import split_context
 
+    searched, admission, _ = split_context(study, purge=5)
+    rows = best_in_training(conn, admission.score_index[0], 100).itertuples()
+    ideas = [idea for idea, _ in different_ideas(rows, searched)]
+    return {idea.row.expression: [copy.expression for copy in idea.copies] for idea in ideas}
+
+
+def test_restatements_are_one_idea_led_by_the_strongest(conn):
+    """A converging search produces families; the library holds them all as one idea each."""
     ctx = _corr_context()
-    ensure_column(conn)
-    # Two windows of the same idea: highly correlated. Plus one unrelated alpha.
-    unrelated = "cs_rank(ts_returns(volume, 5))"
-    _record_run(conn, ctx, [*TWINS, (unrelated, 0.1)], trials=9)
-    strong, twin, other = (expr_hash(parse(text)) for text in (*dict(TWINS), unrelated))
-
-    report = prune_correlated(conn, ctx, threshold=0.8)
-    assert report.superseded >= 1, "near-duplicate windows should collapse"
-
-    rows = {
-        r["alpha_hash"]: r["superseded_by"]
-        for r in conn.execute("SELECT alpha_hash, superseded_by FROM alpha").fetchall()
-    }
-    assert rows[other] is None, "an unrelated alpha must survive"
-    survivors = [h for h, s in rows.items() if s is None]
-    assert strong in survivors or twin in survivors, "one of the pair is kept"
-    assert not (rows[strong] and rows[twin]), "both of a pair must not be removed"
+    # Three windows of one idea, one of them inverted, and an unrelated formula.
+    strong, twin = dict(TWINS)
+    inverted, unrelated = "neg(cs_rank(ts_mean(close, 19)))", "cs_rank(ts_returns(volume, 5))"
+    _record_run(conn, ctx, [*TWINS, (unrelated, 0.1), (inverted, 0.05)], trials=9)
+    assert _ideas(conn, ctx) == {strong: [twin, inverted], unrelated: []}
 
 
-def test_pruning_is_reversible_because_it_marks_rather_than_deletes(conn):
-    """Deleting the losers would shrink the trial count and inflate every survivor."""
-    from library.prune import ensure_column, prune_correlated
-
+def test_a_formula_that_cannot_be_evaluated_is_nobodys_copy(conn):
     ctx = _corr_context()
-    ensure_column(conn)
-    _record_run(conn, ctx, TWINS, trials=9)
-
-    before = conn.execute("SELECT count(*) AS n FROM alpha").fetchone()["n"]
-    prune_correlated(conn, ctx, threshold=0.8)
-    after = conn.execute("SELECT count(*) AS n FROM alpha").fetchone()["n"]
-    assert after == before, "rows must survive so the trial count stays honest"
+    _record_run(conn, ctx, [*TWINS, ("cs_rank(volume)", 0.1)], trials=9)
+    conn.execute("UPDATE alpha SET expression = 'gone(close)' WHERE expression LIKE '%volume%'")
+    assert _ideas(conn, ctx) == {TWINS[0][0]: [TWINS[1][0]], "gone(close)": []}
 
 
-def test_dry_run_changes_nothing(conn):
-    from library.prune import ensure_column, prune_correlated
-
-    ctx = _corr_context()
-    ensure_column(conn)
-    _record_run(conn, ctx, TWINS, trials=9)
-
-    report = prune_correlated(conn, ctx, threshold=0.8, apply=False)
-    marked = conn.execute(
-        "SELECT count(*) AS n FROM alpha WHERE superseded_by IS NOT NULL"
-    ).fetchone()["n"]
-    assert marked == 0
-    assert report.superseded >= 1, "a dry run still reports what it would do"
-
-
-def test_pruning_an_empty_library_is_harmless(conn):
-    from library.prune import ensure_column, prune_correlated
-
-    ensure_column(conn)
-    assert prune_correlated(conn, _corr_context()).superseded == 0
+def test_an_empty_library_holds_no_ideas(conn):
+    assert _ideas(conn, _corr_context()) == {}
 
 
 # --- resetting ---------------------------------------------------------------
@@ -895,8 +868,9 @@ def test_a_new_search_starts_from_the_best_in_training(conn, judge_top):
         "UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (expr_hash(parse(weakest)),)
     )
     later = pd.Timestamp("2100-01-01")
-    seeds = [canonical(e) for e in library_seed(conn, later, 3, max_share=1.0)]
-    assert seeds == ["ts_mean(close, 10)", "ts_mean(close, 11)", "ts_mean(close, 12)"]
+    ctx = _corr_context(n_dates=900)
+    seeds = [canonical(e) for e in library_seed(conn, ctx, later, 3, max_share=1.0)]
+    assert seeds == ["ts_mean(close, 10)"], "the other nineteen restate it"
 
 
 def test_a_campaign_reads_only_what_earlier_searches_found(conn, monkeypatch, tmp_path):
@@ -933,10 +907,8 @@ def test_a_campaign_reads_only_what_earlier_searches_found(conn, monkeypatch, tm
 
 
 @pytest.mark.parametrize("later", ["a score", "an acceptance"])
-def test_pruning_keeps_the_twin_that_was_best_in_training(conn, judge_top, later):
-    """Whatever later days say: the next search starts from what pruning keeps."""
-    from library.prune import prune_correlated
-
+def test_an_idea_is_led_by_the_formula_that_was_best_in_training(conn, judge_top, later):
+    """Whatever later days say: the next search starts from the formula that leads."""
     ctx = _corr_context(n_dates=900)
     judge_top(limit=20)
     weakest = "ts_mean(close, 29)"
@@ -946,47 +918,7 @@ def test_pruning_keeps_the_twin_that_was_best_in_training(conn, judge_top, later
         conn.execute(
             "UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (expr_hash(parse(weakest)),)
         )
-    prune_correlated(conn, ctx)
-    kept = conn.execute("SELECT expression FROM alpha WHERE superseded_by IS NULL").fetchall()
-    assert [row["expression"] for row in kept] == ["ts_mean(close, 10)"]
-
-
-def test_pruning_compares_twins_on_the_search_days_only(conn):
-    """Later prices may not decide what counts as a twin either."""
-    from dataclasses import replace
-
-    from library.prune import prune_correlated
-    from search import split_context
-
-    ctx = _corr_context(n_dates=900)
-    _record_run(conn, ctx, TWINS, trials=9)
-    cut = split_context(ctx, purge=5)[1].warmup
-    other = _corr_context(seed=1, n_dates=900).panels["close"].to_numpy()
-    close = ctx.panels["close"].copy()
-    close.iloc[cut:] = other[cut:]
-    edited = replace(ctx, panels={**ctx.panels, "close": close})
-    before, after = (
-        prune_correlated(conn, panel, threshold=0.5, apply=False).pairs for panel in (ctx, edited)
-    )
-    assert len(before) == 1
-    pd.testing.assert_frame_equal(before, after)
-
-
-def test_migration_11_clears_the_old_pruning_marks(conn):
-    """They were made by verdicts that do not say which days they read."""
-    from library import create_schema
-
-    ctx = _corr_context(n_dates=300)
-    _record_run(conn, ctx, [("ts_mean(close, 10)", 0.3), ("ts_mean(close, 11)", 0.2)], trials=9)
-    conn.execute(
-        "UPDATE alpha SET superseded_by = (SELECT max(alpha_hash) FROM alpha) "
-        "WHERE alpha_hash = (SELECT min(alpha_hash) FROM alpha)"
-    )
-    conn.execute("ALTER TABLE verdict DROP COLUMN judged_through")
-    conn.execute("DELETE FROM schema_migration WHERE version = 11")
-    create_schema(conn)
-    marks = conn.execute("SELECT superseded_by FROM alpha").fetchall()
-    assert [row["superseded_by"] for row in marks] == [None, None]
+    assert list(_ideas(conn, ctx)) == ["ts_mean(close, 10)"]
 
 
 def test_the_others_count_as_they_did_on_the_same_snapshot(conn, judge_top):

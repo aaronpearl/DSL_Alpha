@@ -4,8 +4,6 @@ python -m library show                  top alphas by search fitness
 python -m library show --accepted       those that cleared validation
 python -m library show --rejections     which gate stopped the rest
 python -m library show --alpha <hash>   one alpha in full
-python -m library prune --dry-run       what would be collapsed as duplicates
-python -m library prune                 collapse them
 python -m library validate              score stored alphas out of sample
 python -m library reset                 empty the library
 python -m library migrate               apply schema changes
@@ -23,8 +21,6 @@ def main() -> None:
     command, sys.argv = sys.argv[1], [f"python -m library {sys.argv[1]}", *sys.argv[2:]]
     if command == "show":
         from .show import main as run
-    elif command == "prune":
-        from .prune import main as run
     elif command == "validate":
         from .validate import main as run
     elif command == "reset":

@@ -28,7 +28,7 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -38,7 +38,7 @@ import pandas as pd
 
 from data.panels_io import latest_snapshot, load_context
 from data.paths import CHECKPOINT_DIR as _CHECKPOINT_DIR
-from dsl import Context, Expr, canonical, evaluate_alpha, parse
+from dsl import Context, Expr, canonical, parse
 from search import evolve
 from search.evolve import TRAIN_FRACTION, EvolutionResult, split_context
 from search.fitness import Fitness
@@ -397,46 +397,52 @@ MAX_SEED_SHARE_PER_OPERATOR = 0.25
 
 def library_seed(
     conn: Connection | None,
+    searched: Context,
     before: pd.Timestamp,
     limit: int,
     max_share: float = MAX_SEED_SHARE_PER_OPERATOR,
 ) -> list[Expr]:
-    """Best expressions that searches ending before `before` found, across operator families.
+    """Different ideas that searches ending before `before` found, best first.
 
     Neither a score nor a verdict from later days counts: a search that starts from what
     those days chose has read them.
 
     Taking the top `limit` by fitness returns one family: the strongest candidates are
     near-duplicates of each other by construction, since that is what a converging
-    search produces. Capping how many seeds may share a root operator turns the seed set
-    into a survey of what has worked rather than a single lineage repeated.
+    search produces. Restatements are left out, and capping how many seeds may share a root
+    operator turns the rest into a survey of what has worked.
     """
     if conn is None or limit <= 0:
         return []
+    from library.ideas import different_ideas
     from library.store import best_in_training
 
     rows = best_in_training(conn, before, limit * 20)
     cap = max(1, int(limit * max_share))
-    per_family: dict[str, int] = {}
+    per_family: Counter[str] = Counter()
+
+    def below_the_cap() -> Iterator[Any]:
+        """Read one row at a time, so a family that is full costs no more evaluations."""
+        for row in rows.itertuples():
+            if per_family[str(row.expression).split("(")[0]] < cap:
+                yield row
+
     seeds: list[Expr] = []
-    for text in rows["expression"]:
-        if len(seeds) >= limit:
+    for idea, panel in different_ideas(below_the_cap(), searched):
+        if panel is None:
+            continue  # the library may predate an operator rename
+        text = str(idea.row.expression)
+        seeds.append(parse(text))
+        per_family[text.split("(")[0]] += 1
+        if len(seeds) == limit:
             break
-        family = text.split("(")[0]
-        if per_family.get(family, 0) >= cap:
-            continue
-        try:
-            seeds.append(parse(text))
-        except Exception:  # noqa: BLE001 - the library may predate an operator rename
-            continue
-        per_family[family] = per_family.get(family, 0) + 1
     return seeds
 
 
 def library_fingerprints(
     conn: Connection | None, ctx: Context, before: pd.Timestamp, limit: int
 ) -> list[np.ndarray]:
-    """Fingerprints of the strongest alphas that searches ending before `before` found.
+    """Fingerprints of the strongest ideas that searches ending before `before` found.
 
     The crowding reference set used to start empty every generation, so the search knew
     what this generation contained and nothing about what it had already found. With most
@@ -450,16 +456,12 @@ def library_fingerprints(
     """
     if conn is None:
         return []
+    from library.ideas import different_ideas
     from library.store import best_in_training
     from search.fitness import fingerprint
 
-    prints: list[np.ndarray] = []
-    for expression in best_in_training(conn, before, limit)["expression"]:
-        try:
-            prints.append(fingerprint(evaluate_alpha(parse(expression), ctx)))
-        except Exception:  # noqa: BLE001 - an unevaluable stored alpha is not a crash
-            continue
-    return prints
+    rows = best_in_training(conn, before, limit).itertuples()
+    return [fingerprint(panel) for _, panel in different_ideas(rows, ctx) if panel is not None]
 
 
 def campaign_scoring(train: Context, horizon: int, factor_orthogonal: bool) -> Scoring:
@@ -651,7 +653,8 @@ def run_loop(
                 else (
                     []
                     if explore
-                    else population or library_seed(conn, first_unseen, config.seed_from_library)
+                    else population
+                    or library_seed(conn, train, first_unseen, config.seed_from_library)
                 )
             )
             # A cycle with nothing to seed from starts on the hand-written catalogue
