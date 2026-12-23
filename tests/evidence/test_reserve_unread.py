@@ -176,8 +176,17 @@ def test_no_command_reads_a_closed_row(closed, conn, monkeypatch, tmp_path, comm
         lambda late: late.set_index(late.index.strftime("%m/%d/%Y")),
         lambda late: late.set_index(late.index.date),
         lambda late: late.iloc[:200].assign(seen=late.index[-200:]),
+        lambda late: late.set_index(late.index.strftime("%m/%d/%Y")).assign(seen=late.index[0]),
+        lambda late: late.set_index(late.index.where(late.index <= DEVELOPMENT_END)),
     ],
-    ids=["dates in a column", "dates as text", "dates without a time", "a second date"],
+    ids=[
+        "dates in a column",
+        "dates as text",
+        "dates without a time",
+        "a second date",
+        "dates as text beside an early date",
+        "later dates left blank",
+    ],
 )
 def test_a_file_that_hides_its_later_dates_is_refused_unread(tmp_path, monkeypatch, disguise):
     """Without a manifest the footer is all there is to go by. As text, 12/31/2021 is the last

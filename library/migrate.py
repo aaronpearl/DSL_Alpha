@@ -10,9 +10,15 @@ from .store import (
     check_before,
     connect,
     create_schema,
+    has_table,
+    require_reserve_record,
     required_schema_version,
     schema_version,
 )
+
+#: The version of the working library before the overhaul. The check reads tables that came later
+#: than the first versions.
+CHECKED_FROM = 7
 
 #: What a migration may not lose. The counts are for comparing before and after.
 COUNTED = ("alpha", "data_snapshot", "evaluation", "holdout_access", "search_run", "verdict")
@@ -25,13 +31,14 @@ def check(conn: Connection) -> list[str]:
     try:
         version, required = schema_version(conn), required_schema_version()
         if version == 0:
+            if has_table(conn, "alpha"):
+                raise LibraryError("this library has tables and no record of the migrations")
             return ["this database was never set up; a migration would create every table"]
-        audit = conn.execute("SELECT to_regclass('holdout_access') AS found").fetchone()
-        if version >= 8 and (audit is None or audit["found"] is None):
+        if version < CHECKED_FROM:
             raise LibraryError(
-                "an earlier form of migration 008 ran here and dropped the old record of the "
-                "reserve; restore the backup from before it"
+                f"schema version {version} is too old to check; the check needs {CHECKED_FROM}"
             )
+        require_reserve_record(conn)
         for pending in range(version + 1, required + 1):
             check_before(conn, pending)
         counts = [

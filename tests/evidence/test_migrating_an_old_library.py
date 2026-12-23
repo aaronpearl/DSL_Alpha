@@ -27,12 +27,7 @@ def old(conn, monkeypatch, tmp_path):
     connection.execute(f"CREATE SCHEMA {SCHEMA}")
     connection.execute(f"SET search_path TO {SCHEMA}")
     connection.commit()
-    for path in store.MIGRATIONS_PATH.glob("00[1-7]_*.sql"):
-        shutil.copy(path, tmp_path)
-    with monkeypatch.context() as patch:
-        patch.setattr(store, "MIGRATIONS_PATH", tmp_path)
-        create_schema(connection)
-    assert schema_version(connection) == 7
+    at_version(connection, 7, monkeypatch, tmp_path)
     connection.execute(
         "INSERT INTO alpha (alpha_hash, expression, complexity, lookback) "
         "VALUES ('a', 'cs_rank(close)', 2, 0)"
@@ -50,6 +45,16 @@ def old(conn, monkeypatch, tmp_path):
     connection.execute(f"DROP SCHEMA {SCHEMA} CASCADE")
     connection.commit()
     connection.close()
+
+
+def at_version(conn, version, monkeypatch, folder):
+    """Run only the first `version` migrations."""
+    for path in store.MIGRATIONS_PATH.glob(f"00[1-{version}]_*.sql"):
+        shutil.copy(path, folder)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "MIGRATIONS_PATH", folder)
+        create_schema(conn)
+    assert schema_version(conn) == version
 
 
 def evaluated(conn, snapshot, first, last, segment="holdout"):
@@ -218,10 +223,33 @@ def test_the_check_runs_in_a_transaction_that_refuses_to_write(old, monkeypatch)
         migrate.check(old)
 
 
-def test_the_check_knows_a_library_that_lost_its_record(old):
+def test_a_library_that_lost_its_record_is_not_migrated(old, monkeypatch, tmp_path):
     """The first form of 008 dropped the old ledger, and nothing after it can bring that back."""
-    create_schema(old)
+    at_version(old, 8, monkeypatch, tmp_path)
     old.execute("ALTER TABLE holdout_access RENAME TO gone")
     old.commit()
-    with pytest.raises(LibraryError, match="earlier form of migration 008 ran here"):
-        migrate.check(old)
+    before = everything(old)
+    for attempt in (migrate.check, create_schema):
+        with pytest.raises(LibraryError, match="earlier form of migration 008 ran here"):
+            attempt(old)
+        assert everything(old) == before
+
+
+def test_the_check_names_a_library_it_cannot_judge(conn, monkeypatch, tmp_path):
+    connection = connect(TEST_DSN)
+    try:
+        connection.execute(f"CREATE SCHEMA {SCHEMA}")
+        connection.execute(f"SET search_path TO {SCHEMA}")
+        connection.commit()
+        at_version(connection, 2, monkeypatch, tmp_path)
+        with pytest.raises(LibraryError, match="version 2 is too old"):
+            migrate.check(connection)
+        connection.execute("ALTER TABLE schema_migration RENAME TO lost")
+        connection.commit()
+        with pytest.raises(LibraryError, match="no record of the migrations"):
+            migrate.check(connection)
+    finally:
+        connection.rollback()
+        connection.execute(f"DROP SCHEMA {SCHEMA} CASCADE")
+        connection.commit()
+        connection.close()

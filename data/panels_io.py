@@ -90,7 +90,10 @@ def require_development(path: Path) -> None:
         ends = []
         for group in map(footer.row_group, range(footer.num_row_groups)):
             for column in map(group.column, range(group.num_columns)):
-                empty = column.path_in_schema != index and column.statistics.num_values == 0
+                is_index = column.path_in_schema == index
+                if is_index and column.statistics.null_count:
+                    raise TypeError("a row without a date could be from any day")
+                empty = not is_index and column.statistics.num_values == 0
                 if column.path_in_schema in dates and not empty:
                     ends.append(pd.Timestamp(column.statistics.max))
         last = max(ends)

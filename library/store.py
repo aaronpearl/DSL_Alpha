@@ -119,6 +119,7 @@ def _redact_dsn(dsn: str) -> str:
 def create_schema(conn: Connection) -> None:
     """Create the baseline schema and apply every ordered migration exactly once."""
     try:
+        require_reserve_record(conn)
         conn.execute(SCHEMA_PATH.read_text())
         conn.execute(
             """
@@ -146,6 +147,20 @@ def create_schema(conn: Connection) -> None:
         raise
 
 
+def require_reserve_record(conn: Connection) -> None:
+    """Refuse a library that lost its record of who opened the old reserve, and when."""
+    if schema_version(conn) >= 8 and not has_table(conn, "holdout_access"):
+        raise LibraryError(
+            "an earlier form of migration 008 ran here and dropped the old record of the "
+            "reserve; restore the backup from before it"
+        )
+
+
+def has_table(conn: Connection, name: str) -> bool:
+    row = conn.execute("SELECT to_regclass(%s) IS NOT NULL AS found", (name,)).fetchone()
+    return bool(row and row["found"])
+
+
 def check_before(conn: Connection, version: int) -> None:
     """Run what a migration asks of the old rows. It reads only, and names what is wrong."""
     path = MIGRATIONS_PATH / f"before_{version:03d}.sql"
@@ -159,8 +174,7 @@ def check_before(conn: Connection, version: int) -> None:
 
 def schema_version(conn: Connection) -> int:
     """The last migration applied, or 0 for a database that was never set up."""
-    table = conn.execute("SELECT to_regclass('schema_migration') AS found").fetchone()
-    if table is None or table["found"] is None:
+    if not has_table(conn, "schema_migration"):
         return 0
     row = conn.execute(
         "SELECT coalesce(max(version), 0) AS version FROM schema_migration"
