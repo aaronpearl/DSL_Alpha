@@ -28,6 +28,9 @@ disagree, the code is wrong, unless the owner changes the rule first in `DECISIO
 | M6 | A signal at close t trades at close t+1. Factor returns join on the session the return is earned (t+2 for one day). | a pure factor clone has R2 > 0.9 |
 | M7 | A pool of noise is rejected by the final test, and a planted edge is found. | `tests/evidence/test_evidence_chain.py` |
 | M8 | Missing or non-finite evidence blocks a decision. It never passes and never gets a default. | remove each input in turn |
+| M9 | In the search score, every penalty is computed on the same quantity as the main term. | `test_stability_is_computed_on_the_scored_object`; the other penalties have none |
+| M10 | A net Sharpe above 2.0 on this data is a bug until proven otherwise. | no test |
+| M11 | Every backtest reports its market beta and warns past 0.10. | `test_the_backtest_reports_beta_and_concentration` |
 
 ## 3. Layers
 
@@ -57,6 +60,10 @@ Every formula evaluated is logged and counted, including failures and duplicates
 are added, never edited or deleted. A study's question, metric, budget and pass rule are
 committed before it runs; a change is a new study.
 
+Picking the best random seed is another trial, and nobody, an AI included, rewrites formulas after reading validation failures. (No test.)
+
 ## 6. Capabilities
 
 New code has a production caller, a test that starts at the CLI, and a measured effect.
+
+A comment about code that no longer exists is a defect, and changing what a setting means while keeping its name must be stated. (No test.)

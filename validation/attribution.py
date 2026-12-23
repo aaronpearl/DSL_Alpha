@@ -33,6 +33,8 @@ from dsl import Context
 #: How far back the residual return may depend on itself. It is a daily return, not an
 #: overlapping label, so this is shorter than for an IC.
 ATTRIBUTION_LAGS = 5
+#: Fewer sessions than this say nothing about seven factors. The IC needs as many (D13).
+MIN_ATTRIBUTION_SESSIONS = 250
 
 
 @dataclass(frozen=True)
@@ -91,7 +93,7 @@ def attribute(returns: pd.Series, factors: pd.DataFrame) -> Attribution:
     earned = returns.rename("y").dropna()
     joined = pd.concat([earned, factors.reindex(earned.index)], axis=1).dropna()
     lost = len(earned) - len(joined)
-    if len(joined) < 30:
+    if len(joined) < MIN_ATTRIBUTION_SESSIONS:
         return Attribution(
             np.nan, np.nan, np.nan, np.nan, pd.Series(dtype=float), len(joined), lost
         )

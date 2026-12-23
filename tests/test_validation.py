@@ -125,9 +125,14 @@ def test_genuine_alpha_survives_the_factors(factors):
     assert not result.explained_by_factors()
 
 
-def test_attribution_needs_enough_observations(factors):
-    result = attribute(pd.Series(0.001, index=factors.index[:10]), factors)
-    assert np.isnan(result.alpha_tstat) and result.explained_by_factors()
+@pytest.mark.parametrize(("sessions", "enough"), [(10, False), (249, False), (250, True)])
+def test_attribution_needs_a_year_of_sessions(factors, sessions, enough):
+    rng = np.random.default_rng(5)
+    returns = pd.Series(rng.normal(0.002, 0.002, sessions), index=factors.index[:sessions])
+    result = attribute(returns, factors)
+    assert result.n_obs == sessions
+    assert np.isfinite(result.alpha_tstat) == enough
+    assert result.explained_by_factors() != enough, "a gain that nobody measured is not a gain"
 
 
 def test_alpha_returns_are_the_weighted_sum_of_forward_returns():
