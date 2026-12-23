@@ -402,7 +402,7 @@ def test_seeding_is_optional(dsl_context):
 def test_library_seed_is_empty_without_a_connection():
     from research import library_seed
 
-    assert library_seed(None, 10) == []
+    assert library_seed(None, pd.Timestamp("2021-12-31"), 10) == []
 
 
 # --- parallel scoring --------------------------------------------------------

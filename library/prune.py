@@ -5,19 +5,16 @@ construction, differing only in a window or a price field. A library full of the
 larger than it is, seeds the next search back into the same corner, and hands the
 ensemble collinearity to overfit.
 
-Pruning keeps the better of any correlated pair. "Better" is the out-of-sample verdict
-where one exists and search fitness otherwise, so a validated alpha is never displaced
-by an unvalidated one that merely scored well in-sample. That ordering only does its job
-once `python -m library validate` has run: with no verdicts every alpha ties at zero and
-the tie is broken by in-sample fitness, which is the quantity most inflated by the search
-that selected it. Validate first, then prune.
+Pruning keeps the better of any correlated pair, and "better" is the training score. A
+verdict does not count: the next search starts from what pruning keeps, and it would then be
+admitted on the days that chose where it started.
 
 **Superseded alphas are marked, not deleted.** The deflated Sharpe ratio needs to know
 how many candidates were examined — that is the whole basis of the multiple-testing
 correction. Deleting the losers of each comparison would shrink the recorded trial count
 and make every surviving alpha look more significant than it is, which is precisely the
 error the correction exists to prevent. Marking removes them from seeding, listing and
-the ensemble while keeping the count honest.
+validation while keeping the count honest. An alpha already accepted stays accepted.
 """
 
 from __future__ import annotations
@@ -30,9 +27,10 @@ import pandas as pd
 
 from backtesting.metrics import alpha_correlation
 from dsl import Context, evaluate_alpha, parse
+from search.evolve import split_context
 
 from .progress import Progress
-from .store import Connection
+from .store import Connection, best_in_training
 
 #: Above this absolute rank correlation, two alphas are the same idea.
 DEFAULT_THRESHOLD = 0.8
@@ -61,35 +59,6 @@ def ensure_column(conn: Connection) -> None:
     conn.commit()
 
 
-def candidates(conn: Connection, limit: int = 500) -> pd.DataFrame:
-    """Live alphas, best first. Already-superseded ones are not reconsidered.
-
-    A verdict that does not say which days it read may have read the ones that judge the
-    book, so it does not help an alpha to be kept.
-    """
-    return pd.DataFrame(
-        conn.execute(
-            """
-            SELECT a.alpha_hash, a.expression,
-                   coalesce(max(v.oos_icir), 0) AS oos_icir,
-                   bool_or(coalesce(v.accepted, false)) AS accepted,
-                   max(coalesce(r.fitness, -1e9)) AS fitness
-            FROM alpha a
-            LEFT JOIN verdict v
-                   ON v.alpha_hash = a.alpha_hash AND v.judged_through IS NOT NULL
-            LEFT JOIN search_result r ON r.alpha_hash = a.alpha_hash
-            WHERE a.superseded_by IS NULL
-            GROUP BY a.alpha_hash, a.expression
-            ORDER BY bool_or(coalesce(v.accepted, false)) DESC,
-                     abs(coalesce(max(v.oos_icir), 0)) DESC,
-                     max(coalesce(r.fitness, -1e9)) DESC
-            LIMIT %s
-            """,
-            (limit,),
-        ).fetchall()
-    )
-
-
 def prune_correlated(
     conn: Connection,
     ctx: Context,
@@ -105,7 +74,7 @@ def prune_correlated(
     the sign flipped, which the search treats as equivalent and so must this.
     """
     ensure_column(conn)
-    frame = candidates(conn, limit)
+    frame = best_in_training(conn, split_context(ctx)[1].score_index[0], limit)
     if frame.empty:
         return PruneReport(pairs=pd.DataFrame())
 

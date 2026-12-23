@@ -527,24 +527,61 @@ def record_verdict(
         conn.commit()
 
 
-def judged_before(conn: Connection, snapshot: SnapshotRef, but: Sequence[str]) -> list[float]:
+def best_in_training(conn: Connection, before: pd.Timestamp, limit: int) -> pd.DataFrame:
+    """Live alphas by their best score from a search that ended before `before`.
+
+    Whatever picks stored alphas to work on picks them here: a score from later days would
+    bring those days into the choice. An alpha that only later searches scored is absent.
+
+    `in_sample_ic` comes from the same run as the fitness. It is signed, so an average over
+    runs that disagree about the sign is a direction nobody measured.
+    """
+    return pd.DataFrame(
+        conn.execute(
+            """
+            WITH ranked AS (
+                SELECT a.alpha_hash, a.expression, r.fitness,
+                       r.ic_mean AS in_sample_ic,
+                       row_number() OVER (
+                           PARTITION BY a.alpha_hash
+                           ORDER BY r.fitness DESC NULLS LAST, r.run_id DESC
+                       ) AS rank
+                FROM alpha a JOIN search_result r USING (alpha_hash)
+                             JOIN search_run s USING (run_id)
+                WHERE a.superseded_by IS NULL AND s.train_end < %s
+            )
+            SELECT alpha_hash, expression, fitness, in_sample_ic
+            FROM ranked
+            WHERE rank = 1
+            ORDER BY fitness DESC NULLS LAST, alpha_hash
+            LIMIT %s
+            """,
+            (before.date(), limit),
+        ).fetchall(),
+        columns=["alpha_hash", "expression", "fitness", "in_sample_ic"],
+    )
+
+
+def judged_before(
+    conn: Connection, snapshot: SnapshotRef, but: Sequence[str], first_judged: pd.Timestamp
+) -> list[float]:
     """The `decision_p` of every alpha already judged after the search period, except `but`.
 
     One per alpha, from this snapshot if it was judged on it and else from the latest. A
-    verdict that does not hold the number, or the days it comes from, counts as a miss: it
-    may have read the days that judge the book. A second horizon replaces the first and is
-    not counted twice (task ST-02).
+    verdict without the number counts as a miss, and so does one that read `first_judged`
+    or later, or does not say: the days that judge the book may not lower the bar. A second
+    horizon replaces the first and is not counted twice (task ST-02).
     """
     rows = conn.execute(
         """
         SELECT DISTINCT ON (alpha_hash)
-               CASE WHEN judged_through IS NULL THEN 1 ELSE coalesce(decision_p, 1) END
+               CASE WHEN judged_through < %s THEN coalesce(decision_p, 1) ELSE 1 END
                    AS decision_p
         FROM verdict
         WHERE segment = 'validation' AND alpha_hash <> ALL(%s)
         ORDER BY alpha_hash, (snapshot_id = %s) DESC, verdict_id DESC
         """,
-        (list(but), snapshot.snapshot_id),
+        (first_judged.date(), list(but), snapshot.snapshot_id),
     ).fetchall()
     return [float(row["decision_p"]) for row in rows]
 

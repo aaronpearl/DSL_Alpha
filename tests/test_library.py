@@ -419,18 +419,19 @@ def _corr_context(seed=0, n_dates=260):
     return make_context(seed=seed, n_dates=n_dates)
 
 
+TWINS = [("cs_rank(ts_mean(close, 20))", 0.3), ("cs_rank(ts_mean(close, 21))", 0.2)]
+
+
 def test_pruning_supersedes_the_weaker_of_a_correlated_pair(conn):
     """A converging search produces families; the library should keep one of each."""
-    from library import record_alpha
     from library.prune import ensure_column, prune_correlated
 
     ctx = _corr_context()
     ensure_column(conn)
     # Two windows of the same idea: highly correlated. Plus one unrelated alpha.
-    strong = record_alpha(conn, parse("cs_rank(ts_mean(close, 20))"))
-    twin = record_alpha(conn, parse("cs_rank(ts_mean(close, 21))"))
-    other = record_alpha(conn, parse("cs_rank(ts_returns(volume, 5))"))
-    conn.commit()
+    unrelated = "cs_rank(ts_returns(volume, 5))"
+    _record_run(conn, ctx, [*TWINS, (unrelated, 0.1)], trials=9)
+    strong, twin, other = (expr_hash(parse(text)) for text in (*dict(TWINS), unrelated))
 
     report = prune_correlated(conn, ctx, threshold=0.8)
     assert report.superseded >= 1, "near-duplicate windows should collapse"
@@ -447,14 +448,11 @@ def test_pruning_supersedes_the_weaker_of_a_correlated_pair(conn):
 
 def test_pruning_is_reversible_because_it_marks_rather_than_deletes(conn):
     """Deleting the losers would shrink the trial count and inflate every survivor."""
-    from library import record_alpha
     from library.prune import ensure_column, prune_correlated
 
     ctx = _corr_context()
     ensure_column(conn)
-    record_alpha(conn, parse("cs_rank(ts_mean(close, 20))"))
-    record_alpha(conn, parse("cs_rank(ts_mean(close, 21))"))
-    conn.commit()
+    _record_run(conn, ctx, TWINS, trials=9)
 
     before = conn.execute("SELECT count(*) AS n FROM alpha").fetchone()["n"]
     prune_correlated(conn, ctx, threshold=0.8)
@@ -463,14 +461,11 @@ def test_pruning_is_reversible_because_it_marks_rather_than_deletes(conn):
 
 
 def test_dry_run_changes_nothing(conn):
-    from library import record_alpha
     from library.prune import ensure_column, prune_correlated
 
     ctx = _corr_context()
     ensure_column(conn)
-    record_alpha(conn, parse("cs_rank(ts_mean(close, 20))"))
-    record_alpha(conn, parse("cs_rank(ts_mean(close, 21))"))
-    conn.commit()
+    _record_run(conn, ctx, TWINS, trials=9)
 
     report = prune_correlated(conn, ctx, threshold=0.8, apply=False)
     marked = conn.execute(
@@ -831,13 +826,23 @@ def test_verdicts_from_before_the_p_value_was_stored_count_as_tried(conn, judge_
     assert "19 other alphas were judged on these days before" in capsys.readouterr().out
 
 
-def test_verdicts_that_do_not_say_their_days_count_as_misses(conn, judge_top):
-    """They may have read the days that judge the book, so a good one may not lower the bar."""
+@pytest.mark.parametrize("sessions", [None, 0, -1])
+def test_a_verdict_counts_only_if_it_was_reached_before_the_judged_days(conn, judge_top, sessions):
+    """One that read them, or does not say, may not lower the bar for the others."""
+    from search import split_context
+
+    ctx = _corr_context(n_dates=900)
+    first_judged = split_context(ctx, purge=5)[2].warmup
+    through = None if sessions is None else ctx.index[first_judged + sessions].date()
     judge_top(limit=20, rest=1e-6)
-    conn.execute("UPDATE verdict SET judged_through = NULL")
+    conn.execute("UPDATE verdict SET judged_through = %s", (through,))
     conn.commit()
     judge_top(limit=1)
-    assert _verdicts(conn)["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    first = _verdicts(conn)["ts_mean(close, 10)"]
+    if sessions == -1:
+        assert first["accepted"], "the last day before them is allowed"
+    else:
+        assert first == FIRST_OF_TWENTY
 
 
 def test_an_alpha_whose_search_read_later_days_is_left_out_by_name(conn, judge_top, capsys):
@@ -889,19 +894,78 @@ def test_a_new_search_starts_from_the_best_in_training(conn, judge_top):
     conn.execute(
         "UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (expr_hash(parse(weakest)),)
     )
-    seeds = [canonical(e) for e in library_seed(conn, 3, max_share=1.0)]
+    later = pd.Timestamp("2100-01-01")
+    seeds = [canonical(e) for e in library_seed(conn, later, 3, max_share=1.0)]
     assert seeds == ["ts_mean(close, 10)", "ts_mean(close, 11)", "ts_mean(close, 12)"]
 
 
-def test_pruning_ignores_a_verdict_that_does_not_say_its_days(conn, judge_top):
-    from library.prune import candidates
+def test_a_campaign_reads_only_what_earlier_searches_found(conn, monkeypatch, tmp_path):
+    """Seeds and the formulas to steer away from: a score from later days brings them back."""
+    from research import runner
+    from search import split_context
+    from tests.test_research_loop import write_snapshot
 
+    class Started(Exception):
+        pass
+
+    def started(*args, **kwargs):
+        raise Started([canonical(e) for e in kwargs["seed_population"]], kwargs["crowding_prior"])
+
+    ctx = _corr_context(n_dates=900)
+    first_admitted = split_context(ctx, purge=5)[1].score_index[0]
+    through = ctx.index[ctx.index <= first_admitted]
+    clean = [("ts_slope(volume, 10)", 0.3), ("ts_returns(close, 5)", 0.2)]
+    _record_run(conn, ctx, clean, trials=9)
+    _record_run(conn, ctx, [("ts_mean(close, 40)", 0.9)], trials=9, trained_on=through)
+
+    monkeypatch.setattr("library.connect", lambda: conn)
+    monkeypatch.setattr(runner, "load_context", lambda path: ctx)
+    monkeypatch.setattr(runner, "evolve", started)
+    passed = {"data_quality": {"release_passed": True}}
+    monkeypatch.setattr("data.panels_io.snapshot_manifest", lambda path: passed)
+    config = runner.LoopConfig(factor_orthogonal=False, random_cycle_fraction=0.0, processes=1)
+    snapshot = write_snapshot(tmp_path / "2026-01-01", ctx)
+    with pytest.raises(Started) as campaign:
+        runner.run_loop(config, snapshot=snapshot, checkpoint_dir=tmp_path)
+    seeds, steered_from = campaign.value.args
+    assert seeds == [text for text, _ in clean]
+    assert len(steered_from) == len(clean)
+
+
+@pytest.mark.parametrize("later", ["a score", "an acceptance"])
+def test_pruning_keeps_the_twin_that_was_best_in_training(conn, judge_top, later):
+    """Whatever later days say: the next search starts from what pruning keeps."""
+    from library.prune import prune_correlated
+
+    ctx = _corr_context(n_dates=900)
     judge_top(limit=20)
-    weakest = expr_hash(parse("ts_mean(close, 29)"))
-    conn.execute("UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (weakest,))
-    assert candidates(conn).alpha_hash[0] == weakest
-    conn.execute("UPDATE verdict SET judged_through = NULL")
-    assert candidates(conn).alpha_hash[0] == expr_hash(parse("ts_mean(close, 10)"))
+    weakest = "ts_mean(close, 29)"
+    if later == "a score":
+        _record_run(conn, ctx, [(weakest, 0.95)], trials=9, trained_on=ctx.index)
+    else:
+        conn.execute(
+            "UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (expr_hash(parse(weakest)),)
+        )
+    prune_correlated(conn, ctx)
+    kept = conn.execute("SELECT expression FROM alpha WHERE superseded_by IS NULL").fetchall()
+    assert [row["expression"] for row in kept] == ["ts_mean(close, 10)"]
+
+
+def test_migration_11_clears_the_old_pruning_marks(conn):
+    """They were made by verdicts that do not say which days they read."""
+    from library import create_schema
+
+    ctx = _corr_context(n_dates=300)
+    _record_run(conn, ctx, [("ts_mean(close, 10)", 0.3), ("ts_mean(close, 11)", 0.2)], trials=9)
+    conn.execute(
+        "UPDATE alpha SET superseded_by = (SELECT max(alpha_hash) FROM alpha) "
+        "WHERE alpha_hash = (SELECT min(alpha_hash) FROM alpha)"
+    )
+    conn.execute("ALTER TABLE verdict DROP COLUMN judged_through")
+    conn.execute("DELETE FROM schema_migration WHERE version = 11")
+    create_schema(conn)
+    marks = conn.execute("SELECT superseded_by FROM alpha").fetchall()
+    assert [row["superseded_by"] for row in marks] == [None, None]
 
 
 def test_the_others_count_as_they_did_on_the_same_snapshot(conn, judge_top):

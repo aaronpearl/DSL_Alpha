@@ -39,3 +39,9 @@ alphas passed 5 times in 6. At a weak planted edge 12/12 lets in 78% of the sign
 accepts the model's book in 83% of trials; 8/16 gives 49% and 92%, 16/8 gives 88% and 33%.
 Equal weight always passes there; at three quarters of that edge it gives 92, 100 and 50%.
 The search keeps 76% because stored alphas were fitted there. Revisit once those are gone.
+
+**D11. Later days never steer a search.** (2026-12, approved with the plan for EV-08) Seeds, the
+formulas a search is steered away from, and the twin that pruning keeps are chosen by training
+score, from searches that ended before the admission days. Pruning used to keep accepted alphas
+first; an accepted alpha that is pruned still reaches the strategy test. Formulas stored before
+this may descend from such seeds, and nothing stored shows it. The library of D3 is not affected.

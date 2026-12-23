@@ -38,6 +38,7 @@ from .progress import Progress, _duration
 from .store import (
     CANNOT_BE_READ,
     Connection,
+    best_in_training,
     connect,
     judged_before,
     record_evaluation,
@@ -58,10 +59,6 @@ def candidates(conn: Connection, limit: int, first_admitted: pd.Timestamp) -> pd
 
     Only searches that ended before `first_admitted` count. An alpha that no such search
     found was fitted on the days that would admit it, and is left out by name.
-
-    `in_sample_ic` gives the direction, which has to come from data the search already saw.
-    It is signed, so it is taken from the same run as the fitness: an average over runs
-    that disagree about the sign is a direction nobody measured.
     """
     late = conn.execute(
         """
@@ -79,29 +76,7 @@ def candidates(conn: Connection, limit: int, first_admitted: pd.Timestamp) -> pd
             f"leaving out {len(late)} found only by searches that read days from "
             f"{first_admitted:%Y-%m-%d} on: " + "; ".join(row["expression"] for row in late)
         )
-    return pd.DataFrame(
-        conn.execute(
-            """
-            WITH ranked AS (
-                SELECT a.alpha_hash, a.expression, r.fitness,
-                       r.ic_mean AS in_sample_ic,
-                       row_number() OVER (
-                           PARTITION BY a.alpha_hash
-                           ORDER BY r.fitness DESC NULLS LAST, r.run_id DESC
-                       ) AS rank
-                FROM alpha a JOIN search_result r USING (alpha_hash)
-                             JOIN search_run s USING (run_id)
-                WHERE a.superseded_by IS NULL AND s.train_end < %s
-            )
-            SELECT alpha_hash, expression, fitness, in_sample_ic
-            FROM ranked
-            WHERE rank = 1
-            ORDER BY fitness DESC NULLS LAST, alpha_hash
-            LIMIT %s
-            """,
-            (first_admitted.date(), limit),
-        ).fetchall()
-    )
+    return best_in_training(conn, first_admitted, limit)
 
 
 def total_trials(conn: Connection) -> int:
@@ -186,7 +161,7 @@ def validate_library(
     """
     require_current_schema(conn)
     require_unexposed(conn, full.index)
-    train, oos, _ = split_context(full, purge=horizon)
+    train, oos, judgement = split_context(full, purge=horizon)
 
     frame = candidates(conn, limit, oos.score_index[0])
     if frame.empty:
@@ -255,7 +230,8 @@ def validate_library(
             f"{len(unreadable)} stored formula{'s' if plural else ''} cannot be read and "
             f"count{'' if plural else 's'} as tried: " + "; ".join(v.expression for v in unreadable)
         )
-    earlier = judged_before(conn, snapshot, but=[str(value) for value in frame.alpha_hash])
+    offered = [str(value) for value in frame.alpha_hash]
+    earlier = judged_before(conn, snapshot, offered, judgement.score_index[0])
     if earlier:
         print(f"{len(earlier)} other alphas were judged on these days before and count as tried")
     earlier += [v.decision_p for v in unreadable]
