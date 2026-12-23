@@ -126,7 +126,7 @@ def _content(data: pd.DataFrame | pd.Series) -> str:
     return digest.hexdigest()
 
 
-def fingerprint_inputs(ctx: Context, factors: pd.DataFrame | None) -> dict[str, str]:
+def fingerprint_inputs(ctx: Context, **others: pd.DataFrame) -> dict[str, str]:
     """A content hash of each input a score or a verdict on `ctx` depends on, by name.
 
     One per input, so that whoever finds a difference can say which it is. The dates and the
@@ -137,8 +137,7 @@ def fingerprint_inputs(ctx: Context, factors: pd.DataFrame | None) -> dict[str, 
     prints["sectors"] = _content(ctx.sectors)
     prints["smallest sector group"] = str(ctx.min_names_per_sector)
     prints["days before the first score"] = str(ctx.warmup)
-    prints["factors"] = "none" if factors is None else _content(factors)
-    return prints
+    return prints | {name: _content(frame) for name, frame in others.items()}
 
 
 #: Panels are held as 32-bit floats. Thirty features at float64 is 1.1 GB per process,

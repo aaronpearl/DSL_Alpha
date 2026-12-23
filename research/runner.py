@@ -309,6 +309,25 @@ def save_checkpoint(
     _atomic_write_text(_checkpoint_bundle(name, directory), json.dumps(bundle, sort_keys=True))
 
 
+def _require_unchanged(saved: dict[str, Any], current: dict[str, Any] | None) -> None:
+    """Refuse a checkpoint whose scores were measured on something else, and name what."""
+    if current is None or saved == current:
+        return
+    missing = object()
+    changed: list[str] = []
+    for group in sorted(set(saved) | set(current)):
+        old, new = saved.get(group, missing), current.get(group, missing)
+        if isinstance(old, dict) and isinstance(new, dict):
+            names = [*new, *(name for name in old if name not in new)]
+            changed += [n for n in names if old.get(n, missing) != new.get(n, missing)]
+        elif old != new:
+            changed.append(group)
+    raise CheckpointError(
+        "the checkpoint does not match this run, so its scores cannot be used again. "
+        f"What changed since then: {', '.join(changed)}. Search under a new --name"
+    )
+
+
 def load_checkpoint(
     name: str,
     directory: Path = CHECKPOINT_DIR,
@@ -326,8 +345,7 @@ def load_checkpoint(
             population_payload = bundle["population"]
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise CheckpointError(f"invalid checkpoint bundle at {bundle_path}") from exc
-        if expected_metadata is not None and actual_metadata != expected_metadata:
-            raise CheckpointError("checkpoint does not match this snapshot and configuration")
+        _require_unchanged(actual_metadata, expected_metadata)
         state = LoopState(**state_payload)
         population = []
         for expression in population_payload:
@@ -344,9 +362,7 @@ def load_checkpoint(
     if expected_metadata is not None:
         if not metadata_path.exists():
             raise CheckpointError("checkpoint predates compatibility metadata")
-        actual = json.loads(metadata_path.read_text())
-        if actual != expected_metadata:
-            raise CheckpointError("checkpoint does not match this snapshot and configuration")
+        _require_unchanged(json.loads(metadata_path.read_text()), expected_metadata)
     state = LoopState(**json.loads(state_path.read_text()))
     population = []
     if pop_path.exists():
@@ -377,14 +393,21 @@ def load_checkpoint_cache(name: str, directory: Path = CHECKPOINT_DIR) -> dict[s
         raise CheckpointError(f"invalid fitness cache at {cache_path}") from exc
 
 
-def checkpoint_metadata(config: LoopConfig, snapshot: Path, scoring: Scoring) -> dict[str, Any]:
-    """The numerical compatibility boundary for resuming a search."""
-    from data.panels_io import snapshot_manifest
+def checkpoint_metadata(
+    config: LoopConfig, snapshot: Path, scoring: Scoring, searched: Context
+) -> dict[str, Any]:
+    """Everything a kept score depends on. Resuming on anything else would mix two searches.
+
+    The contents of `searched`, and not only the manifest: `--no-library` accepts a snapshot
+    without one.
+    """
+    from data.panels_io import fingerprint_inputs, snapshot_manifest
 
     manifest = snapshot_manifest(snapshot)
     return {
         "snapshot": str(snapshot.resolve()),
         "snapshot_files": (manifest or {}).get("files"),
+        "inputs": fingerprint_inputs(searched),
         "config": asdict(config),
         "fitness_version": scoring.version,
         "scoring": scoring.identity(),
@@ -580,7 +603,7 @@ def run_loop(
         conn = connect(dsn) if dsn else connect()
         require_current_schema(conn)
 
-    metadata = checkpoint_metadata(config, snapshot, scoring)
+    metadata = checkpoint_metadata(config, snapshot, scoring, train)
     state, population = load_checkpoint(name, checkpoint_dir, expected_metadata=metadata)
     restored_cache = load_checkpoint_cache(name, checkpoint_dir)
     if verbose:

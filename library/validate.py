@@ -286,7 +286,7 @@ def validate_library(
                 "false_discovery_rate": FALSE_DISCOVERY_RATE,
                 "limit": limit,
                 "code": code_version(),
-                "inputs": fingerprint_inputs(full, factors),
+                "inputs": fingerprint_inputs(full, factors=factors),
             },
             trials,
         )
