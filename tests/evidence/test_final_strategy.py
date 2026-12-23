@@ -7,6 +7,7 @@ on synthetic prices whose answer is known. Only the database queries are replace
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import recorded
 from scipy.signal import lfilter
 from scipy.stats import rankdata
 
@@ -105,7 +106,7 @@ def ranks_in_sector(values):
 
 
 def assess(monkeypatch, ctx, rows):
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(rows))
     monkeypatch.setattr(strategy, "require_unexposed", lambda conn, sessions: None)
     verdict, evidence = strategy.assess(object(), ctx)
     print(f"model: {verdict.summary()}")

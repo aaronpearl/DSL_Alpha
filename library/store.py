@@ -285,6 +285,7 @@ def record_search_run(
     seed: int,
     generations: int,
     population: int,
+    offered_before: pd.Timestamp,
     config: dict[str, Any] | None = None,
     factor_data_hash: str | None = None,
     code_version: str | None = None,
@@ -293,7 +294,11 @@ def record_search_run(
     wall_seconds: float | None = None,
     generation_seconds: list[float | None] | None = None,
 ) -> int:
-    """Persist a search run and every candidate it kept, and what it cost to find them."""
+    """Persist a search run and every candidate it kept, and what it cost to find them.
+
+    `offered_before` is the `before` that its stored seeds were chosen with. Nothing the search
+    knew is from that day or later.
+    """
     if fitness_version is None:
         raise LibraryError("fitness_version is required for every search run")
     run = conn.execute(
@@ -301,8 +306,8 @@ def record_search_run(
         INSERT INTO search_run
             (snapshot_id, seed, generations, population, distinct_trials,
              train_start, train_end, config, factor_data_hash, code_version,
-             fitness_version, status)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'running')
+             fitness_version, status, offered_before)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'running', %s)
         RETURNING run_id
         """,
         (
@@ -317,6 +322,7 @@ def record_search_run(
             factor_data_hash,
             code_version,
             fitness_version,
+            offered_before.date(),
         ),
     ).fetchone()
     if run is None:
@@ -427,16 +433,51 @@ def record_evaluation(
         conn.commit()
 
 
+def record_judgement(
+    conn: Connection,
+    snapshot: SnapshotRef,
+    horizon: int,
+    days: pd.DatetimeIndex,
+    settings: dict[str, Any],
+    trials: Sequence[dict[str, Any]],
+) -> int:
+    """Open a judgement of the admission days. Left uncommitted: it is whole or it is not there.
+
+    `trials` holds every test the bar was shared with, as `{alpha, horizon, p}`.
+    """
+    row = conn.execute(
+        """
+        INSERT INTO judgement
+            (snapshot_id, segment, horizon, first_session, last_session, settings, trials)
+        VALUES (%s, 'validation', %s, %s, %s, %s, %s)
+        RETURNING judgement_id
+        """,
+        (
+            snapshot.snapshot_id,
+            horizon,
+            days.min().date(),
+            days.max().date(),
+            json.dumps(settings),
+            json.dumps(list(trials)),
+        ),
+    ).fetchone()
+    if row is None:
+        raise LibraryError("judgement insert returned no row")
+    return int(row["judgement_id"])
+
+
 def record_verdict(
     conn: Connection,
     verdict: Verdict,
     snapshot: SnapshotRef,
     n_trials: int,
-    run_id: int | None = None,
-    *,
-    commit: bool = True,
+    judgement_id: int,
+    run_id: int | None,
 ) -> None:
-    """Store an acceptance decision, including the gate that stopped it."""
+    """Add one decision of a judgement, including the gate that stopped it.
+
+    `run_id` is the search that found the formula and gave it its direction.
+    """
     from dsl import parse
 
     # A stored formula that cannot be read has its row already, and no tree to hash.
@@ -459,32 +500,9 @@ def record_verdict(
              walk_forward_agreement, spread_sharpe, n_trials_charged,
              orientation, sign_agrees, walk_forward_decay, monotonicity, eval_seconds,
              ic_tstat, p_value, ic_intervals, strict_discovery, attributed_sessions,
-             factor_days_lost, decision_p, p_bar, judged_with, judged_through)
+             factor_days_lost, decision_p, p_bar, judged_with, judged_through, judgement_id)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (alpha_hash, snapshot_id, segment) DO UPDATE SET
-            accepted = EXCLUDED.accepted, rejected_by = EXCLUDED.rejected_by,
-            n_trials = EXCLUDED.n_trials,
-            oos_icir = EXCLUDED.oos_icir, deflated_sharpe = EXCLUDED.deflated_sharpe,
-            permutation_p = NULL, alpha_tstat = EXCLUDED.alpha_tstat,
-            factor_r2 = EXCLUDED.factor_r2, dominant_factor = EXCLUDED.dominant_factor,
-            max_correlation = EXCLUDED.max_correlation, notes = EXCLUDED.notes,
-            window_retention = EXCLUDED.window_retention,
-            window_sign_agreement = EXCLUDED.window_sign_agreement,
-            walk_forward_agreement = EXCLUDED.walk_forward_agreement,
-            spread_sharpe = EXCLUDED.spread_sharpe,
-            n_trials_charged = EXCLUDED.n_trials_charged,
-            orientation = EXCLUDED.orientation, sign_agrees = EXCLUDED.sign_agrees,
-            walk_forward_decay = EXCLUDED.walk_forward_decay,
-            monotonicity = EXCLUDED.monotonicity,
-            eval_seconds = EXCLUDED.eval_seconds,
-            ic_tstat = EXCLUDED.ic_tstat, p_value = EXCLUDED.p_value,
-            ic_intervals = EXCLUDED.ic_intervals,
-            strict_discovery = EXCLUDED.strict_discovery,
-            attributed_sessions = EXCLUDED.attributed_sessions,
-            factor_days_lost = EXCLUDED.factor_days_lost,
-            decision_p = EXCLUDED.decision_p, p_bar = EXCLUDED.p_bar,
-            judged_with = EXCLUDED.judged_with, judged_through = EXCLUDED.judged_through
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             alpha_hash,
@@ -521,26 +539,30 @@ def record_verdict(
             _f(verdict.p_bar),
             verdict.judged_with or None,
             verdict.judged_through,
+            judgement_id,
         ),
     )
-    if commit:
-        conn.commit()
 
 
-def best_in_training(conn: Connection, before: pd.Timestamp, limit: int) -> pd.DataFrame:
-    """Stored alphas by their best score from a search that ended before `before`.
+def best_in_training(conn: Connection, before: pd.Timestamp) -> pd.DataFrame:
+    """Stored alphas by their best score from a search that knew nothing from `before` on.
 
     Whatever picks stored alphas to work on picks them here: a score from later days would
-    bring those days into the choice. An alpha that only later searches scored is absent.
+    bring those days into the choice. An alpha that only later searches scored is absent. So
+    is one from a search that was itself offered formulas from later days, or that did not
+    record what it was offered (decision D14).
 
-    `in_sample_ic` comes from the same run as the fitness. It is signed, so an average over
-    runs that disagree about the sign is a direction nobody measured.
+    There is no limit: a family of near-copies can hold any number of the first rows, so a
+    caller that wants a number of ideas counts ideas.
+
+    `in_sample_ic` and `run_id` come from the same run as the fitness. The IC is signed, so an
+    average over runs that disagree about the sign is a direction nobody measured.
     """
     return pd.DataFrame(
         conn.execute(
             """
             WITH ranked AS (
-                SELECT a.alpha_hash, a.expression, r.fitness,
+                SELECT a.alpha_hash, a.expression, r.fitness, r.run_id,
                        r.ic_mean AS in_sample_ic,
                        row_number() OVER (
                            PARTITION BY a.alpha_hash
@@ -548,67 +570,117 @@ def best_in_training(conn: Connection, before: pd.Timestamp, limit: int) -> pd.D
                        ) AS rank
                 FROM alpha a JOIN search_result r USING (alpha_hash)
                              JOIN search_run s USING (run_id)
-                WHERE s.train_end < %s
+                WHERE s.offered_before <= %s
             )
-            SELECT alpha_hash, expression, fitness, in_sample_ic
+            SELECT alpha_hash, expression, fitness, in_sample_ic, run_id
             FROM ranked
             WHERE rank = 1
             ORDER BY fitness DESC NULLS LAST, alpha_hash
-            LIMIT %s
             """,
-            (before.date(), limit),
+            (before.date(),),
         ).fetchall(),
-        columns=["alpha_hash", "expression", "fitness", "in_sample_ic"],
+        columns=["alpha_hash", "expression", "fitness", "in_sample_ic", "run_id"],
     )
 
 
-def judged_before(
-    conn: Connection, snapshot: SnapshotRef, but: Sequence[str], first_judged: pd.Timestamp
-) -> list[float]:
-    """The `decision_p` of every alpha already judged after the search period, except `but`.
+def tried_on(
+    conn: Connection,
+    snapshot: SnapshotRef,
+    horizon: int,
+    days: pd.DatetimeIndex,
+    but: Sequence[str],
+    first_judged: pd.Timestamp,
+) -> list[dict[str, Any]]:
+    """Every other test already made on any of these admission days, as `{alpha, horizon, p}`.
 
-    One per alpha, from this snapshot if it was judged on it and else from the latest. A
-    verdict without the number counts as a miss, and so does one that read `first_judged`
-    or later, or does not say: the days that judge the book may not lower the bar. A second
-    horizon replaces the first and is not counted twice (task ST-02).
+    One per alpha and horizon, from this snapshot if it was judged on it and else from the
+    latest; the alphas `but` are being tested again at `horizon`. Later studies count too. A
+    verdict without a p-value counts as a miss, and so does one that read `first_judged` or
+    later: the days that judge the book may not lower the bar. One from before judgements were
+    recorded does not say its days or horizon, and counts once.
     """
-    rows = conn.execute(
+    return conn.execute(
         """
-        SELECT DISTINCT ON (alpha_hash)
-               CASE WHEN judged_through < %s THEN coalesce(decision_p, 1) ELSE 1 END
-                   AS decision_p
-        FROM verdict
-        WHERE segment = 'validation' AND alpha_hash <> ALL(%s)
-        ORDER BY alpha_hash, (snapshot_id = %s) DESC, verdict_id DESC
+        SELECT DISTINCT ON (v.alpha_hash, j.horizon) v.alpha_hash AS alpha, j.horizon,
+               CASE WHEN v.judged_through < %s THEN coalesce(v.decision_p, 1) ELSE 1 END AS p
+        FROM verdict v LEFT JOIN judgement j USING (judgement_id)
+        WHERE v.segment = 'validation'
+          AND (j.judgement_id IS NULL OR (j.first_session <= %s AND j.last_session >= %s))
+          AND NOT (v.alpha_hash = ANY(%s) AND coalesce(j.horizon, %s) = %s)
+        ORDER BY v.alpha_hash, j.horizon, (v.snapshot_id = %s) DESC, v.verdict_id DESC
         """,
-        (first_judged.date(), list(but), snapshot.snapshot_id),
+        (
+            first_judged.date(),
+            days.max().date(),
+            days.min().date(),
+            list(but),
+            horizon,
+            horizon,
+            snapshot.snapshot_id,
+        ),
     ).fetchall()
-    return [float(row["decision_p"]) for row in rows]
 
 
-def accepted_alphas(conn: Connection, snapshot_id: int | None = None) -> pd.DataFrame:
-    """Every alpha the pipeline has accepted, most recent first."""
-    sql = """
-        SELECT a.alpha_hash, a.expression, a.complexity, a.lookback, v.orientation,
-               v.oos_icir, v.ic_tstat, v.p_value, v.deflated_sharpe, v.alpha_tstat,
-               v.factor_r2, v.dominant_factor, v.n_trials, v.judged_through, v.created_at
-        FROM verdict v JOIN alpha a USING (alpha_hash)
-        WHERE v.accepted
+def recorded_verdicts(conn: Connection) -> list[dict[str, Any]]:
+    """Every verdict with the judgement and the search behind it, newest judgement first.
+
+    Acceptances and rejections alike: whoever wants what was accepted has to see first
+    whether a newer judgement took it back.
     """
-    params: tuple[object, ...] = ()
-    if snapshot_id is not None:
-        sql += " AND v.snapshot_id = %s"
-        params = (snapshot_id,)
-    return pd.DataFrame(conn.execute(sql + " ORDER BY v.created_at DESC", params).fetchall())
+    return conn.execute(
+        """
+        SELECT a.alpha_hash, a.expression, v.accepted, v.orientation, v.segment,
+               v.judged_through, v.judgement_id, j.horizon, j.first_session, s.offered_before
+        FROM verdict v JOIN alpha a USING (alpha_hash)
+                       LEFT JOIN judgement j USING (judgement_id)
+                       LEFT JOIN search_run s ON s.run_id = v.run_id
+        ORDER BY v.judgement_id DESC NULLS LAST, v.verdict_id
+        """
+    ).fetchall()
+
+
+def replay_judgement(conn: Connection, judgement_id: int) -> pd.DataFrame:
+    """Decide an old judgement again, from the tries it counted and nothing since.
+
+    This reproduces what was decided then. It is not a new judgement, which counts every try
+    made up to now and so can have a stricter bar, and nothing is stored.
+    """
+    from validation.pipeline import shared_bar
+
+    judgement = conn.execute(
+        "SELECT trials FROM judgement WHERE judgement_id = %s", (judgement_id,)
+    ).fetchone()
+    if judgement is None:
+        raise LibraryError(f"there is no judgement {judgement_id}")
+    bar = shared_bar([trial["p"] for trial in judgement["trials"]])
+    frame = pd.DataFrame(
+        conn.execute(
+            "SELECT a.expression, v.decision_p, v.p_bar, v.accepted, v.rejected_by "
+            "FROM verdict v JOIN alpha a USING (alpha_hash) "
+            "WHERE v.judgement_id = %s ORDER BY v.verdict_id",
+            (judgement_id,),
+        ).fetchall()
+    )
+    frame["replayed_bar"] = bar
+    frame["replayed"] = frame["decision_p"] <= bar
+    return frame
+
+
+#: The latest verdict on each alpha at each horizon. Older ones stay in the table.
+LATEST_VERDICTS = """
+    SELECT DISTINCT ON (v.alpha_hash, j.horizon) v.*, j.horizon
+    FROM verdict v LEFT JOIN judgement j USING (judgement_id)
+    ORDER BY v.alpha_hash, j.horizon, v.verdict_id DESC
+"""
 
 
 def rejection_summary(conn: Connection) -> pd.DataFrame:
     """Which gate is doing the work — the reason rejections are kept at all."""
     return pd.DataFrame(
         conn.execute(
-            """
+            f"""
             SELECT rejected_by, count(*) AS n
-            FROM verdict WHERE NOT accepted
+            FROM ({LATEST_VERDICTS}) v WHERE NOT accepted
             GROUP BY rejected_by ORDER BY n DESC
             """
         ).fetchall()

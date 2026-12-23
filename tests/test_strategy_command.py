@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import make_context
+from conftest import make_context, recorded
 
 from backtesting.metrics import deflated_sharpe_ratio
 from data.panels import UNIVERSE_PROVENANCE
@@ -23,7 +23,7 @@ EARLY = pd.Timestamp("2004-01-01").date()
 
 
 class FakeConn:
-    """Just enough of a connection for `accepted_alphas` to be stubbed around."""
+    """Just enough of a connection for `recorded_verdicts` to be stubbed around."""
 
 
 ALPHAS = [
@@ -44,7 +44,7 @@ def stubbed(monkeypatch):
             "judged_through": EARLY,
         }
     )
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(rows))
     monkeypatch.setattr(strategy, "require_unexposed", lambda conn, sessions: None)
     return FakeConn()
 
@@ -54,7 +54,7 @@ def admission_of(full):
 
 
 def signals_of(conn, ctx, limit=10):
-    return strategy.build_signals(conn, ctx, limit, first_judged=ctx.index[-1])
+    return strategy.build_signals(conn, ctx, limit, first_judged=ctx.index[-1], horizon=5)
 
 
 @pytest.fixture(scope="module")
@@ -112,7 +112,7 @@ def test_every_configuration_is_judged_on_the_same_out_of_sample_days(stubbed, l
 
 
 def test_an_alpha_let_in_on_a_judged_day_is_left_out_by_name(stubbed, monkeypatch, capsys):
-    """Also one whose verdict does not say which days it read: old rows do not."""
+    """Also one whose verdict does not say which days it read."""
     full = make_context(seed=4, n_dates=1400)
     judged = split_context(full, purge=5)[2].score_index
     rows = pd.DataFrame(
@@ -124,17 +124,18 @@ def test_an_alpha_let_in_on_a_judged_day_is_left_out_by_name(stubbed, monkeypatc
             + [judged[0].date(), judged[-1].date(), None],
         }
     )
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
-    signals = strategy.build_signals(stubbed, full, 10, first_judged=judged[0])
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(rows))
+    signals = strategy.build_signals(stubbed, full, 10, first_judged=judged[0], horizon=5)
     assert list(signals) == ["before"]
     said = capsys.readouterr().out
-    assert "leaving out 3" in said and "after, sameday, unknown" in said
+    assert "leaving out 3, judged on days about to be judged" in said
+    assert "after, sameday, unknown" in said
     with pytest.raises(ValueError, match="only 1 accepted alpha"):
         strategy.assess(stubbed, full)
 
 
 def test_an_empty_library_says_what_to_run(stubbed, monkeypatch):
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: pd.DataFrame())
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: [])
     with pytest.raises(ValueError, match="only 0 accepted.*library validate"):
         strategy.assess(stubbed, make_context(seed=4, n_dates=1400))
 
@@ -156,7 +157,7 @@ def test_an_alpha_without_a_stored_direction_is_an_error(stubbed, monkeypatch, d
             "judged_through": EARLY,
         }
     )
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(rows))
     ctx = admission_of(make_context(seed=4, n_dates=800))
     with pytest.raises(ValueError, match="abc has no stored direction"):
         signals_of(stubbed, ctx)
@@ -172,7 +173,7 @@ def test_the_latest_verdict_decides_the_direction(stubbed, monkeypatch):
             "judged_through": EARLY,
         }
     )
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(rows))
     ctx = admission_of(make_context(seed=4, n_dates=800))
     signals = signals_of(stubbed, ctx)
     pd.testing.assert_frame_equal(signals["abc"], -evaluate_alpha(parse(ALPHAS[0]), ctx))
@@ -187,7 +188,7 @@ def test_an_alpha_judged_twice_takes_one_place_in_the_limit(stubbed, monkeypatch
             "judged_through": EARLY,
         }
     )
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(rows))
     ctx = admission_of(make_context(seed=4, n_dates=800))
     assert list(signals_of(stubbed, ctx, limit=2)) == ["abc", "def"]
 
@@ -202,7 +203,7 @@ def test_a_thin_pool_is_refused_rather_than_answered(stubbed, monkeypatch):
             "judged_through": EARLY,
         }
     )
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: one)
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(one))
     full = make_context(seed=4, n_dates=1400)
     with pytest.raises(ValueError, match="judges a pool"):
         strategy.assess(stubbed, full)
@@ -227,7 +228,7 @@ def test_a_broken_stored_expression_does_not_stop_the_run(stubbed, monkeypatch, 
             "judged_through": EARLY,
         }
     )
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(rows))
     ctx = admission_of(make_context(seed=4, n_dates=800))
     signals = signals_of(stubbed, ctx)
     assert len(signals) == 3

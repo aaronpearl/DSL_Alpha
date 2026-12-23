@@ -57,8 +57,9 @@ impact and borrow. A held name with no price is recorded, never treated as a zer
 ## 5. Evidence
 
 Every formula evaluated is logged and counted, including failures and duplicates. Verdicts
-are added, never edited or deleted. A study's question, metric, budget and pass rule are
-committed before it runs; a change is a new study.
+are added, never edited or deleted; the database refuses both. A study uses the newest verdict
+at its horizon that ended before its judged days. A study's question, metric, budget and pass
+rule are committed before it runs; a change is a new study.
 
 Picking the best random seed is another trial, and nobody, an AI included, rewrites formulas after reading validation failures. (No test.)
 

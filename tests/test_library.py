@@ -100,6 +100,10 @@ def test_fingerprint_notices_a_renamed_column():
     assert panel_fingerprint(a) != panel_fingerprint(b)
 
 
+#: After every day in `_panels`.
+LATER = pd.Timestamp("2100-01-01")
+
+
 # --- persistence -------------------------------------------------------------
 
 
@@ -169,10 +173,21 @@ def test_an_unknown_segment_is_refused(conn):
             record_evaluation(conn, alpha_hash, snapshot, name, 5, _panels(0)["close"].index, {})
 
 
+def _record_verdict(conn, snapshot, n_trials=10, **fields):
+    """One judgement of one formula, as `library validate` stores it."""
+    from library import record_judgement, record_verdict
+
+    days = _panels(0)["close"].index
+    judgement_id = record_judgement(conn, snapshot, 5, days, settings={}, trials=[])
+    decided = {"decision_p": 0.5, "p_bar": 0.1, "judged_through": days[-1].date()}
+    verdict = Verdict(alpha_hash="", **{**decided, **fields})
+    record_verdict(conn, verdict, snapshot, n_trials, judgement_id, run_id=None)
+    conn.commit()
+
+
 def test_rejections_are_kept_and_summarised(conn):
     """A library of only successes cannot show which gate is doing the work."""
-    from library import record_snapshot, record_verdict, rejection_summary
-    from validation import Verdict
+    from library import record_snapshot, rejection_summary
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
     for expression, reason in [
@@ -180,92 +195,41 @@ def test_rejections_are_kept_and_summarised(conn):
         ("cs_rank(volume)", "weak out-of-sample ic"),
         ("cs_rank(ts_returns(close, 5))", "fails multiple-testing correction"),
     ]:
-        record_verdict(
-            conn,
-            Verdict(expression=expression, alpha_hash="", accepted=False, rejected_by=reason),
-            snapshot,
-            n_trials=500,
-        )
+        _record_verdict(conn, snapshot, expression=expression, rejected_by=reason)
     summary = rejection_summary(conn).set_index("rejected_by")["n"]
     assert summary["weak out-of-sample ic"] == 2
     assert summary["fails multiple-testing correction"] == 1
 
 
-def test_accepted_alphas_are_retrievable(conn):
-    from library import accepted_alphas, record_snapshot, record_verdict
-    from validation import Verdict
+def test_accepted_and_rejected_alphas_are_retrievable(conn):
+    from library import record_snapshot
+    from library.store import recorded_verdicts
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
-    record_verdict(
-        conn,
-        Verdict(
-            expression="cs_rank(ts_returns(close, 5))",
-            alpha_hash="",
-            accepted=True,
-            oos_icir=0.06,
-            deflated_sharpe=0.97,
-            orientation=-1.0,
-        ),
-        snapshot,
-        n_trials=1200,
-    )
-    record_verdict(
-        conn,
-        Verdict(
-            expression="cs_rank(close)",
-            alpha_hash="",
-            accepted=False,
-            rejected_by="weak out-of-sample ic",
-        ),
-        snapshot,
-        n_trials=1200,
-    )
-    out = accepted_alphas(conn)
-    assert len(out) == 1
-    assert out.iloc[0]["expression"] == "cs_rank(ts_returns(close, 5))"
-    assert out.iloc[0]["n_trials"] == 1200
-    assert out.iloc[0]["orientation"] == -1.0, "the strategy test has to know which way to trade"
+    good, bad = "cs_rank(ts_returns(close, 5))", "cs_rank(close)"
+    _record_verdict(conn, snapshot, expression=good, accepted=True, orientation=-1.0)
+    _record_verdict(conn, snapshot, expression=bad, rejected_by="not significant")
+    newest, oldest = recorded_verdicts(conn)
+    assert (newest["expression"], newest["accepted"]) == (bad, False)
+    assert (oldest["expression"], oldest["accepted"]) == (good, True)
+    assert oldest["orientation"] == -1.0, "the strategy test has to know which way to trade"
 
 
 def test_nan_metrics_are_stored_as_null(conn):
-    from library import record_snapshot, record_verdict
-    from validation import Verdict
+    from library import record_snapshot
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
-    record_verdict(
-        conn,
-        Verdict(
-            expression="cs_rank(close)",
-            alpha_hash="",
-            accepted=False,
-            rejected_by="evaluation",
-            oos_icir=float("nan"),
-        ),
-        snapshot,
-        n_trials=10,
-    )
+    _record_verdict(conn, snapshot, expression="cs_rank(close)", oos_icir=float("nan"))
     row = conn.execute("SELECT oos_icir FROM verdict").fetchone()
     assert row["oos_icir"] is None
 
 
 def test_validation_monotonicity_is_persisted(conn):
     """The search no longer owns this metric; validation must not discard it."""
-    from library import record_snapshot, record_verdict
-    from validation import Verdict
+    from library import record_snapshot
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
-    record_verdict(
-        conn,
-        Verdict(
-            expression="cs_rank(close)",
-            alpha_hash="",
-            accepted=False,
-            rejected_by="non-monotone quantile returns",
-            monotonicity=-0.37,
-        ),
-        snapshot,
-        n_trials=10,
-    )
+    _record_verdict(conn, snapshot, expression="cs_rank(close)", monotonicity=-0.37)
     row = conn.execute("SELECT monotonicity FROM verdict").fetchone()
     assert row["monotonicity"] == pytest.approx(-0.37)
 
@@ -289,6 +253,7 @@ def test_a_search_run_records_its_trial_count(conn):
         seed=1,
         generations=10,
         population=50,
+        offered_before=LATER,
         fitness_version=FITNESS_VERSION,
     )
     row = conn.execute(
@@ -313,6 +278,7 @@ def test_unversioned_fitness_run_is_rejected_before_sql():
             seed=0,
             generations=1,
             population=2,
+            offered_before=LATER,
         )
 
 
@@ -347,6 +313,7 @@ def test_search_results_persist_their_scoring_semantics(conn):
         seed=7,
         generations=3,
         population=20,
+        offered_before=LATER,
         config={"horizon": 5, "factor_orthogonal": True},
         factor_data_hash="factor-hash",
         code_version="commit-hash",
@@ -386,6 +353,7 @@ def test_failed_search_persistence_rolls_back_candidates_and_records_failure(con
             seed=0,
             generations=1,
             population=8,
+            offered_before=LATER,
             fitness_version=2,
         )
 
@@ -429,7 +397,7 @@ def _ideas(conn, study):
     from search import split_context
 
     searched, admission, _ = split_context(study, purge=5)
-    rows = best_in_training(conn, admission.score_index[0], 100).itertuples()
+    rows = best_in_training(conn, admission.score_index[0]).itertuples()
     ideas = [idea for idea, _ in different_ideas(rows, searched)]
     return {idea.row.expression: [copy.expression for copy in idea.copies] for idea in ideas}
 
@@ -534,7 +502,7 @@ def _factor_frame(index):
     )
 
 
-def _record_run(conn, ctx, scored, trials, ic_mean=0.01, trained_on=None):
+def _record_run(conn, ctx, scored, trials, ic_mean=0.01, trained_on=None, offered_before=None):
     """Store a search run and its results the way the runner does."""
     from library import record_search_run, record_snapshot
     from search import split_context
@@ -548,14 +516,18 @@ def _record_run(conn, ctx, scored, trials, ic_mean=0.01, trained_on=None):
         ],
         trials=trials,
     )
+    train, admission, _ = split_context(ctx, purge=5)
+    if trained_on is None:
+        trained_on, offered_before = train.index, offered_before or admission.score_index[0]
     record_search_run(
         conn,
         snapshot,
         result,
-        split_context(ctx, purge=5)[0].index if trained_on is None else trained_on,
+        trained_on,
         seed=0,
         generations=1,
         population=len(scored),
+        offered_before=offered_before or trained_on[-1] + pd.Timedelta(days=1),
         fitness_version=FITNESS_VERSION,
     )
     return snapshot
@@ -705,23 +677,35 @@ def test_nothing_after_the_admission_days_reaches_a_verdict(conn):
     }
 
 
-def test_judging_again_replaces_the_dates_with_the_scores(conn, judge_top):
+def test_judging_again_adds_a_verdict_and_refreshes_the_dates_of_the_scores(conn, judge_top):
     """The days that decide can move. A new score may not keep the days of the old one."""
     judge_top(limit=1)
-    kept = "SELECT v.judged_through, e.start_date, e.end_date FROM verdict v JOIN evaluation e "
-    kept += "USING (alpha_hash) WHERE e.segment = 'validation'"
-    first = conn.execute(kept).fetchall()
-    conn.execute("UPDATE verdict SET judged_through = NULL")
+    dates = "SELECT start_date, end_date FROM evaluation WHERE segment = 'validation'"
+    first = conn.execute(dates).fetchall()
     conn.execute("UPDATE evaluation SET start_date = '1999-01-04', end_date = '1999-01-05'")
     judge_top(limit=1)
-    assert conn.execute(kept).fetchall() == first
-    assert first[0]["judged_through"] == first[0]["end_date"]
+    assert conn.execute(dates).fetchall() == first
+    through = conn.execute("SELECT judged_through FROM verdict").fetchall()
+    assert [row["judged_through"] for row in through] == [first[0]["end_date"]] * 2
+
+
+def by_hand(conn, statement, params=()):
+    """Change verdicts as nothing in the program can, for rows an old version left behind."""
+    conn.execute("ALTER TABLE verdict DISABLE TRIGGER only_added")
+    conn.execute(statement, params)
+    conn.execute("ALTER TABLE verdict ENABLE TRIGGER only_added")
+    conn.commit()
+
+
+#: What the verdicts of before judgements were recorded lack.
+OLD = "UPDATE verdict SET judgement_id = NULL"
 
 
 def _verdicts(conn):
+    """The latest verdict on each formula."""
     rows = conn.execute(
         "SELECT a.expression, v.accepted, v.rejected_by, v.decision_p, v.p_bar, v.judged_with "
-        "FROM verdict v JOIN alpha a USING (alpha_hash) ORDER BY a.expression"
+        "FROM verdict v JOIN alpha a USING (alpha_hash) ORDER BY v.verdict_id"
     ).fetchall()
     return {row.pop("expression"): row for row in rows}
 
@@ -752,7 +736,7 @@ def judge_top(conn, monkeypatch):
 
     monkeypatch.setattr("validation.pipeline.measure", measured)
 
-    def run(limit, as_of="2024-01-02", rest=None):
+    def run(limit, as_of="2024-01-02", rest=None, horizon=5, on=ctx):
         """`rest`, when given, is the p-value of every alpha but the first."""
         with monkeypatch.context() as patch:
             if rest is not None:
@@ -760,10 +744,11 @@ def judge_top(conn, monkeypatch):
                     patch.setitem(p_values, text, rest)
             return validate_library(
                 conn,
-                ctx,
+                on,
                 pd.Timestamp(as_of),
                 limit=limit,
-                factors=_factor_frame(ctx.index),
+                horizon=horizon,
+                factors=_factor_frame(on.index),
                 show_progress=False,
             )
 
@@ -792,8 +777,7 @@ def test_judging_fewer_alphas_does_not_change_their_verdicts(conn, judge_top):
 def test_verdicts_from_before_the_p_value_was_stored_count_as_tried(conn, judge_top, capsys):
     """How they did is not known, so they count as misses."""
     judge_top(limit=20)
-    conn.execute("UPDATE verdict SET decision_p = NULL, p_bar = NULL, judged_with = NULL")
-    conn.commit()
+    by_hand(conn, OLD + ", decision_p = NULL, p_bar = NULL, judged_with = NULL")
     judge_top(limit=1)
     assert _verdicts(conn)["ts_mean(close, 10)"] == FIRST_OF_TWENTY
     assert "19 other alphas were judged on these days before" in capsys.readouterr().out
@@ -808,8 +792,8 @@ def test_a_verdict_counts_only_if_it_was_reached_before_the_judged_days(conn, ju
     first_judged = split_context(ctx, purge=5)[2].warmup
     through = None if sessions is None else ctx.index[first_judged + sessions].date()
     judge_top(limit=20, rest=1e-6)
-    conn.execute("UPDATE verdict SET judged_through = %s", (through,))
-    conn.commit()
+    dated = "UPDATE verdict SET" if through else OLD + ","
+    by_hand(conn, dated + " judged_through = %s", (through,))
     judge_top(limit=1)
     first = _verdicts(conn)["ts_mean(close, 10)"]
     if sessions == -1:
@@ -842,19 +826,19 @@ def test_a_stored_verdict_reaches_the_strategy_test_with_its_last_day(conn, judg
     ctx = _corr_context(n_dates=900)
     first_judged = split_context(ctx, purge=5)[2].score_index[0]
     judge_top(limit=1)
-    assert len(build_signals(conn, ctx, 10, first_judged)) == 1
+    assert len(build_signals(conn, ctx, 10, first_judged, 5)) == 1
     assert "leaving out" not in capsys.readouterr().out
 
     # The same alpha let in once more, by a row that does not say which days it read.
     judge_top(limit=1, as_of="2024-02-01")
-    undated = "UPDATE verdict SET judged_through = NULL"
-    conn.execute(undated + " WHERE snapshot_id = (SELECT min(snapshot_id) FROM verdict)")
+    undated = OLD + ", judged_through = NULL"
+    by_hand(conn, undated + " WHERE judgement_id = 1")
     capsys.readouterr()
-    assert len(build_signals(conn, ctx, 10, first_judged)) == 1
+    assert len(build_signals(conn, ctx, 10, first_judged, 5)) == 1
     assert "leaving out" not in capsys.readouterr().out, "it named an alpha that it used"
 
-    conn.execute(undated)
-    assert build_signals(conn, ctx, 10, first_judged) == {}
+    by_hand(conn, undated)
+    assert build_signals(conn, ctx, 10, first_judged, 5) == {}
     assert "leaving out 1" in capsys.readouterr().out
 
 
@@ -864,19 +848,18 @@ def test_a_new_search_starts_from_the_best_in_training(conn, judge_top):
 
     judge_top(limit=20)
     weakest = "ts_mean(close, 29)"
-    conn.execute(
-        "UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (expr_hash(parse(weakest)),)
-    )
+    accept = "UPDATE verdict SET accepted = true WHERE alpha_hash = %s"
+    by_hand(conn, accept, (expr_hash(parse(weakest)),))
     later = pd.Timestamp("2100-01-01")
     ctx = _corr_context(n_dates=900)
     seeds = [canonical(e) for e in library_seed(conn, ctx, later, 3, max_share=1.0)]
     assert seeds == ["ts_mean(close, 10)"], "the other nineteen restate it"
 
 
-def test_a_campaign_reads_only_what_earlier_searches_found(conn, monkeypatch, tmp_path):
-    """Seeds and the formulas to steer away from: a score from later days brings them back."""
+@pytest.fixture
+def first_cycle(conn, monkeypatch, tmp_path):
+    """What `research` starts its first cycle from: the seeds, and what it steers away from."""
     from research import runner
-    from search import split_context
     from tests.test_research_loop import write_snapshot
 
     class Started(Exception):
@@ -885,23 +868,33 @@ def test_a_campaign_reads_only_what_earlier_searches_found(conn, monkeypatch, tm
     def started(*args, **kwargs):
         raise Started([canonical(e) for e in kwargs["seed_population"]], kwargs["crowding_prior"])
 
+    monkeypatch.setattr("library.connect", lambda: conn)
+    monkeypatch.setattr(runner, "evolve", started)
+    passed = {"data_quality": {"release_passed": True}}
+    monkeypatch.setattr("data.panels_io.snapshot_manifest", lambda path: passed)
+    config = runner.LoopConfig(factor_orthogonal=False, random_cycle_fraction=0.0, processes=1)
+
+    def run(ctx):
+        monkeypatch.setattr(runner, "load_context", lambda path: ctx)
+        snapshot = write_snapshot(tmp_path / "2026-01-01", ctx)
+        with pytest.raises(Started) as campaign:
+            runner.run_loop(config, snapshot=snapshot, checkpoint_dir=tmp_path)
+        return campaign.value.args
+
+    return run
+
+
+def test_a_campaign_reads_only_what_earlier_searches_found(conn, first_cycle):
+    """Seeds and the formulas to steer away from: a score from later days brings them back."""
+    from search import split_context
+
     ctx = _corr_context(n_dates=900)
     first_admitted = split_context(ctx, purge=5)[1].score_index[0]
     through = ctx.index[ctx.index <= first_admitted]
     clean = [("ts_slope(volume, 10)", 0.3), ("ts_returns(close, 5)", 0.2)]
     _record_run(conn, ctx, clean, trials=9)
     _record_run(conn, ctx, [("ts_mean(close, 40)", 0.9)], trials=9, trained_on=through)
-
-    monkeypatch.setattr("library.connect", lambda: conn)
-    monkeypatch.setattr(runner, "load_context", lambda path: ctx)
-    monkeypatch.setattr(runner, "evolve", started)
-    passed = {"data_quality": {"release_passed": True}}
-    monkeypatch.setattr("data.panels_io.snapshot_manifest", lambda path: passed)
-    config = runner.LoopConfig(factor_orthogonal=False, random_cycle_fraction=0.0, processes=1)
-    snapshot = write_snapshot(tmp_path / "2026-01-01", ctx)
-    with pytest.raises(Started) as campaign:
-        runner.run_loop(config, snapshot=snapshot, checkpoint_dir=tmp_path)
-    seeds, steered_from = campaign.value.args
+    seeds, steered_from = first_cycle(ctx)
     assert seeds == [text for text, _ in clean]
     assert len(steered_from) == len(clean)
 
@@ -915,9 +908,8 @@ def test_an_idea_is_led_by_the_formula_that_was_best_in_training(conn, judge_top
     if later == "a score":
         _record_run(conn, ctx, [(weakest, 0.95)], trials=9, trained_on=ctx.index)
     else:
-        conn.execute(
-            "UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (expr_hash(parse(weakest)),)
-        )
+        accept = "UPDATE verdict SET accepted = true WHERE alpha_hash = %s"
+        by_hand(conn, accept, (expr_hash(parse(weakest)),))
     assert list(_ideas(conn, ctx)) == ["ts_mean(close, 10)"]
 
 

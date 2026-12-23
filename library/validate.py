@@ -7,10 +7,14 @@ The search is deliberately permissive: it optimises in-sample fitness on the tra
 segment and writes whatever it finds. Nothing it stores has been tested.
 
 Every alpha ever judged on these days belongs to one set, because how many were tried
-decides how surprising the best of them is. A run therefore counts the alphas of earlier
-runs too, and judging a few of them again is no easier. An alpha that a later run leaves
-out keeps the verdict, and the bar, it had. So the promise about luck holds for one run,
-and weakens slowly over many searches judged on the same days.
+decides how surprising the best of them is. A run therefore counts the alphas of every
+other run on the same days, also of studies that end later, and judging a few of them again
+is no easier. An alpha that a later run leaves out keeps the verdict, and the bar, it had. So
+the promise about luck holds for one run, and weakens slowly over many searches judged on the
+same days.
+
+Each run adds a judgement with the exact set of tries it counted, and changes no earlier one.
+`python -m library show --judgement N` decides an old one again from its own set.
 
 Candidates are offered best-first, so the similarity stored with each accepted alpha is to
 the stronger ones before it.
@@ -19,6 +23,7 @@ the stronger ones before it.
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 from time import perf_counter
 from typing import Any, cast
 
@@ -28,11 +33,14 @@ import pandas as pd
 from backtesting.metrics import ic_summary, rank_ic, rank_ic_within_sector, sharpe
 from backtesting.returns import alpha_returns, forward_returns
 from data.factors import fetch_factors
+from data.panels import code_version
+from data.panels_io import fingerprint_inputs
 from dsl import Context, Expr, evaluate_alpha, parse
 from search.evolve import split_context
 from validation.attribution import segment_factors
-from validation.pipeline import Thresholds, Verdict, build_library
+from validation.pipeline import Thresholds, Verdict, build_library, shared_bar
 from validation.redundancy import PCAReport, effective_trials, pca_report
+from validation.significance import FALSE_DISCOVERY_RATE
 
 from .progress import Progress, _duration
 from .store import (
@@ -40,12 +48,13 @@ from .store import (
     Connection,
     best_in_training,
     connect,
-    judged_before,
     record_evaluation,
+    record_judgement,
     record_snapshot,
     record_verdict,
     require_current_schema,
     require_unexposed,
+    tried_on,
 )
 
 #: How many alphas the population PCA is estimated from. The correlation matrix is
@@ -57,25 +66,28 @@ PCA_SAMPLE = 80
 def candidates(conn: Connection, limit: int, first_admitted: pd.Timestamp) -> pd.DataFrame:
     """Stored alphas, strongest first by the only evidence available before validation.
 
-    Only searches that ended before `first_admitted` count. An alpha that no such search
-    found was fitted on the days that would admit it, and is left out by name.
+    Only searches that knew nothing from `first_admitted` on count (decision D14). An alpha
+    that no such search found is left out by name: it was fitted on the days that would admit
+    it, or may have been.
     """
-    late = conn.execute(
+    unusable = conn.execute(
         """
-        SELECT a.expression
+        SELECT a.expression, count(s.offered_before) = 0 AS unrecorded
         FROM alpha a JOIN search_result r USING (alpha_hash) JOIN search_run s USING (run_id)
         GROUP BY a.alpha_hash, a.expression
-        HAVING min(s.train_end) >= %s
+        HAVING NOT coalesce(bool_or(s.offered_before <= %s), false)
         ORDER BY a.expression
         """,
         (first_admitted.date(),),
     ).fetchall()
-    if late:
-        print(
-            f"leaving out {len(late)} found only by searches that read days from "
-            f"{first_admitted:%Y-%m-%d} on: " + "; ".join(row["expression"] for row in late)
-        )
-    return best_in_training(conn, first_admitted, limit)
+    for unrecorded, reason in (
+        (False, f"searches that read days from {first_admitted:%Y-%m-%d} on, or started from them"),
+        (True, "searches whose starting formulas nobody recorded, so they are exploratory"),
+    ):
+        names = [row["expression"] for row in unusable if row["unrecorded"] is unrecorded]
+        if names:
+            print(f"leaving out {len(names)} found only by {reason}: " + "; ".join(names))
+    return best_in_training(conn, first_admitted).head(limit)
 
 
 def total_trials(conn: Connection) -> int:
@@ -206,11 +218,13 @@ def validate_library(
     parsed: list[Expr] = []
     signs: list[float | None] = []
     keep: list[Any] = []
+    broken: list[Any] = []
     unreadable: list[Verdict] = []
     for row in frame.itertuples():
         try:
             parsed.append(parse(str(row.expression)))
         except Exception:  # noqa: BLE001 - named below, and counted as a failed try
+            broken.append(row)
             unreadable.append(
                 Verdict(
                     expression=str(row.expression),
@@ -230,26 +244,11 @@ def validate_library(
             f"count{'' if plural else 's'} as tried: " + "; ".join(v.expression for v in unreadable)
         )
     offered = [str(value) for value in frame.alpha_hash]
-    earlier = judged_before(conn, snapshot, offered, judgement.score_index[0])
-    if earlier:
-        print(f"{len(earlier)} other alphas were judged on these days before and count as tried")
-    earlier += [v.decision_p for v in unreadable]
+    others = tried_on(conn, snapshot, horizon, oos.score_index, offered, judgement.score_index[0])
+    if others:
+        print(f"{len(others)} other alphas were judged on these days before and count as tried")
 
-    rows: list[dict[str, Any]] = []
     bar = Progress(len(parsed), label="validating") if show_progress else None
-
-    def persist(verdict: Verdict) -> None:
-        row = keep[len(rows)]
-        record_verdict(conn, verdict, snapshot, n_trials, commit=False)
-        # Both segments, so the in-sample/out-of-sample gap is visible per alpha rather
-        # than only in aggregate.
-        for name, ctx in (("train", train), ("validation", oos)):
-            metrics = _metrics(parsed[len(rows)], ctx, horizon)
-            days = ctx.score_index
-            record_evaluation(
-                conn, row.alpha_hash, snapshot, name, horizon, days, metrics, commit=False
-            )
-        rows.append({"expression": row.expression, **verdict.row()})
 
     # One acceptance loop, shared with `build_library`. Reimplementing it here is how the
     # two paths drifted: this one passed the in-sample orientation and the empirical
@@ -266,14 +265,44 @@ def validate_library(
             thresholds=thresholds,
             population=None,
             in_sample_ic=signs,
-            earlier=earlier,
+            earlier=[trial["p"] for trial in others] + [v.decision_p for v in unreadable],
             trial_sr_std=trial_sr_std,
             on_measured=bar.update if bar else None,
-            on_verdict=persist,
         )
+        verdicts = [*result.verdicts, *unreadable]
+        judged = [{"alpha": v.alpha_hash, "horizon": horizon, "p": v.decision_p} for v in verdicts]
+        trials = [*judged, *others]
         for verdict in unreadable:
-            record_verdict(conn, verdict, snapshot, n_trials, commit=False)
-            rows.append(verdict.row())
+            verdict.p_bar = shared_bar([trial["p"] for trial in trials])
+            verdict.judged_with = len(trials)
+            verdict.judged_through = oos.index[-1].date()
+        judgement_id = record_judgement(
+            conn,
+            snapshot,
+            horizon,
+            oos.score_index,
+            {
+                "thresholds": asdict(thresholds),
+                "false_discovery_rate": FALSE_DISCOVERY_RATE,
+                "limit": limit,
+                "code": code_version(),
+                "inputs": fingerprint_inputs(full, factors),
+            },
+            trials,
+        )
+        rows: list[dict[str, Any]] = []
+        for row, verdict in zip([*keep, *broken], verdicts, strict=True):
+            record_verdict(conn, verdict, snapshot, n_trials, judgement_id, int(row.run_id))
+            rows.append({**verdict.row(), "expression": row.expression})
+        # Both segments, so the in-sample/out-of-sample gap is visible per alpha rather
+        # than only in aggregate.
+        for row, expr in zip(keep, parsed, strict=True):
+            for name, ctx in (("train", train), ("validation", oos)):
+                metrics = _metrics(expr, ctx, horizon)
+                days = ctx.score_index
+                record_evaluation(
+                    conn, row.alpha_hash, snapshot, name, horizon, days, metrics, commit=False
+                )
         # The whole set at once: after half of one, the next run would count too few tries.
         conn.commit()
     except BaseException:
@@ -283,6 +312,7 @@ def validate_library(
 
     if bar:
         bar.close(f"accepted {len(result.accepted)}")
+    print(f"judgement {judgement_id}: new, so it counts all {len(trials)} tries made up to now")
     if timing is not None:
         timing.update(
             {

@@ -175,6 +175,12 @@ def _decision_p(verdict: Verdict, minimum: float) -> float:
     return float(np.max([verdict.significance.p_value, verdict.attribution.p_value]))
 
 
+def shared_bar(p_values: Sequence[float]) -> float:
+    """The highest p-value that lets one of these tests in, given that they share it."""
+    accepted, _ = discoveries(p_values)
+    return FALSE_DISCOVERY_RATE * max(int(accepted.sum()), 1) / max(len(p_values), 1)
+
+
 def decide(
     verdicts: Sequence[Verdict], thresholds: Thresholds, earlier: Sequence[float] = ()
 ) -> None:
@@ -187,7 +193,7 @@ def decide(
     p_values = [_decision_p(v, minimum) for v in verdicts]
     everything = [*p_values, *earlier]
     accepted, strict = discoveries(everything)
-    bar = FALSE_DISCOVERY_RATE * max(int(accepted.sum()), 1) / max(len(everything), 1)
+    bar = shared_bar(everything)
     for i, verdict in enumerate(verdicts):
         verdict.decision_p, verdict.p_bar = p_values[i], bar
         verdict.judged_with = len(everything)

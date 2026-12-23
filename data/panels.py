@@ -514,7 +514,7 @@ def build_panels(
     )
 
 
-def _code_version() -> str:
+def code_version() -> str:
     """The commit that built a snapshot, marked `-dirty` when the tree was not clean.
 
     A dirty tree means the commit does not describe what ran, so the marker is part of the
@@ -586,7 +586,7 @@ def save_panels(panel_set: PanelSet, directory: Path = PANEL_DIR) -> Path:
             # that it predated it by 87 minutes, so every scientific result resting on it
             # was void. A snapshot that cannot say what built it cannot be trusted or
             # reproduced, which is the whole premise of pinning one.
-            "code_version": _code_version(),
+            "code_version": code_version(),
             "as_of": panel_set.as_of.date().isoformat(),
             "start_date": close.index.min().date().isoformat(),
             "end_date": close.index.max().date().isoformat(),

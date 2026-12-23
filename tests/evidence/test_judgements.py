@@ -1,0 +1,192 @@
+"""Every judgement is kept, and a study uses the newest one that was made for it.
+
+An alpha let in on its own (p = 0.03 against a bar of 0.10) and later turned down among twenty
+(bar 0.005) was still traded: acceptances were looked for first. Judging again erased the
+first answer, also when the second was for another horizon.
+"""
+
+from __future__ import annotations
+
+import psycopg
+import pytest
+from conftest import make_context
+
+from library.show import main as show
+from library.store import recorded_verdicts, replay_judgement
+from library.validate import candidates
+from research.runner import library_seed
+from research.strategy import admitted, build_signals
+from search import split_context
+from tests.test_library import OLD, _record_run, by_hand, judge_top  # noqa: F401
+
+FIRST = "ts_mean(close, 10)"
+STUDY = make_context(seed=0, n_dates=900)
+FIRST_JUDGED = split_context(STUDY, purge=5)[2].score_index[0]
+ALONE, AMONG_TWENTY = pytest.approx(0.10), pytest.approx(0.10 / 20)
+
+
+@pytest.fixture
+def judge(judge_top):  # noqa: F811
+    """`library validate` on twenty stored formulas, of which only the first has p = 0.03."""
+    return judge_top
+
+
+def traded(conn, horizon=5):
+    return len(build_signals(conn, STUDY, 10, FIRST_JUDGED, horizon))
+
+
+def replayed(conn, judgement_id):
+    """The bar and the decision for the first alpha, decided again from the tries counted then."""
+    row = replay_judgement(conn, judgement_id).set_index("expression").loc[FIRST]
+    assert row["replayed_bar"] == pytest.approx(row["p_bar"])
+    assert row["replayed"] == row["accepted"]
+    return row["replayed_bar"], bool(row["replayed"])
+
+
+def test_a_later_rejection_is_not_passed_over_for_an_older_acceptance(conn, judge):
+    assert judge(limit=1).accepted.all()
+    assert traded(conn) == 1
+    among = judge(limit=20, as_of="2024-02-01").set_index("expression")
+    assert not among.loc[FIRST, "accepted"] and among.loc[FIRST, "p_bar"] == AMONG_TWENTY
+    assert traded(conn) == 0
+    # Both answers can still be read, and the first is still what it was.
+    assert replayed(conn, 1) == (ALONE, True)
+    assert replayed(conn, 2) == (AMONG_TWENTY, False)
+
+
+def test_judging_again_adds_and_another_horizon_is_another_question(conn, judge):
+    judge(limit=1)
+    judge(limit=1, horizon=10)  # the same snapshot, so this used to replace the first
+    judge(limit=20)
+    stored = [
+        (row["judgement_id"], row["horizon"], row["accepted"])
+        for row in recorded_verdicts(conn)
+        if row["expression"] == FIRST
+    ]
+    assert stored == [(3, 5, False), (2, 10, True), (1, 5, True)]
+    assert (traded(conn, horizon=5), traded(conn, horizon=10)) == (0, 1)
+
+
+def test_the_database_refuses_to_change_a_judgement(conn, judge):
+    judge(limit=1)
+    for change in (
+        "UPDATE verdict SET accepted = false",
+        "UPDATE judgement SET horizon = 10",
+    ):
+        with pytest.raises(psycopg.errors.RaiseException, match="rows are only ever added"):
+            conn.execute(change)
+        conn.rollback()
+    refused = conn.execute(
+        "SELECT event_object_table AS name, event_manipulation AS change "
+        "FROM information_schema.triggers WHERE trigger_name = 'only_added'"
+    ).fetchall()
+    assert {(row["name"], row["change"]) for row in refused} == {
+        (table, change) for table in ("verdict", "judgement") for change in ("UPDATE", "DELETE")
+    }
+
+
+def test_a_judgement_says_what_it_was_made_from(conn, judge):
+    judge(limit=20)
+    row = conn.execute("SELECT * FROM judgement").fetchone()
+    admission = split_context(STUDY, purge=5)[1]
+    assert (row["segment"], row["horizon"]) == ("validation", 5)
+    assert row["first_session"] == admission.score_index[0].date()
+    assert row["last_session"] == admission.score_index[-1].date()
+    assert {"thresholds", "false_discovery_rate", "code", "inputs"} <= set(row["settings"])
+    assert {"close", "volume", "sectors", "factors", "market vix"} <= set(row["settings"]["inputs"])
+    assert len({trial["alpha"] for trial in row["trials"]}) == len(row["trials"]) == 20
+
+
+@pytest.mark.parametrize(
+    ("sessions", "bar"),
+    # The admission days of 950 sessions overlap those of 900. Those of 1,800 do not.
+    [(950, AMONG_TWENTY), (1800, ALONE)],
+)
+def test_later_tries_change_a_new_judgement_and_never_an_old_one(
+    conn, judge, capsys, monkeypatch, sessions, bar
+):
+    judge(limit=1)
+    judge(limit=20, as_of="2024-02-01", on=make_context(seed=0, n_dates=sessions))
+    assert replayed(conn, 1) == (ALONE, True)
+    capsys.readouterr()
+    again = judge(limit=1)
+    assert again.p_bar.tolist() == [bar]
+    assert "judgement 3: new, so it counts all" in capsys.readouterr().out
+
+    monkeypatch.setattr("library.show.connect", lambda: conn)
+    monkeypatch.setattr("sys.argv", ["show", "--judgement", "1"])
+    show()
+    said = capsys.readouterr().out
+    assert "Judgement 1, replayed from the tries it counted then" in said
+    assert "the same decisions" in said
+
+
+def test_a_later_judgement_does_not_speak_for_an_earlier_study(conn, judge, capsys):
+    """It read the days the study is judged on, whether it let the alpha in or turned it down."""
+    judge(limit=20, as_of="2024-02-01", on=make_context(seed=0, n_dates=1800), rest=1e-6)
+    assert traded(conn) == 0
+    assert "leaving out 20, judged on days about to be judged" in capsys.readouterr().out
+    judge(limit=1)
+    assert traded(conn) == 1
+
+
+@pytest.mark.parametrize(
+    ("damage", "said"),
+    [
+        ("UPDATE verdict SET segment = 'holdout'", "accepted on the wrong segment"),
+        ("UPDATE verdict SET run_id = NULL", "found by no recorded search"),
+        ("UPDATE search_run SET offered_before = NULL", "starting formulas nobody recorded"),
+        (
+            "UPDATE search_run SET offered_before = (SELECT first_session + 1 FROM judgement)",
+            "found by a search that read the days that admitted it, or started from them",
+        ),
+        (OLD, "accepted before judgements were recorded"),
+        (OLD + ", judged_through = NULL", "accepted before judgements were recorded"),
+    ],
+)
+def test_a_made_up_verdict_is_refused_by_name(conn, judge, capsys, damage, said):
+    judge(limit=1)
+    assert traded(conn) == 1
+    capsys.readouterr()
+    by_hand(conn, damage)
+    assert traded(conn) == 0
+    out = capsys.readouterr().out
+    (row,) = recorded_verdicts(conn)
+    assert "leaving out 1, " in out and said in out and row["alpha_hash"][:12] in out
+
+
+def test_a_refused_verdict_is_not_passed_over_for_an_older_one(conn, judge):
+    judge(limit=1)
+    judge(limit=1)
+    by_hand(conn, "UPDATE verdict SET segment = 'holdout' WHERE judgement_id = 2")
+    assert traded(conn) == 0
+
+
+def test_a_verdict_without_an_end_date_or_a_direction_does_not_count(conn, judge):
+    judge(limit=1)
+    with pytest.raises(psycopg.errors.CheckViolation, match="verdict_is_complete"):
+        by_hand(conn, "UPDATE verdict SET judged_through = NULL")
+    conn.rollback()
+    (row,) = recorded_verdicts(conn)
+    assert admitted([row], 5, FIRST_JUDGED) == [row]
+    assert admitted([{**row, "judged_through": None}], 5, FIRST_JUDGED) == []
+    by_hand(conn, "UPDATE verdict SET orientation = NULL")
+    with pytest.raises(ValueError, match="has no stored direction"):
+        traded(conn)
+
+
+def test_a_formula_whose_origin_nobody_recorded_is_exploratory(conn, capsys):
+    """Its search may have started from formulas that later days chose (decision D14)."""
+    searched, admission, _ = split_context(STUDY, purge=5)
+    before = admission.score_index[0]
+    other = "ts_slope(volume, 10)"
+    _record_run(conn, STUDY, [(FIRST, 0.9)], trials=9)
+    conn.execute("UPDATE search_run SET offered_before = NULL")
+    _record_run(conn, STUDY, [(other, 0.1)], trials=9)
+    assert candidates(conn, 10, before)["expression"].tolist() == [other]
+    said = capsys.readouterr().out
+    assert "leaving out 1" in said and "so they are exploratory: " + FIRST in said
+    assert len(library_seed(conn, searched, before, 10)) == 1
+    # Found again by a search that did record it, the formula counts.
+    _record_run(conn, STUDY, [(FIRST, 0.2)], trials=9)
+    assert set(candidates(conn, 10, before)["expression"]) == {FIRST, other}

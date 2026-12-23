@@ -4,6 +4,7 @@ Deterministic and small, so operator semantics can be checked against answers wo
 out by hand rather than against whatever the data happens to do.
 """
 
+import datetime
 import os
 
 import numpy as np
@@ -89,6 +90,19 @@ def scoring_for(ctx: Context, horizon: int = 5, aligned: np.ndarray | None = Non
     )
 
 
+def recorded(rows: pd.DataFrame) -> list[dict]:
+    """Rows as `recorded_verdicts` gives them, usable by any study unless they say otherwise."""
+    usable = {
+        "accepted": True,
+        "segment": "validation",
+        "judgement_id": 1,
+        "horizon": 5,
+        "first_session": datetime.date(2000, 1, 4),
+        "offered_before": datetime.date(2000, 1, 4),
+    }
+    return [{**usable, **row} for row in rows.to_dict("records")]
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     """Every download in this repository goes through `requests`, and none belongs in a test."""
@@ -124,6 +138,7 @@ def dsl_context() -> Context:
 TABLES = (
     "alpha_correlation",
     "verdict",
+    "judgement",
     "evaluation",
     "search_result",
     "search_run",

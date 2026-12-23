@@ -19,6 +19,9 @@ import pandas as pd
 
 from backtesting.metrics import alpha_correlation
 from dsl import Context, evaluate_alpha, parse
+from dsl.context import ContextError
+from dsl.evaluate import EvaluationError
+from dsl.parser import ParseError
 
 #: At or above this absolute rank correlation, two formulas are the same idea.
 SAME_IDEA = 0.8
@@ -33,7 +36,7 @@ class Idea:
 
     #: The formula's row, as `best_in_training` returned it.
     row: Any
-    #: None for a formula that cannot be read or evaluated. It is nobody's copy.
+    #: None for a formula that today's DSL cannot read or evaluate. It is nobody's copy.
     signal: pd.DataFrame | None
     #: The rows of the formulas that restate it, strongest first.
     copies: list[Any] = field(default_factory=list)
@@ -59,10 +62,11 @@ def different_ideas(
     for row in rows:
         try:
             signal = evaluate_alpha(parse(str(row.expression)), searched)
-        except Exception:  # noqa: BLE001 - whoever asked decides what a broken formula means
+        except (ParseError, ContextError, EvaluationError) as exc:
+            print(f"leaving out a stored formula that cannot be read: {row.expression} ({exc})")
             yield Idea(row, None), None
             continue
-        compared = signal.iloc[::step]
+        compared = signal.iloc[::step].copy()  # a view would keep the whole signal in memory
         same = next((idea for idea in found if idea.restated_by(compared)), None)
         if same is not None:
             same.copies.append(row)

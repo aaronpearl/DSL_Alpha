@@ -417,7 +417,7 @@ def library_seed(
     from library.ideas import different_ideas
     from library.store import best_in_training
 
-    rows = best_in_training(conn, before, limit * 20)
+    rows = best_in_training(conn, before)
     cap = max(1, int(limit * max_share))
     per_family: Counter[str] = Counter()
 
@@ -430,7 +430,7 @@ def library_seed(
     seeds: list[Expr] = []
     for idea, panel in different_ideas(below_the_cap(), searched):
         if panel is None:
-            continue  # the library may predate an operator rename
+            continue
         text = str(idea.row.expression)
         seeds.append(parse(text))
         per_family[text.split("(")[0]] += 1
@@ -460,8 +460,13 @@ def library_fingerprints(
     from library.store import best_in_training
     from search.fitness import fingerprint
 
-    rows = best_in_training(conn, before, limit).itertuples()
-    return [fingerprint(panel) for _, panel in different_ideas(rows, ctx) if panel is not None]
+    prints: list[np.ndarray] = []
+    for _, panel in different_ideas(best_in_training(conn, before).itertuples(), ctx):
+        if panel is not None:
+            prints.append(fingerprint(panel))
+        if len(prints) == limit:
+            break
+    return prints
 
 
 def campaign_scoring(train: Context, horizon: int, factor_orthogonal: bool) -> Scoring:
@@ -913,6 +918,7 @@ def run_loop(
                     snapshot,
                     full,
                     cycle_seed=config.seed + state.cycle - 1,
+                    offered_before=first_unseen,
                     scoring=scoring,
                     wall_seconds=cycle_seconds,
                 )
@@ -968,6 +974,7 @@ def _persist(
     ctx: Context,
     *,
     cycle_seed: int,
+    offered_before: pd.Timestamp,
     scoring: Scoring,
     wall_seconds: float | None = None,
 ) -> None:
@@ -998,6 +1005,7 @@ def _persist(
             seed=cycle_seed,
             generations=result.generations_run,
             population=config.population_size,
+            offered_before=offered_before,
             config=asdict(config),
             factor_data_hash=scoring.factor_hash,
             code_version=_code_version(),

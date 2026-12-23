@@ -115,6 +115,32 @@ def latest_snapshot(directory: Path = PANEL_DIR) -> Path:
     return candidates[-1]
 
 
+def _content(data: pd.DataFrame | pd.Series) -> str:
+    digest = hashlib.sha256(np.asarray(pd.util.hash_pandas_object(data.index)).tobytes())
+    if isinstance(data, pd.DataFrame):
+        digest.update("\n".join(map(str, data.columns)).encode())
+    values = data.to_numpy()
+    if values.dtype == object:
+        values = np.asarray(pd.util.hash_array(values.ravel()))
+    digest.update(str(values.dtype).encode() + np.ascontiguousarray(values).tobytes())
+    return digest.hexdigest()
+
+
+def fingerprint_inputs(ctx: Context, factors: pd.DataFrame | None) -> dict[str, str]:
+    """A content hash of each input a score or a verdict on `ctx` depends on, by name.
+
+    One per input, so that whoever finds a difference can say which it is. The dates and the
+    names, which are the universe, are part of every one of them.
+    """
+    prints = {name: _content(panel) for name, panel in ctx.panels.items()}
+    prints |= {f"market {name}": _content(series) for name, series in ctx.market.items()}
+    prints["sectors"] = _content(ctx.sectors)
+    prints["smallest sector group"] = str(ctx.min_names_per_sector)
+    prints["days before the first score"] = str(ctx.warmup)
+    prints["factors"] = "none" if factors is None else _content(factors)
+    return prints
+
+
 #: Panels are held as 32-bit floats. Thirty features at float64 is 1.1 GB per process,
 #: and every worker in the pool holds its own copy — which is how an eleven-worker run
 #: asked for 11 GB. float32 carries about seven significant digits, and everything the
