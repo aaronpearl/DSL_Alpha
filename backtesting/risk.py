@@ -157,6 +157,9 @@ def project_constraints(
     attempt, left neutrality at 1.9e-05 rather than 1.6e-17.
     """
     # Each cell's sector as a number, and how many names each sector has on each date.
+    if max_weight is not None and np.isnan(max_weight):
+        raise ValueError("max_weight is not a number; None means no cap")
+
     numbers, labels = pd.factorize(sectors.to_numpy().ravel())
     n_labels = len(labels)
     known = numbers >= 0

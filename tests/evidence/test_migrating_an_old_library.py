@@ -13,7 +13,7 @@ import pytest
 from conftest import TEST_DSN
 
 from library import LibraryError, connect, create_schema, migrate, store
-from library.store import required_schema_version, schema_version
+from library.store import require_current_schema, required_schema_version, schema_version
 
 SCHEMA = "an_old_library"
 DAY = dt.date.fromisoformat
@@ -233,6 +233,15 @@ def test_a_library_that_lost_its_record_is_not_migrated(old, monkeypatch, tmp_pa
         with pytest.raises(LibraryError, match="earlier form of migration 008 ran here"):
             attempt(old)
         assert everything(old) == before
+
+
+def test_no_command_works_on_a_library_that_lost_its_record(old):
+    """Migrated all the way by an earlier checkout, it looks current."""
+    create_schema(old)
+    assert require_current_schema(old) == required_schema_version()
+    old.execute("ALTER TABLE holdout_access RENAME TO gone")
+    with pytest.raises(LibraryError, match="earlier form of migration 008 ran here"):
+        require_current_schema(old)
 
 
 def test_the_check_names_a_library_it_cannot_judge(conn, monkeypatch, tmp_path):

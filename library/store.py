@@ -199,6 +199,7 @@ def require_current_schema(conn: Connection) -> int:
             f"database schema is version {actual}, expected {required}; "
             "run `python -m library migrate`"
         )
+    require_reserve_record(conn)
     return actual
 
 

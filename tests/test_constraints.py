@@ -253,3 +253,11 @@ def test_it_agrees_after_every_pass(book, passes):
     got = project_constraints(weights, sectors, 1.0, 0.02, passes)
     want = reference(weights, sectors, 1.0, 0.02, passes)
     np.testing.assert_allclose(got.to_numpy(), want.to_numpy(), rtol=0, atol=1e-12)
+
+
+def test_a_cap_that_is_not_a_number_is_refused(book):
+    """Clipping to it would turn every weight into nothing, without a word."""
+    ctx, signal, _ = book
+    held = target_weights(signal, PortfolioConfig())
+    with pytest.raises(ValueError, match="max_weight is not a number"):
+        project_constraints(held, ctx.sectors, 1.0, float("nan"))
