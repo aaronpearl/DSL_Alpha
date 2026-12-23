@@ -31,7 +31,7 @@ no campaigns, no strategy claims.
 (the checks to do first are in #38). No `library prune`, `library validate` or
 `research strategy` on real data until after GATE-B.
 
-**Waiting on the owner** - the merges, GATE-A, and whether the guard may allow `dropdb` for
-databases whose name ends in `_test`. Tasks marked `"owner": true` are the owner's to start.
+**Waiting on the owner** - the merges and GATE-A. Tasks marked `"owner": true` are the owner's
+to start.
 
 **Known problems, not fixed** - noted in the evidence of ST-01, ST-02 and CL-01.
