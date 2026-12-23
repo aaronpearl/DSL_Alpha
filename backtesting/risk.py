@@ -156,38 +156,56 @@ def project_constraints(
     cap as the quantity that converges. Ending on the clip instead, which was the first
     attempt, left neutrality at 1.9e-05 rather than 1.6e-17.
     """
-    out = weights.fillna(0.0)
-    labels = [
-        label
-        for label in pd.unique(sectors.to_numpy().ravel())
-        if label is not None and not (isinstance(label, float) and pd.isna(label))
-    ]
-    masks = [sectors.eq(label) for label in labels]
+    # Each cell's sector as a number, and how many names each sector has on each date.
+    numbers, labels = pd.factorize(sectors.to_numpy().ravel())
+    n_labels = len(labels)
+    known = numbers >= 0
+    row = np.arange(len(sectors)).repeat(sectors.shape[1])
+    members = np.bincount(
+        row[known] * n_labels + numbers[known], minlength=len(sectors) * n_labels
+    ).reshape(len(sectors), n_labels)
 
-    for _ in range(passes):
-        # Order matters, and ending on the cap was wrong. Clipping breaks neutrality;
-        # demeaning restores it; rescaling by a per-date scalar *preserves* it, because
-        # multiplying a set that sums to zero by a constant still sums to zero. So the
-        # pass ends on the two operations that hold the invariant, and the cap violation
-        # left behind shrinks with each iteration instead of the neutrality error.
-        if max_weight is not None:
-            out = out.clip(-max_weight, max_weight)
+    # The same cells in the order of the weights. A date or a name that `sectors` does not have
+    # gets no weight; one whose sector is empty keeps its weight and is not demeaned.
+    rows = sectors.index.get_indexer(weights.index)
+    columns = sectors.columns.get_indexer(weights.columns)
+    absent = (rows < 0)[:, None] | (columns < 0)[None, :]
+    codes = np.where(absent, -1, numbers.reshape(sectors.shape)[rows][:, columns])
+    inside = np.flatnonzero(codes.ravel() >= 0)
+    date = np.arange(len(weights)).repeat(weights.shape[1])
+    group = (date * n_labels + codes.ravel())[inside]
+    size = members[rows].ravel()
+    masks = [codes == number for number in range(n_labels)]
 
-        # Dollar and sector neutrality together: a book that nets zero inside every
-        # sector nets zero overall, so one demeaning per sector does both.
-        for mask in masks:
-            members = mask.sum(axis=1)
-            inside = out.where(mask)
-            mean = inside.sum(axis=1) / members.replace(0, np.nan)
-            out = out.mask(mask, inside.sub(mean, axis=0))
-        out = out.fillna(0.0)
+    # Row by row in memory, so that `cells` is a view of it and not a copy.
+    out = np.array(weights.fillna(0.0), dtype=float, order="C")
+    cells = out.reshape(-1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for _ in range(passes):
+            # Order matters, and ending on the cap was wrong. Clipping breaks neutrality;
+            # demeaning restores it; rescaling by a per-date scalar *preserves* it, because
+            # multiplying a set that sums to zero by a constant still sums to zero. So the
+            # pass ends on the two operations that hold the invariant, and the cap violation
+            # left behind shrinks with each iteration instead of the neutrality error.
+            if max_weight is not None:
+                np.clip(out, -max_weight, max_weight, out=out)
 
-        gross = out.abs().sum(axis=1)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            out = out.mul((gross_exposure / gross.replace(0.0, np.nan)), axis=0)
-        out = out.fillna(0.0)
+            # Dollar and sector neutrality together: a book that nets zero inside every
+            # sector nets zero overall, so one demeaning per sector does both. Where the cap
+            # cannot be met, rounding grows with every pass, so both sums below add in the
+            # order pandas does. That keeps the results of earlier runs.
+            if n_labels:
+                sums = np.stack([np.where(mask, out, 0.0).sum(axis=1) for mask in masks], axis=1)
+                cells[inside] -= (sums.ravel() / size)[group]
+                out[absent] = 0.0
+            out[np.isnan(out)] = 0.0
 
-    return out.replace([np.inf, -np.inf], 0.0).fillna(0.0)
+            gross = np.bincount(date, weights=np.abs(cells), minlength=len(out))[:, None]
+            out *= gross_exposure / np.where(gross == 0.0, np.nan, gross)
+            out[np.isnan(out)] = 0.0
+
+    out[~np.isfinite(out)] = 0.0
+    return pd.DataFrame(out, index=weights.index, columns=weights.columns)
 
 
 def capacity_cap(

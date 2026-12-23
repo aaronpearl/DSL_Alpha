@@ -446,6 +446,10 @@ Before deleting, check whether `benchmarks/` or `research/` imports anything fro
 
 **Correct the written record**, where the review found a claim stronger than the evidence. Name the commit beside every number that differs between pull requests.
 
+### EV-18
+
+**Make `project_constraints` faster.** It took 181 of 293 seconds in one strategy test. NumPy instead of a pandas loop per sector. The old function stays in the tests as the reference, matched to 1e-12, and no Sharpe or decision may change. No other speedup and no new dependency. Done before EV-15.
+
 ### GATE-A
 
 **Can the instrument tell signal from noise?** All must hold, in one run, recorded:
