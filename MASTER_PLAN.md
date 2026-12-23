@@ -454,13 +454,22 @@ Before deleting, check whether `benchmarks/` or `research/` imports anything fro
 
 **Can the instrument tell signal from noise?** All must hold, in one run, recorded:
 
-- [ ] Every noise pool in the slow evidence test, ridge and trees: none accepted.
-- [ ] A planted edge: found by both.
+`bash scripts/check.sh gate-a` runs all of it on a clean commit and prints one line per item. A skipped or missing test fails its line.
+
+- [ ] Every noise pool, ridge and trees, through the production decision: none accepted.
+- [ ] The best 20 of 800 noise signals, ridge and trees: none accepted, nor their equal-weight book.
+- [ ] A planted edge of 0.02: accepted with both.
 - [ ] A pure factor clone: R² above 0.9 through the production path.
 - [ ] False alarms between 2% and 9% up to persistence 0.98.
 - [ ] A forecast for the latest session, and no change to the past when the future changes.
 - [ ] One formula scores the same through every route.
 - [ ] No command can open the reserve.
+- [ ] No reserved row is read, not even to be thrown away (EV-12).
+- [ ] A later study leaves an earlier one unchanged (EV-09), and a later judgement leaves an earlier one in place (EV-10).
+- [ ] A changed input stops a resumed search and is named (EV-11).
+- [ ] An old use of the reserve keeps its dates through the migration (EV-13).
+- [ ] A missing comparison rejects, by name (EV-14).
+- [ ] Copies of a real signal help no worthless one in (EV-15).
 
 If any fails, stay in Phase 1. Do not start Phase 2 "in parallel".
 

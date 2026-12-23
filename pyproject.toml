@@ -26,7 +26,8 @@ library = ["*.sql", "migrations/*.sql"]
 # `python -m pytest` does, so `import data...` fails without this.
 pythonpath = ["."]
 markers = [
-    "slow: needs the pinned real panel; skipped without one",
+    "slow: evidence on made-up prices that takes minutes; `scripts/check.sh gate-a` runs it",
+    "real_data: reads the pinned real prices; not run before GATE-B",
     "integration: exercises several modules together rather than one",
     "postgres: requires the isolated PostgreSQL service database",
 ]

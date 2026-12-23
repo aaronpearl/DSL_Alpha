@@ -91,7 +91,7 @@ def real_train():
         pytest.skip(f"no pinned panel snapshot: {exc}")
 
 
-@pytest.mark.slow
+@pytest.mark.real_data
 def test_the_gate_alphas_recover_with_the_published_sign(real_train):
     """If these do not recover, the measurement layer is wrong and no search result
     means anything. Measured 3/3 on the training segment after Blocks 1 and 2."""
@@ -102,7 +102,7 @@ def test_the_gate_alphas_recover_with_the_published_sign(real_train):
         assert abs(row.icir) > 0.02, f"{name} recovered the sign but not a usable magnitude"
 
 
-@pytest.mark.slow
+@pytest.mark.real_data
 def test_short_term_reversal_is_the_strongest_of_the_three(real_train):
     """The literature's ordering at a 5-day horizon. A harness that inverted it would be
     measuring something, but not what it claims to."""
@@ -110,7 +110,7 @@ def test_short_term_reversal_is_the_strongest_of_the_three(real_train):
     assert abs(frame.loc["reversal_5d"].icir) > abs(frame.loc["momentum_12_1"].icir)
 
 
-@pytest.mark.slow
+@pytest.mark.real_data
 def test_within_sector_ic_exceeds_whole_universe_ic(real_train):
     """The §2.12 fix, checked on signals whose edge is known to be real rather than on
     search output."""
