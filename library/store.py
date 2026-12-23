@@ -27,6 +27,7 @@ import os
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Concatenate, cast
 
@@ -574,6 +575,25 @@ def record_verdict(
     )
 
 
+def record_copy(
+    conn: Connection,
+    alpha_hash: str,
+    restates: str,
+    snapshot: SnapshotRef,
+    judgement_id: int,
+    judged_through: date,
+) -> None:
+    """Say that a judgement answered for this formula through the one that it restates."""
+    conn.execute(
+        """
+        INSERT INTO verdict (alpha_hash, snapshot_id, segment, accepted, rejected_by, n_trials,
+                             judged_through, judgement_id, restates)
+        VALUES (%s, %s, 'validation', false, 'restates a stronger formula', 0, %s, %s, %s)
+        """,
+        (alpha_hash, snapshot.snapshot_id, judged_through, judgement_id, restates),
+    )
+
+
 def best_in_training(conn: Connection, before: pd.Timestamp) -> pd.DataFrame:
     """Stored alphas by their best score from a search that knew nothing from `before` on.
 
@@ -666,7 +686,7 @@ def tried_on(
                CASE WHEN v.judged_through < %s THEN coalesce(v.decision_p, 1) ELSE 1 END AS p
         FROM verdict v JOIN data_snapshot s USING (snapshot_id)
                        LEFT JOIN judgement j USING (judgement_id)
-        WHERE v.segment = 'validation'
+        WHERE v.segment = 'validation' AND v.restates IS NULL
           AND (j.judgement_id IS NULL OR (j.first_session <= %s AND j.last_session >= %s))
         ORDER BY (j.horizon IS NULL), (v.snapshot_id = %s) DESC, v.verdict_id DESC
         """,
@@ -732,7 +752,7 @@ def replay_judgement(conn: Connection, judgement_id: int) -> pd.DataFrame:
         conn.execute(
             "SELECT a.expression, v.decision_p, v.p_bar, v.accepted, v.rejected_by "
             "FROM verdict v JOIN alpha a USING (alpha_hash) "
-            "WHERE v.judgement_id = %s ORDER BY v.verdict_id",
+            "WHERE v.judgement_id = %s AND v.restates IS NULL ORDER BY v.verdict_id",
             (judgement_id,),
         ).fetchall()
     )

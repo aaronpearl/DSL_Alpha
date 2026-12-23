@@ -712,6 +712,10 @@ def _verdicts(conn):
     return {row.pop("expression"): row for row in rows}
 
 
+#: Twenty different ideas, strongest first: the daily return of a day long enough ago.
+TWENTY = [f"ts_delay(ts_returns(close, 1), {days})" for days in range(10, 30)]
+
+
 @pytest.fixture
 def judge_top(conn, monkeypatch):
     """Judge the strongest of twenty alphas: p = 0.03 for the first, nothing in the rest.
@@ -722,7 +726,7 @@ def judge_top(conn, monkeypatch):
     from validation.attribution import Attribution
 
     ctx = _corr_context(n_dates=900)
-    formulas = [f"ts_mean(close, {days})" for days in range(10, 30)]
+    formulas = TWENTY
     _record_run(conn, ctx, [(text, 0.5 - i / 100) for i, text in enumerate(formulas)], trials=500)
     p_values = dict(zip(formulas, [0.03, *np.linspace(0.2, 0.9, 19)], strict=True))
 
@@ -759,7 +763,7 @@ def judge_top(conn, monkeypatch):
     return run
 
 
-UNREAD = "ts_mean(close, 15)"
+UNREAD = TWENTY[5]
 FIRST_OF_TWENTY = {
     "accepted": False,
     "rejected_by": "not significant",
@@ -773,7 +777,7 @@ def test_judging_fewer_alphas_does_not_change_their_verdicts(conn, judge_top):
     """The rest were tried on the same days, whichever run they were tried in."""
     judge_top(limit=20)
     together = _verdicts(conn)
-    assert together["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    assert together[TWENTY[0]] == FIRST_OF_TWENTY
     judge_top(limit=1)
     assert _verdicts(conn) == together
 
@@ -783,7 +787,7 @@ def test_verdicts_from_before_the_p_value_was_stored_count_as_tried(conn, judge_
     judge_top(limit=20)
     by_hand(conn, OLD + ", decision_p = NULL, p_bar = NULL, judged_with = NULL")
     judge_top(limit=1)
-    assert _verdicts(conn)["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    assert _verdicts(conn)[TWENTY[0]] == FIRST_OF_TWENTY
     assert "19 other tests were made on these days before" in capsys.readouterr().out
 
 
@@ -799,7 +803,7 @@ def test_a_verdict_counts_only_if_it_was_reached_before_the_judged_days(conn, ju
     dated = "UPDATE verdict SET" if through else OLD + ","
     by_hand(conn, dated + " judged_through = %s", (through,))
     judge_top(limit=1)
-    first = _verdicts(conn)["ts_mean(close, 10)"]
+    first = _verdicts(conn)[TWENTY[0]]
     if sessions == -1:
         assert first["accepted"], "the last day before them is allowed"
     else:
@@ -812,11 +816,11 @@ def test_an_alpha_whose_search_read_later_days_is_left_out_by_name(conn, judge_t
 
     ctx = _corr_context(n_dates=900)
     train, admission, _ = split_context(ctx, purge=5)
-    late, both = "ts_mean(close, 40)", "ts_mean(close, 10)"
+    late, both = "ts_mean(close, 40)", TWENTY[0]
     through = ctx.index[: admission.warmup + 1]
     _record_run(conn, ctx, [(late, 0.9), (both, 0.8)], trials=9, ic_mean=-0.01, trained_on=through)
     report = judge_top(limit=2)
-    assert set(report.expression) == {both, "ts_mean(close, 11)"}
+    assert set(report.expression) == {both, TWENTY[1]}
     said = capsys.readouterr().out
     assert "leaving out 1" in said and late in said and both not in said
     turned = conn.execute("SELECT orientation FROM verdict").fetchall()
@@ -851,13 +855,12 @@ def test_a_new_search_starts_from_the_best_in_training(conn, judge_top):
     from research import library_seed
 
     judge_top(limit=20)
-    weakest = "ts_mean(close, 29)"
     accept = "UPDATE verdict SET accepted = true WHERE alpha_hash = %s"
-    by_hand(conn, accept, (expr_hash(parse(weakest)),))
+    by_hand(conn, accept, (expr_hash(parse(TWENTY[-1])),))
     later = pd.Timestamp("2100-01-01")
     ctx = _corr_context(n_dates=900)
     seeds = [canonical(e) for e in library_seed(conn, ctx, later, 3, max_share=1.0)]
-    assert seeds == ["ts_mean(close, 10)"], "the other nineteen restate it"
+    assert seeds == TWENTY[:3]
 
 
 @pytest.fixture
@@ -907,14 +910,19 @@ def test_a_campaign_reads_only_what_earlier_searches_found(conn, first_cycle):
 def test_an_idea_is_led_by_the_formula_that_was_best_in_training(conn, judge_top, later):
     """Whatever later days say: the next search starts from the formula that leads."""
     ctx = _corr_context(n_dates=900)
-    judge_top(limit=20)
-    weakest = "ts_mean(close, 29)"
+    (strong, _), (weak, _) = TWINS
+    _record_run(conn, ctx, TWINS, trials=9)
+    judge_top(limit=40)
     if later == "a score":
-        _record_run(conn, ctx, [(weakest, 0.95)], trials=9, trained_on=ctx.index)
+        _record_run(conn, ctx, [(weak, 0.95)], trials=9, trained_on=ctx.index)
     else:
-        accept = "UPDATE verdict SET accepted = true WHERE alpha_hash = %s"
-        by_hand(conn, accept, (expr_hash(parse(weakest)),))
-    assert list(_ideas(conn, ctx)) == ["ts_mean(close, 10)"]
+        accept = (
+            "UPDATE verdict SET accepted = true, restates = NULL, decision_p = 0, p_bar = 1 "
+            "WHERE alpha_hash = %s"
+        )
+        by_hand(conn, accept, (expr_hash(parse(weak)),))
+    ideas = _ideas(conn, ctx)
+    assert ideas[strong] == [weak] and weak not in ideas
 
 
 def test_the_others_count_as_they_did_on_the_same_snapshot(conn, judge_top):
@@ -955,7 +963,7 @@ def test_a_stored_formula_that_cannot_be_read_is_named_and_counted(conn, judge_t
     )
     assert report.rejected_by.value_counts()["cannot be read"] == 1
     together = _verdicts(conn)
-    assert together["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+    assert together[TWENTY[0]] == FIRST_OF_TWENTY
     unread = together["gone(close)"]
     assert (unread["accepted"], unread["decision_p"]) == (False, 1.0)
     judge_top(limit=1)
@@ -1048,21 +1056,21 @@ def test_orientation_and_selection_come_from_the_same_run(conn):
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.9)], trials=100, ic_mean=+0.04)
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.1)], trials=100, ic_mean=-0.04)
 
-    row = candidates(conn, 10, first_admitted=ctx.index[-1]).iloc[0]
+    row = candidates(conn, first_admitted=ctx.index[-1]).iloc[0]
     assert row.fitness == pytest.approx(0.9), "selection takes the best run"
     assert row.in_sample_ic == pytest.approx(0.04), "and orientation comes from that run"
     assert row.in_sample_ic != 0.0, "the mean of the two would have been exactly zero"
 
 
-def test_candidate_limit_is_applied_after_global_fitness_ordering(conn):
+def test_candidates_come_strongest_first(conn):
     ctx = _corr_context(n_dates=300)
     scored = [(f"ts_mean(close, {window})", float(window)) for window in range(5, 25)]
     _record_run(conn, ctx, scored, trials=100)
 
     from library.validate import candidates
 
-    top = candidates(conn, 3, first_admitted=ctx.index[-1])
-    assert list(top.fitness) == [24.0, 23.0, 22.0]
+    top = candidates(conn, first_admitted=ctx.index[-1])
+    assert list(top.fitness) == sorted(top.fitness, reverse=True) and len(top) == 20
 
 
 def test_the_two_validation_paths_cannot_diverge():

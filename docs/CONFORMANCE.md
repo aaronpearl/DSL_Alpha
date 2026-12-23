@@ -58,7 +58,8 @@ impact and borrow. A held name with no price is recorded, never treated as a zer
 
 Every formula evaluated is logged and counted, including failures and duplicates. Verdicts
 are added, never edited or deleted; the database refuses both. A study uses the newest verdict
-at its horizon that ended before its judged days. A study's question, metric, budget and pass
+at its horizon that ended before its judged days. Near-copies are one idea: its best formula in
+training is judged, and the idea counts as one find. A study's question, metric, budget and pass
 rule are committed before it runs; a change is a new study.
 
 Picking the best random seed is another trial, and nobody, an AI included, rewrites formulas after reading validation failures. (No test.)

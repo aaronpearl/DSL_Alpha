@@ -68,6 +68,11 @@ from accepted into rejected. On 538 sessions and 22 books a true 0.55 passes abo
 time, and passing half the time takes about 2.6 to 3.6, depending on the rivals. The hurdle stays
 as it is for now. This has to be settled before RS-06. It never decides the fixed study (D12).
 
+**D16. One discovery is one idea.** (2026-12) `library validate` groups formulas whose signals
+correlate 0.8 or more, either way up, on the search days. It judges the one with the best training
+score and stores the others as restating it, neither tries nor finds. An idea found again through
+another formula, in another run or at another horizon, stays in the count of tries as a miss.
+
 ## Tried and rejected
 
 At most three lines each: what was tried, what happened, what would reopen it. TESTED has a

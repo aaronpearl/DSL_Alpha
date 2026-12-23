@@ -34,7 +34,7 @@ def offered(conn, study):
     """Everything a study takes from the library before it has judged anything."""
     searched, admission, _ = split_context(study, purge=5)
     before = admission.score_index[0]
-    candidates = validate.candidates(conn, 10, before)
+    candidates = validate.candidates(conn, before)
     return {
         "seeds": [canonical(e) for e in library_seed(conn, searched, before, 4)],
         "steered from": np.array(library_fingerprints(conn, searched, before, 10)).tolist(),

@@ -49,21 +49,22 @@ class Idea:
 
 
 def different_ideas(
-    rows: Iterable[Any], searched: Context
+    rows: Iterable[Any], searched: Context, known: Iterable[Idea] = ()
 ) -> Iterator[tuple[Idea, pd.DataFrame | None]]:
     """Each different idea among `rows`, with its whole signal over the search days.
 
     `rows` come strongest first, so an idea is represented by the first of its family. They
     are read one at a time: a caller that has enough can stop. The copies of an idea are
-    complete only once the last row has been read.
+    complete only once the last row has been read. A row that restates one of `known` becomes
+    a copy of that one.
     """
     step = max(1, len(searched.index) // COMPARED_SESSIONS)
-    found: list[Idea] = []
+    found = list(known)
     for row in rows:
         try:
             signal = evaluate_alpha(parse(str(row.expression)), searched)
         except (ParseError, ContextError, EvaluationError) as exc:
-            print(f"leaving out a stored formula that cannot be read: {row.expression} ({exc})")
+            print(f"a stored formula cannot be read: {row.expression} ({exc})")
             yield Idea(row, None), None
             continue
         compared = signal.iloc[::step].copy()  # a view would keep the whole signal in memory

@@ -19,9 +19,9 @@ from library.validate import candidates
 from research.runner import library_seed
 from research.strategy import admitted, build_signals
 from search import split_context
-from tests.test_library import OLD, _record_run, by_hand, judge_top  # noqa: F401
+from tests.test_library import OLD, TWENTY, _record_run, by_hand, judge_top  # noqa: F401
 
-FIRST = "ts_mean(close, 10)"
+FIRST = TWENTY[0]
 STUDY = make_context(seed=0, n_dates=900)
 FIRST_JUDGED = split_context(STUDY, purge=5)[2].score_index[0]
 ALONE, AMONG_TWENTY = pytest.approx(0.10), pytest.approx(0.10 / 20)
@@ -251,10 +251,10 @@ def test_a_formula_whose_origin_nobody_recorded_is_exploratory(conn, capsys):
     _record_run(conn, STUDY, [(FIRST, 0.9)], trials=9)
     conn.execute("UPDATE search_run SET offered_before = NULL")
     _record_run(conn, STUDY, [(other, 0.1)], trials=9)
-    assert candidates(conn, 10, before)["expression"].tolist() == [other]
+    assert candidates(conn, before)["expression"].tolist() == [other]
     said = capsys.readouterr().out
     assert "leaving out 1" in said and "so they are exploratory: " + FIRST in said
     assert len(library_seed(conn, searched, before, 10)) == 1
     # Found again by a search that did record it, the formula counts.
     _record_run(conn, STUDY, [(FIRST, 0.2)], trials=9)
-    assert set(candidates(conn, 10, before)["expression"]) == {FIRST, other}
+    assert set(candidates(conn, before)["expression"]) == {FIRST, other}

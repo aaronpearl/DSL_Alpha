@@ -46,7 +46,7 @@ def top_alphas(conn: Connection, limit: int = 20) -> pd.DataFrame:
             ), latest_validation AS (
                 SELECT DISTINCT ON (alpha_hash) alpha_hash, monotonicity
                 FROM verdict
-                WHERE segment = 'validation'
+                WHERE segment = 'validation' AND restates IS NULL
                 ORDER BY alpha_hash, created_at DESC, verdict_id DESC
             )
             SELECT a.expression, a.complexity AS nodes, a.lookback,
@@ -129,7 +129,8 @@ def one_alpha(conn: Connection, prefix: str) -> dict[str, Any]:
         ),
         "verdicts": pd.DataFrame(
             conn.execute(
-                "SELECT v.judgement_id, j.horizon, accepted, rejected_by, oos_icir, ic_tstat, "
+                "SELECT v.judgement_id, j.horizon, accepted, rejected_by, restates, "
+                "oos_icir, ic_tstat, "
                 "p_value, ic_intervals, decision_p, p_bar, judged_with, judged_through, "
                 "strict_discovery, alpha_tstat, attributed_sessions, factor_days_lost, "
                 "max_correlation, monotonicity, window_retention, walk_forward_agreement "
