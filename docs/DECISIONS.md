@@ -45,3 +45,44 @@ formulas a search is steered away from, and the twin that pruning keeps are chos
 score, from searches that ended before the admission days. Pruning used to keep accepted alphas
 first; an accepted alpha that is pruned still reaches the strategy test. Formulas stored before
 this may descend from such seeds, and nothing stored shows it. The library of D3 is not affected.
+
+## Tried and rejected
+
+At most three lines each: what was tried, what happened, what would reopen it. TESTED has a
+number behind it, from simulated signals. JUDGEMENT has only a reason.
+
+**Shuffling each day for significance.** TESTED (EV-06). It called 24 to 40% of slow worthless
+signals real, where 5% is right; Newey-West with 20 lags gives 5.5 to 6%. Again if: a version
+stays near 5% on the same slow signals.
+
+**Shifting dates, for slow signals.** TESTED (D8). It found 23 to 66% of the real slow edges,
+where Newey-West with 20 lags found 94 to 96%. Again if: the signal is fast, and then only as
+a second opinion.
+
+**A noise bar made from random formulas.** TESTED (EV-06). The stored bar was the training score
+of `williams_r`, a known effect. It let in 56% of real signals; the test that replaced it, 80%.
+Again if: only to describe the search space, never to accept.
+
+**Scoring a model on its own training rows.** TESTED (EV-04). Twenty noise alphas were accepted
+at a net Sharpe of +3.34. On forecasts made beforehand, 9 of 9 noise pools are refused. Again
+if: never. That score measures the fit.
+
+**PCA to combine signals.** JUDGEMENT. Never measured here, so there is no number. It keeps what
+varies most, not what predicts. Again if: it runs as a challenger that must beat the
+equal-weight average, as in D5. Counting separate ideas with it is fine.
+
+**Checking the factors after the significance test.** TESTED (EV-06). Forty copies of a known
+factor let a worthless signal in on 32.5% of 40 sets; judging both together, 5.0%. Again if: a
+two-step version stays under 10% on the same sets.
+
+**Normal-distribution p-values on short samples.** TESTED (EV-06). On 262 sessions, 47% of 30
+sets of 300 worthless signals let something in; with Student's t, none. Again if: the same
+trial passes on longer samples.
+
+**Judging an alpha again without counting earlier tries.** TESTED (EV-06). A p-value of 0.03,
+refused among twenty, was accepted when the same alpha was judged alone. Again if: never. Every
+try on the same days counts.
+
+**Judging a book on the days that picked its signals.** TESTED (EV-08). With equal weight, the
+best 20 of 800 worthless alphas passed 5 times in 6; on later days, 0 in 6. Again if: never.
+D10 sets the periods.
