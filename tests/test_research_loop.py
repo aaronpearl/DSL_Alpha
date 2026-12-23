@@ -68,7 +68,10 @@ def test_a_published_snapshot_is_manifested_immutable_and_verified(tmp_path, dsl
 
     with pytest.raises(FileExistsError, match="immutable"):
         publish_development(
-            tmp_path / "full" / target.name, tmp_path / "factors.parquet", target.parent
+            tmp_path / "full" / target.name,
+            tmp_path / "factors.parquet",
+            tmp_path / "membership.csv",
+            target.parent,
         )
 
     close_path = target / "close.parquet"

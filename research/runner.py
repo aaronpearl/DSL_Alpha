@@ -244,20 +244,10 @@ class LoopState:
         return json.dumps(asdict(self), indent=1, default=str)
 
 
-def _checkpoint_paths(name: str, directory: Path) -> tuple[Path, Path, Path, Path]:
+def _checkpoint_bundle(name: str, directory: Path) -> Path:
     if not CHECKPOINT_NAME.fullmatch(name):
         raise CheckpointError("checkpoint name must contain only letters, numbers, '.', '_' or '-'")
     directory.mkdir(parents=True, exist_ok=True)
-    return (
-        directory / f"{name}_state.json",
-        directory / f"{name}_cache.json",
-        directory / f"{name}_population.json",
-        directory / f"{name}_metadata.json",
-    )
-
-
-def _checkpoint_bundle(name: str, directory: Path) -> Path:
-    _checkpoint_paths(name, directory)  # validates the name and creates the directory
     return directory / f"{name}_checkpoint.json"
 
 
@@ -355,51 +345,35 @@ def load_checkpoint(
                 log.warning("skipping unparseable checkpoint expression: %s", expression)
         return state, population
 
-    # Read compatibility for checkpoints written before the atomic bundle schema.
-    state_path, _, pop_path, metadata_path = _checkpoint_paths(name, directory)
-    if not state_path.exists():
-        return LoopState(), []
-    if expected_metadata is not None:
-        if not metadata_path.exists():
-            raise CheckpointError("checkpoint predates compatibility metadata")
-        _require_unchanged(json.loads(metadata_path.read_text()), expected_metadata)
-    state = LoopState(**json.loads(state_path.read_text()))
-    population = []
-    if pop_path.exists():
-        for text in json.loads(pop_path.read_text()):
-            try:
-                population.append(parse(text))
-            except Exception:  # noqa: BLE001 - a stale expression must not block resume
-                continue
-    return state, population
+    parts = [directory / f"{name}_{part}.json" for part in ("state", "cache", "population")]
+    if old := [path.name for path in parts if path.exists()]:
+        raise CheckpointError(
+            f"{', '.join(old)}: an older version kept these and not what their scores were "
+            "measured on. Search under a new --name"
+        )
+    return LoopState(), []
 
 
 def load_checkpoint_cache(name: str, directory: Path = CHECKPOINT_DIR) -> dict[str, Fitness]:
     """Restore every memoized score from a generation-level checkpoint."""
     bundle_path = _checkpoint_bundle(name, directory)
-    if bundle_path.exists():
-        try:
-            payload = json.loads(bundle_path.read_text())["cache"]
-            return {key: _fitness_from_payload(value) for key, value in payload.items()}
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise CheckpointError(f"invalid fitness cache at {bundle_path}") from exc
-    _, cache_path, _, _ = _checkpoint_paths(name, directory)
-    if not cache_path.exists():
+    if not bundle_path.exists():
         return {}
     try:
-        payload = json.loads(cache_path.read_text())
+        payload = json.loads(bundle_path.read_text())["cache"]
         return {key: _fitness_from_payload(value) for key, value in payload.items()}
-    except (OSError, ValueError, TypeError) as exc:
-        raise CheckpointError(f"invalid fitness cache at {cache_path}") from exc
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise CheckpointError(f"invalid fitness cache at {bundle_path}") from exc
 
 
 def checkpoint_metadata(
     config: LoopConfig, snapshot: Path, scoring: Scoring, searched: Context
 ) -> dict[str, Any]:
-    """Everything a kept score depends on. Resuming on anything else would mix two searches.
+    """Every input and setting a kept score depends on. Resuming on others would mix two searches.
 
     The contents of `searched`, and not only the manifest: `--no-library` accepts a snapshot
-    without one.
+    without one. Of the code it holds only the version number of the score, which has to be
+    raised with every change of what a score means.
     """
     from data.panels_io import fingerprint_inputs, snapshot_manifest
 

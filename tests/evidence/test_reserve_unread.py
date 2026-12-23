@@ -28,7 +28,7 @@ ALPHAS = ["ts_returns(close, 5)", "ts_slope(close, 20)", "cs_rank(ts_std(close, 
 
 
 def counting(monkeypatch):
-    """Every parquet file this process reads rows from, and how many of them are too late."""
+    """Every table this process reads rows from, and how many of the rows are too late."""
     read: dict[str, int] = {}
     real = pq.read_table
 
@@ -38,7 +38,16 @@ def counting(monkeypatch):
         read[path] = int((table.to_pandas().index > DEVELOPMENT_END).sum())
         return table
 
+    csv = pd.read_csv
+
+    def read_csv(source, *args, **kwargs):
+        table = csv(source, *args, **kwargs)
+        dates = table.select_dtypes("datetime")
+        read[str(source)] = int((dates > DEVELOPMENT_END).any(axis=1).sum())
+        return table
+
     monkeypatch.setattr(pq, "read_table", read_table)
+    monkeypatch.setattr(pd, "read_csv", read_csv)
     return read
 
 
@@ -46,9 +55,10 @@ def counting(monkeypatch):
 def closed(tmp_path, monkeypatch):
     """The research data of one download, next to full files that nothing can open."""
     snapshot = published(crossing(n_dates=700), tmp_path)
-    full = [*(tmp_path / "full").rglob("*.*"), tmp_path / "factors.parquet"]
+    tables = [tmp_path / "factors.parquet", tmp_path / "membership.csv"]
+    full = [*(tmp_path / "full").rglob("*.*"), *tables]
     kept = {path: path.stat().st_mode for path in full if path.is_file()}
-    assert len(kept) == 10, "seven tables, the factors, a manifest and a report"
+    assert len(kept) == 11, "seven tables, the factors, the membership, a manifest, a report"
     for path in kept:
         path.chmod(0)
         with pytest.raises(PermissionError):
@@ -58,6 +68,8 @@ def closed(tmp_path, monkeypatch):
         monkeypatch.setattr(name, tmp_path / "full")
     for name in ("data.factors.FACTOR_CACHE", "data.publish.FACTOR_CACHE"):
         monkeypatch.setattr(name, tmp_path / "factors.parquet")
+    for name in ("data.panels.MEMBERSHIP_TABLE", "data.publish.MEMBERSHIP_TABLE"):
+        monkeypatch.setattr(name, tmp_path / "membership.csv")
     yield snapshot
     for path, mode in kept.items():
         path.chmod(mode)
@@ -127,12 +139,8 @@ def compare_engines(monkeypatch, tmp_path, conn):
 
 
 def measure_survivorship(monkeypatch, tmp_path, conn):
-    from types import SimpleNamespace
-
     from validation import survivorship
 
-    empty = SimpleNamespace(summary=lambda: "", by_year=pd.DataFrame())
-    monkeypatch.setattr(survivorship, "analyse", lambda ctx: empty)
     survivorship.main()
 
 
@@ -159,6 +167,45 @@ def test_no_command_reads_a_closed_row(closed, conn, monkeypatch, tmp_path, comm
 
 
 # --- a file with a later row in it --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "disguise",
+    [
+        lambda late: late.reset_index(names="date"),
+        lambda late: late.set_index(late.index.strftime("%m/%d/%Y")),
+        lambda late: late.set_index(late.index.date),
+        lambda late: late.iloc[:200].assign(seen=late.index[-200:]),
+    ],
+    ids=["dates in a column", "dates as text", "dates without a time", "a second date"],
+)
+def test_a_file_that_hides_its_later_dates_is_refused_unread(tmp_path, monkeypatch, disguise):
+    """Without a manifest the footer is all there is to go by. As text, 12/31/2021 is the last
+    day of any later year too, and a row number is a day in 1970."""
+    snapshot = published(crossing(), tmp_path)
+    (snapshot / "manifest.json").unlink()
+    whole = pd.read_parquet(tmp_path / "full" / snapshot.name / "close.parquet")
+    disguise(whole).to_parquet(snapshot / "close.parquet")
+
+    def read(*args, **kwargs):
+        raise AssertionError("a file with a closed row was read")
+
+    monkeypatch.setattr(pq, "read_table", read)
+    with pytest.raises(SnapshotIntegrityError, match="closed dates|does not say which dates"):
+        load_context(snapshot)
+
+
+def test_a_snapshot_with_a_file_research_does_not_know_is_refused_unread(tmp_path, monkeypatch):
+    """Everything the manifest lists is hashed, and a hash reads all of it."""
+    snapshot = published(crossing(), tmp_path)
+    manifest = json.loads((snapshot / "manifest.json").read_text())
+    whole = pd.read_parquet(tmp_path / "full" / snapshot.name / "close.parquet")
+    whole.to_csv(snapshot / "close.csv")
+    manifest["files"]["close.csv"] = {"sha256": "0", "bytes": 1}
+    (snapshot / "manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(data.panels_io, "_sha256", lambda path: pytest.fail(f"hashed {path}"))
+    with pytest.raises(SnapshotIntegrityError, match="close.csv"):
+        load_context(snapshot)
 
 
 @pytest.mark.parametrize("name", ["close", "sectors", "market", "factors"])
@@ -218,22 +265,33 @@ def test_what_is_published_is_the_start_of_the_release_and_nothing_else(
     from data import publish
 
     ctx = crossing()
+    # This one gets its first price after the development period, because it joins then.
+    joins_later = ctx.columns[3]
+    for frame in (*ctx.panels.values(), ctx.sectors):
+        frame.loc[:DEVELOPMENT_END, joins_later] = None
     factors = pd.DataFrame(0.001, index=ctx.index, columns=FACTOR_COLUMNS)
     factors.to_parquet(tmp_path / "factors.parquet")
+    (tmp_path / "membership.csv").write_text(
+        "ticker,start_date,end_date\n"
+        "B,2015-03-23,2024-09-23\nA,2004-01-01,2016-11-01\nC,2004-01-01,\nD,2022-01-03,\n"
+    )
     full = released(ctx, tmp_path / "full")
     monkeypatch.setattr(publish, "PANEL_DIR", tmp_path / "full")
     monkeypatch.setattr(publish, "FACTOR_CACHE", tmp_path / "factors.parquet")
+    monkeypatch.setattr(publish, "MEMBERSHIP_TABLE", tmp_path / "membership.csv")
     monkeypatch.setattr(publish, "DEVELOPMENT_DIR", tmp_path / "development")
     monkeypatch.setattr("sys.argv", ["publish"])
     publish.main()
     assert "which ends on 2021-12-31" in capsys.readouterr().out
 
     target = tmp_path / "development" / full.name
-    for name in data.panels_io.DEVELOPMENT_FILES:
+    members = data.panels_io.load_known_membership(target)
+    assert list(members.ticker) == ["A", "C", "B"], "D joined later"
+    assert members.end_date.isna().tolist() == [False, True, True], "B left later"
+    for name in set(data.panels_io.DEVELOPMENT_FILES) - {"membership"}:
         source = tmp_path / "factors.parquet" if name == "factors" else full / f"{name}.parquet"
-        pd.testing.assert_frame_equal(
-            pd.read_parquet(target / f"{name}.parquet"), pd.read_parquet(source).iloc[:240]
-        )
+        expected = pd.read_parquet(source).iloc[:240].drop(columns=joins_later, errors="ignore")
+        pd.testing.assert_frame_equal(pd.read_parquet(target / f"{name}.parquet"), expected)
     manifest = json.loads((target / "manifest.json").read_text())
     assert manifest["data_quality"] == {"release_passed": True}, "its counts cover later years"
     dates = re.findall(r"20[2-9]\d-\d\d-\d\d", json.dumps(manifest))
@@ -253,14 +311,15 @@ def test_a_release_that_is_not_whole_is_not_published(tmp_path, broken):
     from data.publish import publish_development
 
     said = f"mismatch|no manifest|has no {FACTOR_COLUMNS[0]}"
+    tables = tmp_path / "factors.parquet", Path("data/reference/sp500_membership.csv")
     with pytest.raises(SnapshotIntegrityError, match=said):
-        publish_development(full, tmp_path / "factors.parquet", tmp_path / "development")
+        publish_development(full, *tables, tmp_path / "development")
     assert not (tmp_path / "development").exists()
 
 
 def test_only_the_code_that_makes_the_data_names_the_full_files():
     """`data.paths` says where they are. Whoever else asks is about to open them."""
-    makes_it = {"paths", "panels", "release", "factors", "publish"}
+    makes_it = {"paths", "panels", "factors", "publish", "universe", "ingest"}
     named = set()
     for package in ("data", "search", "validation", "library", "research", "benchmarks"):
         for path in Path(package).rglob("*.py"):
@@ -268,6 +327,6 @@ def test_only_the_code_that_makes_the_data_names_the_full_files():
                 name = getattr(node, "id", None) or getattr(node, "attr", None)
                 if isinstance(node, ast.alias):
                     name = node.name
-                if name in {"PANEL_DIR", "FACTOR_CACHE"}:
+                if name in {"PANEL_DIR", "FACTOR_CACHE", "MEMBERSHIP_TABLE", "load_membership"}:
                     named.add(f"{path.parent.name}.{path.stem}")
-    assert named == {f"data.{name}" for name in makes_it - {"release"}}
+    assert named == {f"data.{name}" for name in makes_it}

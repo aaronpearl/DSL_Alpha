@@ -128,7 +128,17 @@ def published(ctx: Context, directory: Path, factors: pd.DataFrame | None = None
         factors = pd.DataFrame(0.0, index=ctx.index, columns=FACTOR_COLUMNS)
     full = released(ctx, directory / "full")
     factors.to_parquet(directory / "factors.parquet")
-    return publish_development(full, directory / "factors.parquet", directory / "development")
+    # One name leaves in the panel's time, one after it, and one joins after it.
+    names, late = list(ctx.columns), pd.Timestamp("2022-02-01")
+    pd.DataFrame(
+        {
+            "ticker": [*names, "LATER"],
+            "start_date": [pd.Timestamp("2004-01-01")] * len(names) + [late],
+            "end_date": [ctx.index[len(ctx.index) // 2], late] + [pd.NaT] * (len(names) - 1),
+        }
+    ).to_csv(directory / "membership.csv", index=False)
+    tables = [directory / name for name in ("factors.parquet", "membership.csv")]
+    return publish_development(full, *tables, directory / "development")
 
 
 @pytest.fixture(autouse=True)

@@ -653,7 +653,7 @@ def tried_on(
                        LEFT JOIN judgement j USING (judgement_id)
         WHERE v.segment = 'validation'
           AND (j.judgement_id IS NULL OR (j.first_session <= %s AND j.last_session >= %s))
-        ORDER BY (v.snapshot_id = %s) DESC, v.verdict_id DESC
+        ORDER BY (j.horizon IS NULL), (v.snapshot_id = %s) DESC, v.verdict_id DESC
         """,
         (first_judged.date(), days.max().date(), days.min().date(), snapshot.snapshot_id),
     ).fetchall()
@@ -672,7 +672,9 @@ def tried_on(
         if (alpha, at, data) in done:
             continue
         done.add((alpha, at, data))
-        p = 1.0 if (alpha, at) in has_a_p else float(row["p"])
+        # At an unknown horizon, which may be any of those that already have one.
+        counted = alpha in {name for name, _ in has_a_p} if at is None else (alpha, at) in has_a_p
+        p = 1.0 if counted else float(row["p"])
         has_a_p.add((alpha, at))
         tries.append({"alpha": alpha, "horizon": at, "p": p})
     return tries

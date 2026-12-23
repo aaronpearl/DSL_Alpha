@@ -2,10 +2,10 @@
 
     python -m data.publish
 
-The prices, sectors and market series of a release, and the factor returns, are written once
-more with nothing after the development period in them. Every other command opens only those
-files. This is the only code that opens the full ones after they are built, and it computes
-nothing from them.
+The prices, sectors and market series of a release, the factor returns and the index membership
+are written once more with nothing after the development period in them: no later day, and no
+name that is only there because of one. Every other command opens only those files. This is the
+only code that opens the full ones after they are built, and it computes nothing from them.
 """
 
 from __future__ import annotations
@@ -18,10 +18,16 @@ from typing import Any
 import pandas as pd
 
 from .factors import FACTOR_CACHE, FACTOR_COLUMNS
-from .panels import code_version, write_snapshot
+from .panels import (
+    MEMBERSHIP_TABLE,
+    code_version,
+    known_membership,
+    load_membership,
+    write_snapshot,
+)
 from .panels_io import (
     DEVELOPMENT_END,
-    DEVELOPMENT_FILES,
+    PRICE_FIELDS,
     SNAPSHOT_MANIFEST,
     SNAPSHOT_SCHEMA_VERSION,
     SnapshotIntegrityError,
@@ -32,15 +38,18 @@ from .panels_io import (
 from .paths import DEVELOPMENT_DIR, PANEL_DIR
 
 
-def publish_development(full: Path, factor_file: Path, directory: Path) -> Path:
-    """Write the development part of `full` and of the factor file as one new snapshot."""
+def publish_development(
+    full: Path, factor_file: Path, membership_file: Path, directory: Path
+) -> Path:
+    """Write the development part of `full` and of the two other files as one new snapshot."""
     manifest = snapshot_manifest(full)
     if manifest is None:
         raise SnapshotIntegrityError(f"{full} has no manifest; build it with `data.release`")
     check_hashes(full, manifest)
 
-    frames: dict[str, pd.DataFrame] = {}
-    for name in DEVELOPMENT_FILES:
+    known = known_membership(load_membership(membership_file), DEVELOPMENT_END)
+    frames = {"membership": known.set_index("start_date").sort_index()}
+    for name in (*PRICE_FIELDS, "sectors", "market", "factors"):
         path = factor_file if name == "factors" else full / f"{name}.parquet"
         frames[name] = pd.read_parquet(path).loc[:DEVELOPMENT_END]
         if frames[name].empty:
@@ -48,6 +57,12 @@ def publish_development(full: Path, factor_file: Path, directory: Path) -> Path:
     missing = sorted(set(FACTOR_COLUMNS).difference(frames["factors"].columns))
     if missing:
         raise SnapshotIntegrityError(f"{factor_file} has no {', '.join(missing)}")
+
+    # A name without one price by then joined the index later. Its empty column would say so,
+    # and it shifts whatever samples the cells of a panel.
+    priced = frames["close"].columns[frames["close"].notna().any()]
+    for name in (*PRICE_FIELDS, "sectors"):
+        frames[name] = frames[name][priced]
 
     close = frames["close"]
     # Only whether the release passed, and why not. Its other numbers cover the closed years.
@@ -79,7 +94,7 @@ def main() -> None:
     parser.add_argument("--release", type=Path, help="a full snapshot; defaults to the newest")
     args = parser.parse_args()
     full = args.release or newest(PANEL_DIR, "python -m data.release")
-    target = publish_development(full, FACTOR_CACHE, DEVELOPMENT_DIR)
+    target = publish_development(full, FACTOR_CACHE, MEMBERSHIP_TABLE, DEVELOPMENT_DIR)
     print(f"published {target}, which ends on {DEVELOPMENT_END:%Y-%m-%d}")
 
 

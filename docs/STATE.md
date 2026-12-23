@@ -27,9 +27,9 @@ no campaigns, no strategy claims.
 
 **Blocked** - Phase 2 until GATE-A passes. Everything in Phase 4 until gates A and B pass.
 
-**On the laptop with the real data** - after merging: back up, then `python -m library migrate`
-(the checks to do first are in #38). No `library validate` or
-`research strategy` on real data until after GATE-B.
+**On the laptop with the real data** - before GATE-B only a backup and
+`python -m library migrate --check`, which only reads. The migration itself, and
+`python -m data.publish`, which cuts the files that research may open, come after GATE-B.
 
 **Waiting on the owner** - the merges and GATE-A. Tasks marked `"owner": true` are the owner's
 to start.

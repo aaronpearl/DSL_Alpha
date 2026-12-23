@@ -6,6 +6,8 @@ kept scores were wrong after a resume, one of them with the opposite direction.
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -131,10 +133,19 @@ def test_the_volume_alone_moves_scores_that_were_kept(search):
         search(1)
 
 
+@pytest.mark.parametrize("part", ["cache", "state"])
+def test_scores_left_over_from_an_older_format_are_refused(search, part):
+    """Each part was a file of its own, and none says what the scores were measured on."""
+    folder = search.snapshot.parent
+    bundle = folder / "run_checkpoint.json"
+    (folder / f"run_{part}.json").write_text(json.dumps(json.loads(bundle.read_text())[part]))
+    bundle.unlink()
+    with pytest.raises(runner.CheckpointError, match=f"run_{part}.json: an older version"):
+        search(1)
+
+
 def test_a_checkpoint_from_before_the_inputs_were_kept_is_refused(search):
     """Nothing says what its formulas started from, so they may not be stored as if it did."""
-    import json
-
     bundle = search.snapshot.parent / "run_checkpoint.json"
     saved = json.loads(bundle.read_text())
     del saved["metadata"]["inputs"]

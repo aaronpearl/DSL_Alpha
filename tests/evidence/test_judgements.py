@@ -171,6 +171,18 @@ def test_a_verdict_from_before_judgements_is_superseded_and_counted_once(conn, j
     assert len(counted(conn)) == 20
 
 
+@pytest.mark.parametrize("earlier", ["a judgement", "before judgements"])
+def test_the_p_value_of_a_formula_counts_once(conn, judge, earlier):
+    """Twenty on one download and again on a newer one: forty tests, and twenty of them misses."""
+    judge(limit=20, on=make_context(seed=0, n_dates=900), first=0.06, rest=1e-6)
+    if earlier == "before judgements":
+        by_hand(conn, "UPDATE verdict SET judgement_id = NULL")
+    judged = judge(limit=20, on=make_context(seed=0, n_dates=905), first=0.06, rest=1e-6)
+    assert counted(conn) == [*[1e-6] * 19, 0.06, *[1.0] * 20]
+    first = judged.set_index("expression").loc[FIRST]
+    assert first.p_bar == pytest.approx(0.10 * 19 / 40) and not first.accepted
+
+
 def test_a_replay_uses_the_rate_that_was_decided_with(conn, judge, monkeypatch):
     judge(limit=1)
     monkeypatch.setattr("validation.pipeline.FALSE_DISCOVERY_RATE", 0.02)

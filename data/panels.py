@@ -126,6 +126,17 @@ def load_membership(path: Path = MEMBERSHIP_TABLE) -> pd.DataFrame:
     return df
 
 
+def known_membership(membership: pd.DataFrame, last: pd.Timestamp) -> pd.DataFrame:
+    """The table as it stood on `last`: later joins absent, later removals not yet made.
+
+    The panel ends with the development period and the table does not. Without this, every
+    name removed afterwards has no session after its removal and reads as a delisting.
+    """
+    known = membership[membership["start_date"] <= last].copy()
+    known.loc[known["end_date"] > last, "end_date"] = pd.NaT
+    return known
+
+
 def load_quarantines(path: Path = QUARANTINE_TABLE) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame(columns=["ticker", "start_date", "end_date", "reason", "source"])
