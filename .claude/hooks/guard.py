@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 #: Where a word ends, also when the command stands in quotes or is followed by another.
-END = r"(?=[\s'\";&|)]|$)"
+END = r"(?=[\s'\";&|)<>`]|$)"
 #: The rest of one command.
 REST = r"[^|;&\n]*"
 BLOCKED_COMMANDS = [
@@ -25,15 +25,16 @@ BLOCKED_COMMANDS = [
     (r"\bdropdb\b", "This deletes a whole database. The owner does that by hand."),
     (rf"\bgit\s+push\b{REST}(--force\b|\s-f\b)", "No force pushes."),
     (
-        rf"\bgit\s+push\b{REST}\s\+?(\S*:)?(refs/heads/)?(main|master){END}",
+        rf"\bgit\s+push\b{REST}\s['\"]?\+?(\S*:)?(refs/heads/)?(main|master){END}",
         "Push a branch and open a PR. The owner merges.",
     ),
     (rf"\bgit\s+(add\s+(-A|--all|\.){END}|commit\s+-\w*a)", "Stage named paths only."),
     (r"\bgit\s+(reset\s+--hard|clean\s+-\w*f)", "This discards work that may not be yours."),
-    (rf"\bgit\b{REST}\s--no-verify\b", "Do not skip checks."),
+    # Not only the rest of the command: a message before it may hold any character.
+    (r"\bgit\b[\s\S]*\s--no-verify\b", "Do not skip checks."),
 ]
 
-WORD = r"(?:'[^']*'|\"[^\"]*\"|[^\s'\"])+"
+WORD = r"(?:'[^']*'|\"[^\"]*\"|\$\([^)]*\)|\\.|[^\s'\"\\])+"
 #: What may stand between `git` and what it is told to do, as in `git -C folder push`.
 GIT_OPTIONS = re.compile(
     rf"\bgit(?:\s+(?:-[Cc]\s+{WORD}|--(?:git-dir|work-tree|namespace)\s+{WORD}"
@@ -67,7 +68,7 @@ def deny(reason: str) -> None:
 def drop_message(match: re.Match) -> str:
     opening = re.split(r"[;&|]", match[1])[-1]
     is_text = TAKES_MESSAGE.match(opening) and not re.search(r"[|>]", match[4])
-    return match[1] if is_text else match[0]
+    return match[1] + match[4] if is_text else match[0]
 
 
 def pipelines(command: str) -> list:
@@ -82,7 +83,8 @@ def pipelines(command: str) -> list:
         elif "(" in word or ")" in word:
             raise ValueError("a command inside a command")
         elif "<" in word or ">" in word:
-            writes |= ">" in word and following != "/dev/null" and not word.endswith(">&")
+            to_a_stream = word.endswith(">&") and following.isdigit()
+            writes |= ">" in word and following != "/dev/null" and not to_a_stream
         elif word.strip("\n") in ("|", "|&"):
             current.append([])
         else:
@@ -110,11 +112,12 @@ def without_message(words: list) -> list:
 def what_it_does(command: str) -> list:
     """The parts of a command that act, without text that is only shown or recorded.
 
-    A command that cannot be read with certainty is kept whole.
+    One with a command, a comment or input text inside it cannot be read with certainty, and
+    is kept whole.
     """
     command = GIT_OPTIONS.sub("git ", command.replace("\\\n", " "))
     command = HEREDOC.sub(drop_message, command)
-    if "$(" in command or "`" in command:
+    if re.search(r"\$\(|`|<<|\s#", command):
         return [command]
     try:
         found = pipelines(command)

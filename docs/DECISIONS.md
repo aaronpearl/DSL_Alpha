@@ -46,10 +46,10 @@ score, from searches that ended before the admission days. Pruning used to keep 
 first; an accepted alpha that is pruned still reaches the strategy test. Formulas stored before
 this may descend from such seeds, and nothing stored shows it. The library of D3 is not affected.
 
-**D12. The 76/12/12 split is for searched alphas.** (2026-12) It limits D10. Nothing in the fixed
-31-signal study is fitted or picked, so that study follows section 6 of MASTER_PLAN.md: about 13
-years of scored days, and a 95% stationary-bootstrap interval on the net Sharpe as the main
-test. The deflated Sharpe is reported beside it and decides nothing.
+**D12. The 76/12/12 split is for searched alphas.** (2026-12) It limits D10. The main test of the
+fixed 31-signal study fits and picks nothing, so that study follows section 6 of MASTER_PLAN.md:
+about 13 years of scored days, and a 95% stationary-bootstrap interval on the net Sharpe as the
+main test. The deflated Sharpe is reported beside it and decides nothing.
 
 **D13. The factor gate, its minimum, and the overfitting statistic.** (2026-12) The gate keeps
 deciding for searched alphas; for the fixed library it is only a diagnostic. It needs 250

@@ -65,6 +65,23 @@ MUST_STOP = [
     "git commit --no-verify -m x",
     "git push --no-verify origin task/x",
     "git commit -m 'unclosed && git push origin main",
+    # After a message, on the line that opens it or on the one that closes it.
+    "git commit -q -F - <<'EOF' && git push origin main\nFix the cut\nEOF",
+    "git commit -q -F - <<'EOF'; git push -f origin task/x\nFix the cut\nEOF",
+    "git commit -q -F - <<'EOF' && git reset --hard HEAD~1\nFix the cut\nEOF",
+    "git commit -q -F - <<'EOF'\nFix the cut\nEOF\ngit push origin main",
+    "gh pr create --body-file - <<'EOF' && dropdb dsl_alpha\nText\nEOF",
+    "git commit -m \"$(cat <<'EOF'\nFix the cut\nEOF\n)\" --no-verify",
+    'git commit -m "Fix A & B $(date)" --no-verify',
+    # Quotes, line ends and characters that end a word.
+    "psql dsl_alpha <<'EOF'\nDELETE\nFROM verdict;\nEOF",
+    'git push origin "main" && echo "$(date)"',
+    'echo "$(date)"; git push origin main>log',
+    "echo `git push origin main`",
+    "ls  # what's here\ngit push origin main\necho done  # that's all",
+    "echo 'delete from verdict' >& wipe.sql",
+    "git -C $(git rev-parse --show-toplevel) push origin main",
+    "git -C a\\ b push origin main",
 ]
 MUST_ALLOW = [
     "detect-secrets scan --baseline .secrets.baseline --no-verify",
@@ -84,6 +101,8 @@ MUST_ALLOW = [
     "git commit -m 'a message'",
     "python -m research strategy --segment validation",
     "createdb dsl_alpha_x_test",
+    "git add a.py && git commit -q -F - <<'EOF' && git push -u origin task/x\nBlock dropdb\nEOF",
+    "grep -rn 'drop table' library 2>&1 | head",
 ]
 
 
