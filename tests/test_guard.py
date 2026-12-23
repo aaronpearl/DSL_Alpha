@@ -86,6 +86,14 @@ MUST_STOP = [
     "git -C /x;dropdb dsl_alpha",
     "git add ./",
     "git pull --no-verify origin task/x",
+    # Only a name that ends in _test is a throwaway database.
+    "dropdb dsl_alpha_test_copy",
+    "dropdb dsl_alpha_x_test && dropdb dsl_alpha",
+    "dropdb dsl_alpha  # not dsl_alpha_x_test",
+    "dropdb --if-exists $DB dsl_alpha_x_test",
+    'dropdb "${NAME}_test"',
+    "echo dsl_alpha_x_test dsl_alpha | xargs dropdb",
+    "psql -c 'drop database dsl_alpha_x_test'",
 ]
 MUST_ALLOW = [
     "detect-secrets scan --baseline .secrets.baseline --no-verify",
@@ -112,6 +120,9 @@ MUST_ALLOW = [
     "gh pr create --title 'Follow #37: block dropdb' --body-file body.txt",
     "git add ./library/store.py",
     "git -C " + "$(a)" * 26,
+    "dropdb dsl_alpha_x_test",
+    "dropdb --if-exists 'dsl_alpha_x_test' 2>/dev/null; git status",
+    'createdb dsl_alpha_x_test; echo "$(date)"; dropdb dsl_alpha_x_test',
 ]
 
 

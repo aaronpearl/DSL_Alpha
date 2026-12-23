@@ -22,7 +22,11 @@ BLOCKED_COMMANDS = [
         r"\b(delete\s+from|truncate|drop\s+(table|database))\b",
         "Evidence rows are never deleted. Supersede them.",
     ),
-    (r"\bdropdb\b", "This deletes a whole database. The owner does that by hand."),
+    # The same rule as `library reset`: only a name ending in _test is a throwaway database.
+    (
+        rf"\bdropdb\b(?!(\s+--if-exists)?\s+['\"]?\w+_test{END})",
+        "This deletes a whole database, and its name does not end in _test. The owner does that.",
+    ),
     (rf"\bgit\s+push\b{REST}(--force\b|\s-f\b)", "No force pushes."),
     (
         rf"\bgit\s+push\b{REST}\s['\"]?\+?(\S*:)?(refs/heads/)?(main|master){END}",
