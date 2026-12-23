@@ -10,9 +10,9 @@
     "stored t-statistic of the IC": "1.4325",
     "IC when later prices are edited": "does not move at horizons 1, 5 and 10",
     "coverage of a formula defined everywhere": "1.0",
-    "stored without a direction": "none",
+    "stored without a direction in the review's campaign": "none",
     "full check": "1229 passed and 40 on PostgreSQL"
   },
   "result": "pass",
-  "command": "bash scripts/check.sh full"
+  "command": "bash scripts/check.sh full; the command that printed the other values was not recorded"
 }

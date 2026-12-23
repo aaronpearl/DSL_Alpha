@@ -8,8 +8,10 @@
   "trials": "20 sets for admission, 12 trials for judgement, edge 0.01",
   "numbers": {
     "real signals let in, 8/16, 12/12, 16/8": "49%, 78%, 88%",
-    "model's book accepted, 8/16, 12/12, 16/8": "92%, 83%, 33%"
+    "model's book accepted, 8/16, 12/12, 16/8": "92%, 83%, 33%",
+    "equal weight at edge 0.0075, 8/16, 12/12, 16/8": "100%, 92%, 50%",
+    "model's book accepted, 60/20/20": "8 of 8"
   },
   "result": "not recorded",
-  "command": "python admission_power.py; python judgement_power.py (this script was not kept in the repository)"
+  "command": "python admission_power.py . admission.csv; python judgement_power.py . judge76.csv 0.005,0.0075,0.01,0.0125,0.015 12 76 5; python judgement_power.py . judge60.csv 0.005,0.0075,0.01,0.0125,0.015 8 60 8 (these scripts were not kept in the repository)"
 }

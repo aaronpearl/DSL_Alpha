@@ -2,7 +2,7 @@
   "task": "EV-04",
   "tested": "Old code: the final strategy test on twenty worthless signals",
   "date": "2026-12-22",
-  "commit": "42f6886",
+  "commit": "42f6886 with the new test copied in",
   "data": "synthetic",
   "dates_covered": "4500 synthetic sessions",
   "trials": "1 noise pool",

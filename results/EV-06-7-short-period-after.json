@@ -1,8 +1,8 @@
 {
   "task": "EV-06",
-  "tested": "The same sets after the review",
+  "tested": "After the review: 30 other sets of the same kind",
   "date": "2026-12-22",
-  "commit": "efaf26d",
+  "commit": "6112422 with uncommitted changes; tasks.json says efaf26d",
   "data": "synthetic",
   "dates_covered": "262 synthetic sessions",
   "trials": "30 sets",

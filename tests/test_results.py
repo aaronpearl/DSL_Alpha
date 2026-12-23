@@ -51,11 +51,21 @@ def test_every_run_is_on_the_page_failures_included():
         ({"commit": ""}, "commit"),
         ({"numbers": {}}, "numbers"),
         ({"numbers": {"net Sharpe": None}}, "numbers"),
+        ({"numbers": {"net Sharpe": " "}}, "numbers"),
+        ({"numbers": {"": "+3.34"}}, "numbers"),
         ({"note": "extra"}, "note"),
         ({"data": "made up"}, "data"),
         ({"result": "good"}, "result"),
         ({"date": "not recorded"}, "date"),
         ({"date": "2026-09-04"}, "pre-overhaul"),
+        ({"date": "20261222"}, "date"),
+        ({"date": "2999-01-01"}, "date"),
+        ({"task": "gate-a"}, "task"),
+        ({"commit": "the latest one"}, "commit"),
+        # Either would write its own row, or its own heading, on the page.
+        ({"tested": "one | pass |"}, "tested"),
+        ({"tested": "one\n| **Real prices** |"}, "tested"),
+        ({"numbers": {"net Sharpe": "+3.34 | pass"}}, "numbers"),
     ],
 )
 def test_a_run_with_a_gap_is_refused(tmp_path, changes, message):
@@ -63,12 +73,26 @@ def test_a_run_with_a_gap_is_refused(tmp_path, changes, message):
         stored(tmp_path, one=changes)
 
 
+def test_a_field_given_twice_is_refused(tmp_path):
+    (tmp_path / "one.json").write_text(json.dumps(RUN)[:-1] + ', "result": "pass"}')
+    with pytest.raises(SystemExit, match="result"):
+        results.load(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["one.JSON", "more/one.json", "one.txt"])
+def test_a_file_that_would_be_left_out_is_an_error(tmp_path, name):
+    (tmp_path / name).parent.mkdir(exist_ok=True)
+    (tmp_path / name).write_text(json.dumps(RUN))
+    with pytest.raises(SystemExit, match="not a result"):
+        results.load(tmp_path)
+
+
 def test_real_and_synthetic_runs_stand_apart_newest_first(tmp_path):
     runs = stored(
         tmp_path,
-        old={"date": "2026-12-22"},
-        new={"date": "2026-12-24"},
-        real={"date": "2026-12-23", "data": "real"},
+        old={"date": "2026-12-21"},
+        new={"date": "2026-12-23"},
+        real={"date": "2026-12-22", "data": "real"},
     )
     page = results.page(runs)
     places = [

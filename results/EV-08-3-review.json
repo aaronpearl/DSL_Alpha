@@ -1,13 +1,13 @@
 {
   "task": "EV-08",
-  "tested": "First fix, in review: later scores must not pick seeds or decide pruning",
+  "tested": "Second version, in review: later scores must not pick seeds or decide pruning",
   "date": "2026-12-23",
   "commit": "0b12b7d with the new tests added",
   "data": "synthetic",
   "dates_covered": "not recorded",
-  "trials": "5 tests",
+  "trials": "7 tests",
   "numbers": {
-    "new tests failed": "5 of 5"
+    "new tests failed": "5 of 7"
   },
   "result": "fail",
   "command": "python -m pytest -q --no-skip-postgres tests/test_library.py -k \"campaign_reads or pruning_keeps or migration_11 or reached_before\""

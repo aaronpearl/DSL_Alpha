@@ -9,8 +9,7 @@
   "numbers": {
     "stored t-statistic of the IC": "None",
     "IC of the earlier part when later prices are edited": "0.0370 to 0.0329",
-    "coverage of a formula defined everywhere": "0.33",
-    "stored without a direction": "6 in a campaign of 40"
+    "coverage of a formula defined everywhere": "0.33"
   },
   "result": "fail",
   "command": "not recorded"

@@ -1,0 +1,14 @@
+{
+  "task": "EV-07",
+  "tested": "First version, in review: random search must not store formulas it rejected",
+  "date": "2026-12-22",
+  "commit": "not recorded",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "1 campaign of 40",
+  "numbers": {
+    "stored without a direction": "6"
+  },
+  "result": "fail",
+  "command": "not recorded"
+}

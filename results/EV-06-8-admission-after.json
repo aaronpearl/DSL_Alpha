@@ -2,7 +2,7 @@
   "task": "EV-06",
   "tested": "New loop on the same kind of sets",
   "date": "2026-12-22",
-  "commit": "efaf26d",
+  "commit": "6112422 with uncommitted changes; tasks.json says efaf26d",
   "data": "synthetic",
   "dates_covered": "not recorded",
   "trials": "80 sets",

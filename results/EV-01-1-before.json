@@ -2,7 +2,7 @@
   "task": "EV-01",
   "tested": "Old code: a signal made only of factor exposure should be explained by the factors",
   "date": "2026-12-22",
-  "commit": "b51eaa9",
+  "commit": "b51eaa9 with the new test adapted and copied in",
   "data": "synthetic",
   "dates_covered": "1500 synthetic sessions",
   "trials": "1 signal",

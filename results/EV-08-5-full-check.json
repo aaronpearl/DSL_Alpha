@@ -1,0 +1,15 @@
+{
+  "task": "EV-08",
+  "tested": "The full check of the last EV-08 code",
+  "date": "2026-12-23",
+  "commit": "11574a0",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "1 run",
+  "numbers": {
+    "passed": "1235 and 53 on PostgreSQL",
+    "coverage": "82.62%"
+  },
+  "result": "pass",
+  "command": "bash scripts/check.sh full"
+}

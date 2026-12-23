@@ -2,7 +2,7 @@
   "task": "EV-06",
   "tested": "New significance test (limit 2-9%, and at least 85% of real ones found)",
   "date": "2026-12-22",
-  "commit": "efaf26d",
+  "commit": "6112422 with uncommitted changes; tasks.json says efaf26d",
   "data": "synthetic",
   "dates_covered": "not recorded",
   "trials": "400 worthless and 100 real signals per persistence",

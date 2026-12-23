@@ -7,11 +7,13 @@ To record a run, add a file with every field in FIELDS and run the script. The f
 task are numbered in the order of the runs. A detail nobody noted at the time is "not
 recorded": never work it out afterwards.
 
-ST-01 adds the experiment store. From then on real-data runs are read from there, so that no
+Nothing here can check a run against what really ran, so "synthetic" and "real" are taken on
+trust. ST-01 adds the experiment store. From then on real-data runs are read from there, and no
 number is kept twice.
 """
 
 import json
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -31,35 +33,50 @@ FIELDS = (
 )
 ALLOWED = {"data": ("synthetic", "real"), "result": ("pass", "fail", "not recorded")}
 #: The day the tag pre-overhaul was set. Every result from before it is void.
-OVERHAUL = date(2026, 12, 21)
+OVERHAUL = "2026-12-21"
 MAX_LINES = 80
 
 HEAD = """# Results
 
 Built from `results/` by `scripts/results.py`. Do not edit it by hand.
 
-Every number quoted anywhere must be on this page or in its file, which also holds the commit,
-the days covered and the exact command. "fail" on old code is the fault being shown before it
+Quote a number from here, not from memory. Each run's file also holds the commit, the days
+covered and the exact command. "fail" on old code is the fault being shown before it
 was repaired. Nothing from before the tag `pre-overhaul` is here: those results are void.
 """
 
 
-def checked(path: Path) -> dict:
-    run = json.loads(path.read_text())
+def once(pairs: list) -> dict:
+    if len({name for name, _ in pairs}) != len(pairs):
+        raise ValueError(f"a field is given twice: {[name for name, _ in pairs]}")
+    return dict(pairs)
+
+
+def checked(path: Path, tasks: set) -> dict:
+    try:
+        run = json.loads(path.read_text(), object_pairs_hook=once)
+    except ValueError as error:
+        sys.exit(f"{path}: {error}")
     if wrong := sorted(set(run) ^ set(FIELDS)):
         sys.exit(f"{path}: missing or unknown fields: {', '.join(wrong)}")
-    numbers = run["numbers"]
-    if not numbers or not all(isinstance(v, str) and v for v in numbers.values()):
-        sys.exit(f"{path}: numbers needs at least one name with its value as text")
+    if not run["numbers"]:
+        sys.exit(f"{path}: numbers is empty")
     for field in FIELDS:
-        if field != "numbers" and not (isinstance(run[field], str) and run[field].strip()):
-            sys.exit(f'{path}: {field} is empty. Write "not recorded" if nobody noted it.')
-        if field in ALLOWED and run[field] not in ALLOWED[field]:
+        value = run[field]
+        for text in [*value, *value.values()] if field == "numbers" else [value]:
+            if not (isinstance(text, str) and text.strip()):
+                sys.exit(f'{path}: {field} has an empty text. Write "not recorded" if so.')
+            if "\n" in text or ("|" in text and field != "command"):
+                sys.exit(f"{path}: {field} may not hold a line break or |, which break the table")
+        if field in ALLOWED and value not in ALLOWED[field]:
             sys.exit(f"{path}: {field} must be one of {', '.join(ALLOWED[field])}")
-    try:
-        day = date.fromisoformat(run["date"])
-    except ValueError:
-        sys.exit(f"{path}: date must be a day such as 2026-12-22")
+    if run["task"] not in tasks:
+        sys.exit(f"{path}: task {run['task']} is not in tasks.json")
+    if not re.match(r"[0-9a-f]{7,40}\b|not recorded$", run["commit"]):
+        sys.exit(f'{path}: commit must start with a commit hash, or be "not recorded"')
+    day = run["date"]
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d", day) or day > date.today().isoformat():
+        sys.exit(f"{path}: date must be a past day, written like 2026-12-22")
     if day < OVERHAUL:
         sys.exit(f"{path}: from before the tag pre-overhaul, so it is void")
     return {**run, "name": path.stem}
@@ -67,7 +84,11 @@ def checked(path: Path) -> dict:
 
 def load(folder: Path = ROOT / "results") -> list:
     """Every recorded run, newest first."""
-    runs = [checked(path) for path in folder.glob("*.json")]
+    tasks = {task["id"] for task in json.loads((ROOT / "tasks.json").read_text())["tasks"]}
+    paths = [path for path in folder.iterdir() if not path.name.startswith(".")]
+    if stray := [str(path) for path in paths if path.is_dir() or path.suffix != ".json"]:
+        sys.exit(f"not a result file, so nobody would see it: {', '.join(stray)}")
+    runs = [checked(path, tasks) for path in paths]
     return sorted(runs, key=lambda run: (run["date"], run["name"]), reverse=True)
 
 
