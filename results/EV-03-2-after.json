@@ -1,0 +1,17 @@
+{
+  "task": "EV-03",
+  "tested": "Each forecast from a model fitted strictly earlier",
+  "date": "2026-12-22",
+  "commit": "not recorded",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "9 noise pools (5 ridge, 4 trees), 2 planted edges",
+  "numbers": {
+    "earlier cells changed": "none",
+    "noise, IC t": "-1.50 to +0.92",
+    "planted edge, IC t": "+18.95 ridge, +16.35 trees",
+    "evidence tests": "19 passed"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s -p no:cacheprovider --no-header -m \"slow or not slow\" tests/evidence/test_evidence_chain.py"
+}

@@ -1,0 +1,15 @@
+{
+  "task": "EV-03",
+  "tested": "Old code: a forecast should not need, or change with, later prices",
+  "date": "2026-12-21",
+  "commit": "2b4637e with uncommitted changes",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "1 pool",
+  "numbers": {
+    "last sessions without a forecast": "6",
+    "earlier forecast cells changed by editing later prices": "48000 of 48000"
+  },
+  "result": "fail",
+  "command": "python ev03_before.py (this script was not kept in the repository)"
+}

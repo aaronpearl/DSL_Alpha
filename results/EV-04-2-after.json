@@ -1,0 +1,17 @@
+{
+  "task": "EV-04",
+  "tested": "The strategy test on forecasts made before the fact",
+  "date": "2026-12-22",
+  "commit": "51efb78",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "9 noise pools, 2 seeds with a real edge, 2 with half of it",
+  "numbers": {
+    "noise": "9 of 9 rejected, net Sharpe -2.15 to -0.82",
+    "planted edge 0.02": "accepted on both seeds, net Sharpe +10.06 and +10.64",
+    "half that edge": "refused, +3.52 and +3.69, deflated Sharpe 0.934 and 0.895",
+    "full check": "1235 passed and 29 on PostgreSQL"
+  },
+  "result": "pass",
+  "command": "bash scripts/check.sh full; python -m pytest -q -s -p no:cacheprovider --no-header -m slow tests/evidence/test_final_strategy.py; python -m pytest -q -s -p no:cacheprovider --disable-warnings tests/evidence/test_final_strategy.py tests/test_strategy_command.py -m \"not slow and not postgres\""
+}

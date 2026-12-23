@@ -1,0 +1,14 @@
+{
+  "task": "EV-05",
+  "tested": "Old code: no command may read the reserved dates",
+  "date": "2026-12-22",
+  "commit": "dc8959a with the new test copied in",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "18 tests",
+  "numbers": {
+    "tests failed": "12 of 18"
+  },
+  "result": "fail",
+  "command": "python -m pytest -q -p no:cacheprovider --no-header tests/evidence/test_reserve_closed.py"
+}

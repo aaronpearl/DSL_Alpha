@@ -60,6 +60,7 @@ ALLOWED_MARKDOWN = re.compile(
 FROZEN = {
     "data/reference/thresholds.json": "Frozen legacy record. New calibrations are new rows.",
     "data/reference/quarantined_intervals.csv": "Owner-reviewed data decision. Propose it instead.",
+    "docs/RESULTS.md": "Built from results/. Change a file there and run scripts/results.py.",
 }
 
 

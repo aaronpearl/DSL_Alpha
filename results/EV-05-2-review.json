@@ -1,0 +1,14 @@
+{
+  "task": "EV-05",
+  "tested": "First version, in review: index removals after the last session must not count",
+  "date": "2026-12-22",
+  "commit": "not recorded",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "not recorded",
+  "numbers": {
+    "later removals counted as delistings": "81"
+  },
+  "result": "fail",
+  "command": "not recorded"
+}

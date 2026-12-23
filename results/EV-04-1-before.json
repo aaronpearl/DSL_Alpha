@@ -1,0 +1,17 @@
+{
+  "task": "EV-04",
+  "tested": "Old code: the final strategy test on twenty worthless signals",
+  "date": "2026-12-22",
+  "commit": "42f6886 with the new test copied in",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "1 noise pool",
+  "numbers": {
+    "verdict": "ACCEPTED",
+    "net Sharpe": "+3.34",
+    "deflated Sharpe": "1.000",
+    "t": "+10.10"
+  },
+  "result": "fail",
+  "command": "python -m pytest -q tests/evidence/test_final_strategy.py -m \"not slow\" -s"
+}

@@ -12,6 +12,7 @@ BUDGET = {
     "docs/CONFORMANCE.md": 90,
     "docs/OPERATIONS.md": 70,
     "docs/DECISIONS.md": 120,
+    "docs/RESULTS.md": 80,
     "docs/spec/data.md": 80,
     "docs/spec/dsl.md": 70,
 }

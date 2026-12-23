@@ -1,0 +1,14 @@
+{
+  "task": "EV-06",
+  "tested": "Known weakness: 40 copies of one real signal beside 40 worthless ones",
+  "date": "2026-12-22",
+  "commit": "efaf26d",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "20 sets",
+  "numbers": {
+    "sets letting something worthless in": "45%, against 10% without the copies"
+  },
+  "result": "not recorded",
+  "command": "python copies2.py . 0 20 real; python copies2.py . 0 20 null (this script was not kept in the repository)"
+}
