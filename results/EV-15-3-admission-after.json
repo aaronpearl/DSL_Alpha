@@ -5,12 +5,13 @@
   "commit": "961b499",
   "data": "synthetic",
   "dates_covered": "1,100 synthetic sessions",
-  "trials": "80 sets",
+  "trials": "80 sets, and 40 with copies of a known factor",
   "numbers": {
     "worthless among those let in": "1.2%",
     "real ones found": "80%",
-    "noise sets letting something in": "2.5%"
+    "noise sets letting something in": "2.5%",
+    "sets full of copies of a known factor letting a worthless signal in": "5.0% of 40"
   },
   "result": "pass",
-  "command": "python -m pytest -q -s tests/evidence/test_admission.py -k tenth"
+  "command": "python -m pytest -q -s -m slow tests/evidence/test_admission.py -k 'not copies_of_a_real'"
 }
