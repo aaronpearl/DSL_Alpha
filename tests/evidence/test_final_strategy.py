@@ -133,8 +133,10 @@ def test_twenty_noise_alphas_are_rejected(monkeypatch, seed):
     assert verdict.net_sharpe < 1.0
 
 
+# Seed 1 runs by default because its equal-weight book is accepted when picking and judging
+# share their days: net Sharpe +3.30. So are 2 to 5; seed 0 stops just short.
 @pytest.mark.parametrize(
-    "seed", [0, *[pytest.param(s, marks=pytest.mark.slow) for s in range(1, 6)]]
+    "seed", [1, *[pytest.param(s, marks=pytest.mark.slow) for s in (0, 2, 3, 4, 5)]]
 )
 def test_the_luckiest_of_many_noise_alphas_are_rejected(monkeypatch, seed):
     """Picking them is honest only if they are then judged on days that did not pick them."""

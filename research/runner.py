@@ -398,7 +398,10 @@ MAX_SEED_SHARE_PER_OPERATOR = 0.25
 def library_seed(
     conn: Connection | None, limit: int, max_share: float = MAX_SEED_SHARE_PER_OPERATOR
 ) -> list[Expr]:
-    """Best expressions the library holds, spread across operator families.
+    """Best expressions the library holds by training score, spread across operator families.
+
+    Whether validation let one in does not count: a search that starts from what later days
+    chose has read them.
 
     Taking the top `limit` by fitness returns one family: the strongest candidates are
     near-duplicates of each other by construction, since that is what a converging
@@ -411,12 +414,10 @@ def library_seed(
         """
         SELECT a.expression
         FROM alpha a
-        LEFT JOIN verdict v USING (alpha_hash)
         LEFT JOIN search_result r USING (alpha_hash)
         WHERE a.superseded_by IS NULL
         GROUP BY a.expression
-        ORDER BY bool_or(coalesce(v.accepted, false)) DESC,
-                 max(coalesce(r.fitness, -1e9)) DESC
+        ORDER BY max(coalesce(r.fitness, -1e9)) DESC
         LIMIT %s
         """,
         (limit * 20,),

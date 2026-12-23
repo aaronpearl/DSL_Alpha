@@ -531,12 +531,15 @@ def judged_before(conn: Connection, snapshot: SnapshotRef, but: Sequence[str]) -
     """The `decision_p` of every alpha already judged after the search period, except `but`.
 
     One per alpha, from this snapshot if it was judged on it and else from the latest. A
-    verdict from before the number was stored counts as a miss. A second horizon replaces
-    the first and is not counted twice (task ST-02).
+    verdict that does not hold the number, or the days it comes from, counts as a miss: it
+    may have read the days that judge the book. A second horizon replaces the first and is
+    not counted twice (task ST-02).
     """
     rows = conn.execute(
         """
-        SELECT DISTINCT ON (alpha_hash) coalesce(decision_p, 1) AS decision_p
+        SELECT DISTINCT ON (alpha_hash)
+               CASE WHEN judged_through IS NULL THEN 1 ELSE coalesce(decision_p, 1) END
+                   AS decision_p
         FROM verdict
         WHERE segment = 'validation' AND alpha_hash <> ALL(%s)
         ORDER BY alpha_hash, (snapshot_id = %s) DESC, verdict_id DESC

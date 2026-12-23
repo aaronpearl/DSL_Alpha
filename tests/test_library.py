@@ -566,9 +566,10 @@ def _factor_frame(index):
     )
 
 
-def _record_run(conn, ctx, scored, trials, ic_mean=0.01):
+def _record_run(conn, ctx, scored, trials, ic_mean=0.01, trained_on=None):
     """Store a search run and its results the way the runner does."""
     from library import record_search_run, record_snapshot
+    from search import split_context
     from search.evolve import EvolutionResult, Individual
     from search.fitness import FITNESS_VERSION, Fitness
 
@@ -583,7 +584,7 @@ def _record_run(conn, ctx, scored, trials, ic_mean=0.01):
         conn,
         snapshot,
         result,
-        ctx.index,
+        split_context(ctx, purge=5)[0].index if trained_on is None else trained_on,
         seed=0,
         generations=1,
         population=len(scored),
@@ -771,12 +772,13 @@ def judge_top(conn, monkeypatch):
     _record_run(conn, ctx, [(text, 0.5 - i / 100) for i, text in enumerate(formulas)], trials=500)
     p_values = dict(zip(formulas, [0.03, *np.linspace(0.2, 0.9, 19)], strict=True))
 
-    def measured(expr, *args, **kwargs):
+    def measured(expr, ctx, factors, n_trials, in_sample_ic, **kwargs):
         text = canonical(expr)
         return Verdict(
             expression=text,
             alpha_hash=expr_hash(expr),
-            significance=Significance(tstat=2.2, p_value=p_values[text]),
+            orientation=float(np.sign(in_sample_ic)),
+            significance=Significance(tstat=2.2, p_value=p_values.get(text, 0.9)),
             attribution=Attribution(0.001, 0.25, alpha_tstat=5.0, r_squared=0.0, n_obs=900),
         )
 
@@ -827,6 +829,79 @@ def test_verdicts_from_before_the_p_value_was_stored_count_as_tried(conn, judge_
     judge_top(limit=1)
     assert _verdicts(conn)["ts_mean(close, 10)"] == FIRST_OF_TWENTY
     assert "19 other alphas were judged on these days before" in capsys.readouterr().out
+
+
+def test_verdicts_that_do_not_say_their_days_count_as_misses(conn, judge_top):
+    """They may have read the days that judge the book, so a good one may not lower the bar."""
+    judge_top(limit=20, rest=1e-6)
+    conn.execute("UPDATE verdict SET judged_through = NULL")
+    conn.commit()
+    judge_top(limit=1)
+    assert _verdicts(conn)["ts_mean(close, 10)"] == FIRST_OF_TWENTY
+
+
+def test_an_alpha_whose_search_read_later_days_is_left_out_by_name(conn, judge_top, capsys):
+    """It was fitted on the days that would admit it, and its direction comes from them."""
+    from search import split_context
+
+    ctx = _corr_context(n_dates=900)
+    train, admission, _ = split_context(ctx, purge=5)
+    late, both = "ts_mean(close, 40)", "ts_mean(close, 10)"
+    through = ctx.index[: admission.warmup + 1]
+    _record_run(conn, ctx, [(late, 0.9), (both, 0.8)], trials=9, ic_mean=-0.01, trained_on=through)
+    report = judge_top(limit=2)
+    assert set(report.expression) == {both, "ts_mean(close, 11)"}
+    said = capsys.readouterr().out
+    assert "leaving out 1" in said and late in said and both not in said
+    turned = conn.execute("SELECT orientation FROM verdict").fetchall()
+    assert {row["orientation"] for row in turned} == {1.0}, "a direction from the later search"
+
+
+def test_a_stored_verdict_reaches_the_strategy_test_with_its_last_day(conn, judge_top, capsys):
+    from research.strategy import build_signals
+    from search import split_context
+
+    ctx = _corr_context(n_dates=900)
+    first_judged = split_context(ctx, purge=5)[2].score_index[0]
+    judge_top(limit=1)
+    assert len(build_signals(conn, ctx, 10, first_judged)) == 1
+    assert "leaving out" not in capsys.readouterr().out
+
+    # The same alpha let in once more, by a row that does not say which days it read.
+    judge_top(limit=1, as_of="2024-02-01")
+    undated = "UPDATE verdict SET judged_through = NULL"
+    conn.execute(undated + " WHERE snapshot_id = (SELECT min(snapshot_id) FROM verdict)")
+    capsys.readouterr()
+    assert len(build_signals(conn, ctx, 10, first_judged)) == 1
+    assert "leaving out" not in capsys.readouterr().out, "it named an alpha that it used"
+
+    conn.execute(undated)
+    assert build_signals(conn, ctx, 10, first_judged) == {}
+    assert "leaving out 1" in capsys.readouterr().out
+
+
+def test_a_new_search_starts_from_the_best_in_training(conn, judge_top):
+    """Starting from what was let in would bring the later days into the search."""
+    from research import library_seed
+
+    judge_top(limit=20)
+    weakest = "ts_mean(close, 29)"
+    conn.execute(
+        "UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (expr_hash(parse(weakest)),)
+    )
+    seeds = [canonical(e) for e in library_seed(conn, 3, max_share=1.0)]
+    assert seeds == ["ts_mean(close, 10)", "ts_mean(close, 11)", "ts_mean(close, 12)"]
+
+
+def test_pruning_ignores_a_verdict_that_does_not_say_its_days(conn, judge_top):
+    from library.prune import candidates
+
+    judge_top(limit=20)
+    weakest = expr_hash(parse("ts_mean(close, 29)"))
+    conn.execute("UPDATE verdict SET accepted = true WHERE alpha_hash = %s", (weakest,))
+    assert candidates(conn).alpha_hash[0] == weakest
+    conn.execute("UPDATE verdict SET judged_through = NULL")
+    assert candidates(conn).alpha_hash[0] == expr_hash(parse("ts_mean(close, 10)"))
 
 
 def test_the_others_count_as_they_did_on_the_same_snapshot(conn, judge_top):
@@ -960,7 +1035,7 @@ def test_orientation_and_selection_come_from_the_same_run(conn):
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.9)], trials=100, ic_mean=+0.04)
     _record_run(conn, ctx, [("ts_mean(close, 20)", 0.1)], trials=100, ic_mean=-0.04)
 
-    row = candidates(conn, limit=10).iloc[0]
+    row = candidates(conn, 10, first_admitted=ctx.index[-1]).iloc[0]
     assert row.fitness == pytest.approx(0.9), "selection takes the best run"
     assert row.in_sample_ic == pytest.approx(0.04), "and orientation comes from that run"
     assert row.in_sample_ic != 0.0, "the mean of the two would have been exactly zero"
@@ -973,7 +1048,7 @@ def test_candidate_limit_is_applied_after_global_fitness_ordering(conn):
 
     from library.validate import candidates
 
-    top = candidates(conn, limit=3)
+    top = candidates(conn, 3, first_admitted=ctx.index[-1])
     assert list(top.fitness) == [24.0, 23.0, 22.0]
 
 

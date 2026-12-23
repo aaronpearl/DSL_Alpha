@@ -62,7 +62,11 @@ def ensure_column(conn: Connection) -> None:
 
 
 def candidates(conn: Connection, limit: int = 500) -> pd.DataFrame:
-    """Live alphas, best first. Already-superseded ones are not reconsidered."""
+    """Live alphas, best first. Already-superseded ones are not reconsidered.
+
+    A verdict that does not say which days it read may have read the ones that judge the
+    book, so it does not help an alpha to be kept.
+    """
     return pd.DataFrame(
         conn.execute(
             """
@@ -71,8 +75,9 @@ def candidates(conn: Connection, limit: int = 500) -> pd.DataFrame:
                    bool_or(coalesce(v.accepted, false)) AS accepted,
                    max(coalesce(r.fitness, -1e9)) AS fitness
             FROM alpha a
-            LEFT JOIN verdict v USING (alpha_hash)
-            LEFT JOIN search_result r USING (alpha_hash)
+            LEFT JOIN verdict v
+                   ON v.alpha_hash = a.alpha_hash AND v.judged_through IS NOT NULL
+            LEFT JOIN search_result r ON r.alpha_hash = a.alpha_hash
             WHERE a.superseded_by IS NULL
             GROUP BY a.alpha_hash, a.expression
             ORDER BY bool_or(coalesce(v.accepted, false)) DESC,

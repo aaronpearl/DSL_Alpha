@@ -57,8 +57,10 @@ def build_signals(
     if rows.empty:
         return signals
     before = pd.to_datetime(rows["judged_through"]) < first_judged
-    if not before.all():
-        names = sorted({str(name)[:12] for name in rows["alpha_hash"][~before]})
+    names = sorted(
+        {str(name)[:12] for name in set(rows["alpha_hash"]) - set(rows["alpha_hash"][before])}
+    )
+    if names:
         print(
             f"  leaving out {len(names)} accepted on days about to be judged, or on days "
             f"nobody recorded; run `python -m library validate` again: {', '.join(names)}"

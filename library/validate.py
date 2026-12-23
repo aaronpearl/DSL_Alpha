@@ -53,13 +53,32 @@ from .store import (
 PCA_SAMPLE = 80
 
 
-def candidates(conn: Connection, limit: int) -> pd.DataFrame:
+def candidates(conn: Connection, limit: int, first_admitted: pd.Timestamp) -> pd.DataFrame:
     """Live alphas, strongest first by the only evidence available before validation.
+
+    Only searches that ended before `first_admitted` count. An alpha that no such search
+    found was fitted on the days that would admit it, and is left out by name.
 
     `in_sample_ic` gives the direction, which has to come from data the search already saw.
     It is signed, so it is taken from the same run as the fitness: an average over runs
     that disagree about the sign is a direction nobody measured.
     """
+    late = conn.execute(
+        """
+        SELECT a.expression
+        FROM alpha a JOIN search_result r USING (alpha_hash) JOIN search_run s USING (run_id)
+        WHERE a.superseded_by IS NULL
+        GROUP BY a.alpha_hash, a.expression
+        HAVING min(s.train_end) >= %s
+        ORDER BY a.expression
+        """,
+        (first_admitted.date(),),
+    ).fetchall()
+    if late:
+        print(
+            f"leaving out {len(late)} found only by searches that read days from "
+            f"{first_admitted:%Y-%m-%d} on: " + "; ".join(row["expression"] for row in late)
+        )
     return pd.DataFrame(
         conn.execute(
             """
@@ -71,7 +90,8 @@ def candidates(conn: Connection, limit: int) -> pd.DataFrame:
                            ORDER BY r.fitness DESC NULLS LAST, r.run_id DESC
                        ) AS rank
                 FROM alpha a JOIN search_result r USING (alpha_hash)
-                WHERE a.superseded_by IS NULL
+                             JOIN search_run s USING (run_id)
+                WHERE a.superseded_by IS NULL AND s.train_end < %s
             )
             SELECT alpha_hash, expression, fitness, in_sample_ic
             FROM ranked
@@ -79,7 +99,7 @@ def candidates(conn: Connection, limit: int) -> pd.DataFrame:
             ORDER BY fitness DESC NULLS LAST, alpha_hash
             LIMIT %s
             """,
-            (limit,),
+            (first_admitted.date(), limit),
         ).fetchall()
     )
 
@@ -168,7 +188,7 @@ def validate_library(
     require_unexposed(conn, full.index)
     train, oos, _ = split_context(full, purge=horizon)
 
-    frame = candidates(conn, limit)
+    frame = candidates(conn, limit, oos.score_index[0])
     if frame.empty:
         return pd.DataFrame()
 
