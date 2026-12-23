@@ -116,12 +116,8 @@ def assess(monkeypatch, ctx, rows):
 def equal_weight_verdict(evidence):
     """The same test on the plain average, which has no model to be wrong (decision D5)."""
     books = evidence["net_returns"]
-    verdict = assess_strategy(
-        books["equal_weight"],
-        configuration_returns=books,
-        n_configurations=books.shape[1],
-        trial_sr_std=float((books.mean() / books.std()).std()),
-    )
+    # The last two signals are paid after the segment.
+    verdict = assess_strategy(books, "equal_weight", books.columns, books.index[:-2])
     print(f"equal weight: {verdict.summary()}")
     return verdict
 

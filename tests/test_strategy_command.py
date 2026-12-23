@@ -218,8 +218,8 @@ def test_signals_cover_every_scored_session(stubbed):
         assert scored.index.equals(validation.score_index)
 
 
-def test_a_broken_stored_expression_does_not_stop_the_run(stubbed, monkeypatch, capsys):
-    """One unparseable row must not cost the whole assessment."""
+def test_an_admitted_alpha_that_cannot_be_read_stops_the_run_by_name(stubbed, monkeypatch):
+    """Without it the pool and the number of comparisons would not be the declared ones."""
     rows = pd.DataFrame(
         {
             "alpha_hash": ["good1", "broken", "good2", "good3"],
@@ -229,10 +229,30 @@ def test_a_broken_stored_expression_does_not_stop_the_run(stubbed, monkeypatch, 
         }
     )
     monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(rows))
-    ctx = admission_of(make_context(seed=4, n_dates=800))
-    signals = signals_of(stubbed, ctx)
-    assert len(signals) == 3
-    assert "skipping" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="broken was admitted and cannot be evaluated: Parse"):
+        strategy.assess(stubbed, make_context(seed=4, n_dates=1400))
+
+
+def test_an_alpha_without_a_signal_on_judged_days_rejects(stubbed, monkeypatch, long_history):
+    """The backtest holds nothing on such a day and earns exactly zero, which looks like a
+    result. Both alphas have a signal on every admission day."""
+    judged = split_context(long_history, purge=5)[2].score_index
+    paid = judged[:-2]
+    build = strategy.build_signals
+
+    def damaged(*args):
+        signals = build(*args)
+        for name, lost in ((f"{2:012x}", judged), (f"{3:012x}", judged[:-302])):
+            signals[name] = signals[name].copy()
+            signals[name].loc[lost] = np.nan
+        return signals
+
+    monkeypatch.setattr(strategy, "build_signals", damaged)
+    verdict, _ = strategy.assess(stubbed, long_history, horizon=5)
+    assert verdict.rejected_by == "missing comparison"
+    assert verdict.notes == "; ".join(
+        f"single:{i:012x} covers {n} of {len(paid)} judged sessions" for i, n in ((2, 0), (3, 300))
+    )
 
 
 def test_the_signals_are_evaluated_not_fabricated(stubbed):

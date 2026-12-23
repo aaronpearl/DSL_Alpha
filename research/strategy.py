@@ -25,7 +25,7 @@ from typing import Any
 
 import pandas as pd
 
-from backtesting import BacktestResult, run_backtest
+from backtesting import EXECUTION_GAP, BacktestResult, run_backtest
 from backtesting.metrics import TRADING_DAYS
 from data.panels import UNIVERSE_PROVENANCE
 from dsl import Context, evaluate_alpha, parse
@@ -111,9 +111,10 @@ def build_signals(
             raise ValueError(f"{name} has no stored direction; validate it again")
         try:
             signal = evaluate_alpha(parse(str(row["expression"])), ctx)
-        except Exception as exc:  # noqa: BLE001 - one broken row must not stop the run
-            print(f"  skipping {name}: {type(exc).__name__}: {exc}")
-            continue
+        except Exception as exc:
+            raise ValueError(
+                f"{name} was admitted and cannot be evaluated: {type(exc).__name__}: {exc}"
+            ) from exc
         signals[name] = signal if row["orientation"] == 1.0 else -signal
     return signals
 
@@ -132,16 +133,21 @@ def trade_configurations(
         "equal_weight": equal / len(signals),
         **{f"single:{name}": signal for name, signal in signals.items()},
     }
-    return {
-        name: run_backtest(
-            panel.loc[forecast.index].where(forecast.notna()),
+    books: dict[str, BacktestResult] = {}
+    for name, panel in panels.items():
+        signal = panel.loc[forecast.index].where(forecast.notna())
+        book = run_backtest(
+            signal,
             ctx.panels["close"],
             ctx.panels["volume"],
             sectors=ctx.sectors,
             universe_provenance=UNIVERSE_PROVENANCE,
         )
-        for name, panel in panels.items()
-    }
+        # With no signal at all the book holds nothing and earns exactly zero. That is a
+        # missing day, not a result.
+        book.returns = book.returns.where(signal.notna().any(axis=1))
+        books[name] = book
+    return books
 
 
 def assess(
@@ -178,15 +184,14 @@ def assess(
     )
     books = trade_configurations(signals, forecast.loc[fits["first_prediction"].iloc[0] :], ctx)
     net_returns = pd.DataFrame({name: book.returns for name, book in books.items()})
-    # Per session, not annualised: the unit the deflated Sharpe is computed in.
-    spread = float((net_returns.mean() / net_returns.std()).std())
     verdict = assess_strategy(
-        net_returns=books["ensemble"].returns,
+        net_returns,
+        judged="ensemble",
+        declared=["ensemble", "equal_weight", *(f"single:{name}" for name in signals)],
+        # The last signals are paid after the segment.
+        sessions=judgement.score_index[: -(EXECUTION_GAP + 1)],
         gross_returns=books["ensemble"].gross_returns,
-        configuration_returns=net_returns,
-        n_configurations=len(books),
         thresholds=Tier2Thresholds(require_hlz=require_hlz),
-        trial_sr_std=spread,
     )
     evidence = {
         "n_alphas": len(signals),
@@ -241,7 +246,7 @@ def main() -> None:
         print(f"    {name:<22} {value:+.2f}")
     print("\n" + evidence["backtest"].report())
     print(f"\nTier 2: {verdict.summary()}")
-    print(f"  configurations charged: {evidence['n_configurations']}")
+    print(f"  {verdict.explain_hurdle()}")
     if not verdict.accepted and verdict.notes:
         print(f"  {verdict.notes}")
 
