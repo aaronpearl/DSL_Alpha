@@ -63,8 +63,8 @@ def build_signals(
     if names:
         print(
             f"  leaving out {len(names)} accepted on days about to be judged, or on days "
-            "nobody recorded; `python -m library validate` judges them again, except those "
-            f"that pruning marked: {', '.join(names)}"
+            f"nobody recorded: {', '.join(names)}. `python -m library validate` judges them "
+            "again, except any that pruning has marked"
         )
     for row in rows[before].itertuples():
         if len(signals) == limit:
