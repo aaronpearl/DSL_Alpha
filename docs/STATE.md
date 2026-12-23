@@ -19,7 +19,8 @@ and pushed, but not reviewed. Nothing is merged. No searches, no campaigns, no s
 - The reserved segment was looked at in the past. It can never support a final claim.
 
 **Next**
-0. Before #43 leaves draft: review EV-15, EV-16 and EV-17, run `check.sh full`, then run
+0. Before #43 leaves draft: settle the open finding in the evidence of EV-15 (noisy copies still
+   split into many ideas), review EV-15, EV-16 and EV-17, run `check.sh full`, then run
    `check.sh gate-a` once as a rehearsal. None of the three has been done on the last commit.
 1. The owner merges #38, #39, #40, #41, #42, #43, in that order, each with "Create a merge
    commit". Delete the merged branch each time, so that GitHub points the next one at `main`.
