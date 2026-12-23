@@ -6,6 +6,8 @@ timing contract at the portfolio layer — the same guarantee the DSL has, one l
 that only works before costs does not work.
 """
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -426,3 +428,5 @@ def test_the_backtest_reports_beta_and_concentration():
     assert result.concentration["effective_names"] > 0
     assert 0.0 <= result.turnover_cap_binding <= 1.0
     assert "beta" in result.report()
+    for beta, warned in ((0.10, False), (0.11, True), (-0.11, True)):
+        assert ("unhedged market exposure" in replace(result, beta=beta).report()) == warned
