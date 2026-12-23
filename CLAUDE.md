@@ -12,6 +12,7 @@ A well-measured "no" is a good result. A number nobody can reproduce is not a re
   section only, never the whole file.
 - `docs/CONFORMANCE.md` holds the rules a change may not break. Read it before touching
   scores, labels, splits, orders or stored evidence.
+- Before proposing a new method, tool or design, read docs/DECISIONS.md. Do not retry a rejected idea without new evidence.
 - If two documents disagree, or a document disagrees with the code, stop and say so.
 
 ## Rules

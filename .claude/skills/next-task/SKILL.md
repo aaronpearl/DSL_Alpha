@@ -19,6 +19,8 @@ Task requested: $ARGUMENTS (if empty, take the first task whose `needs` are all 
 6. **Measure.** Record one before/after number in `evidence`, not only "tests pass".
 7. **Check** with `bash scripts/check.sh full`. Report anything skipped.
 8. **Review** with the `evidence-reviewer` subagent. Fix real findings, answer the others.
+   If the task tried something that failed, add one entry to "Tried and rejected" in
+   `docs/DECISIONS.md`: at most three lines, with the number.
 9. **Close.** Set `status` to `"done"`, update `docs/STATE.md` only if a decision, blocker
    or next step changed, commit named paths, push the branch, open a PR. Do not merge.
 10. **Stop.** Tell the owner in plain words what changed, what was measured, what was not
