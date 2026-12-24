@@ -22,6 +22,7 @@ import pandas as pd
 import pytest
 from conftest import make_context
 
+from backtesting import engine
 from backtesting.engine import PortfolioConfig, target_weights
 from backtesting.risk import (
     capacity_cap,
@@ -253,6 +254,29 @@ def test_it_agrees_after_every_pass(book, passes):
     got = project_constraints(weights, sectors, 1.0, 0.02, passes)
     want = reference(weights, sectors, 1.0, 0.02, passes)
     np.testing.assert_allclose(got.to_numpy(), want.to_numpy(), rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_a_backtest_projects_in_float64(book, monkeypatch, dtype):
+    """The match to 1e-12 is a promise about float64 (D17), so that is all a backtest may pass.
+
+    Both commands that trade a book scale by volatility first, and that is float64.
+    """
+    ctx, signal, close = book
+    real, passed = engine.project_constraints, []
+
+    def watched(weights, sectors, gross, cap):
+        got = real(weights, sectors, gross, cap)
+        want = reference(weights, sectors, gross, cap)
+        np.testing.assert_allclose(got.to_numpy(), want.to_numpy(), rtol=0, atol=1e-12)
+        passed.extend(set(weights.dtypes.astype(str)))
+        return got
+
+    monkeypatch.setattr(engine, "project_constraints", watched)
+    # Research loads every panel but the close as float32.
+    volume = ctx.panels["volume"].astype(dtype)
+    engine.run_backtest(signal.astype(dtype), close, volume, sectors=ctx.sectors)
+    assert set(passed) == {"float64"} and len(passed) == 3, "one after each step that moves weights"
 
 
 def test_a_cap_that_is_not_a_number_is_refused(book):
