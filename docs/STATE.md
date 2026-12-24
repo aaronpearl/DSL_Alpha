@@ -4,8 +4,8 @@ Overwrite this file. Never append to it. Change it only when a decision, a block
 next step changes.
 
 **Phase** - 1. EV-01 to EV-18 are done and reviewed. A rehearsal of the gate command passed on
-`3220a2a`, full check included; only records changed after it. It is not GATE-A, which has not
-been run. The owner controls the merges and GATE-A.
+`3220a2a`, the code of #43, full check included. It does not cover this branch. It is not GATE-A,
+which has not been run. The owner controls the merges and GATE-A.
 
 **Phase 2 is a draft** - DA-01, DA-03, DA-02, EX-01 and EX-02, on `task/phase-2-draft` (#44), with
 made-up prices only. None is accepted, and #44 waits for GATE-A. Two slow tests fail there, so the
@@ -31,7 +31,7 @@ to be refused. The owner decides (EX-02 in `tasks.json`).
    #37 is contained in #38.
 2. The owner says "start GATE-A". It has not been run. That session runs
    `bash scripts/check.sh gate-a`, adds its own file to `results/` and runs `scripts/results.py`.
-3. Until then an agent may only do CL-03.
+3. Until then an agent may only do CL-03. The drafting of Phase 2 has ended.
 
 **Blocked** - accepting Phase 2 until GATE-A passes. Everything in Phase 4 until gates A and B pass.
 
@@ -39,7 +39,7 @@ to be refused. The owner decides (EX-02 in `tasks.json`).
 `python -m library migrate --check`, which only reads. The migration itself, and
 `python -m data.publish`, which cuts the files that research may open, come after GATE-B.
 
-**Waiting on the owner** - the merges, GATE-A and the two tests of EX-02. Tasks marked `"owner": true` are the owner's
+**Waiting on the owner** - the merges, GATE-A and the four questions in #44. Tasks marked `"owner": true` are the owner's
 to start.
 
 **Known problems, not fixed** - noted in the evidence of DA-01, ST-01, ST-02 and CL-01.
