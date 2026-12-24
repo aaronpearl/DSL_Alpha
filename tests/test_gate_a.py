@@ -42,6 +42,21 @@ def test_a_line_whose_test_was_deleted_fails(tmp_path):
     assert list(lines.values())[0] == "FAIL (missing)"
 
 
+def test_a_case_taken_out_of_a_test_is_missing(tmp_path):
+    dropped = "tests/evidence/test_false_alarms.py::test_false_alarms_are_near_five_percent[0.98]"
+    left = [node for node in NODES if node != dropped]
+    wrong, lines = gate_a.judge(left, gate_a.outcomes([report(tmp_path / "a.xml", left)]))
+    assert wrong == {dropped: "missing"}
+    assert lines["false alarms between 2% and 9%"] == "FAIL (missing)"
+
+
+def test_a_module_that_skipped_itself_is_not_passed_over(tmp_path):
+    """Pytest never collects its tests, so only the report knows about it."""
+    skipped = report(tmp_path / "b.xml", ["tests/test_new.py::x"], inside="<skipped/>")
+    found = gate_a.outcomes([report(tmp_path / "a.xml", NODES), skipped])
+    assert gate_a.judge(NODES, found)[0] == {"tests.test_new::x": "skipped"}
+
+
 def test_the_noise_line_requires_both_models(tmp_path):
     prefix = gate_a.STRATEGY + "test_twenty_noise_alphas_are_rejected"
     missing = prefix + "[0-ridge]"

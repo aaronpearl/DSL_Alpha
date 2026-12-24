@@ -33,6 +33,11 @@ STRATEGY = "tests/evidence/test_final_strategy.py::"
 CHAIN = "tests/evidence/test_evidence_chain.py::"
 
 
+def cases(test: str, *names: object) -> list[str]:
+    """Named one by one, so that a case taken out of the test is missing here."""
+    return [f"{test}[{name}]" for name in names]
+
+
 def strategy_cases(test: str, seeds: Iterable[int]) -> list[str]:
     """Both models must run on every prescribed strategy seed."""
     return [f"{STRATEGY}{test}[{seed}-{model}]" for seed in seeds for model in ("trees", "ridge")]
@@ -42,19 +47,25 @@ def strategy_cases(test: str, seeds: Iterable[int]) -> list[str]:
 CHECKLIST = {
     "noise pools: none accepted, ridge and trees": [
         *strategy_cases("test_twenty_noise_alphas_are_rejected", range(9)),
-        CHAIN + "test_noise_pool_shows_no_edge",
+        *cases(CHAIN + "test_noise_pool_shows_no_edge", *(f"SmallRidge-{i}" for i in range(5))),
+        *cases(CHAIN + "test_noise_pool_shows_no_edge", *(f"gbt-{i}" for i in range(1, 5))),
     ],
     "the best 20 of 800 noise signals: none accepted, ridge and trees": [
         *strategy_cases("test_the_luckiest_of_many_noise_alphas_are_rejected", range(6)),
     ],
     "a planted edge: accepted, ridge and trees": [
         *strategy_cases("test_a_planted_edge_is_accepted", (100, 101)),
-        CHAIN + "test_planted_edge_is_found",
-        CHAIN + "test_the_forecast_is_no_worse_than_the_best_signal_in_it",
+        *cases(CHAIN + "test_planted_edge_is_found", "SmallRidge", "gbt"),
+        *cases(
+            CHAIN + "test_the_forecast_is_no_worse_than_the_best_signal_in_it", "SmallRidge", "gbt"
+        ),
     ],
     "a pure factor clone is explained": [CHAIN + "test_factor_clone_is_fully_explained"],
     "false alarms between 2% and 9%": [
-        "tests/evidence/test_false_alarms.py::test_false_alarms_are_near_five_percent",
+        *cases(
+            "tests/evidence/test_false_alarms.py::test_false_alarms_are_near_five_percent",
+            *(0.0, 0.5, 0.9, 0.98, 0.998),
+        ),
     ],
     "a forecast for the latest session, and the past stays": [
         CHAIN + "test_latest_date_has_a_forecast_and_labels_were_known",
@@ -75,6 +86,7 @@ CHECKLIST = {
     "copies are one idea (EV-15)": [
         "tests/evidence/test_ideas_not_copies.py::",
         "tests/evidence/test_admission.py::test_copies_of_a_real_signal_do_not_help_worthless_ones_in",
+        "tests/evidence/test_admission.py::test_noisy_copies_of_a_real_signal_do_not_help_worthless_ones_in",
         "tests/evidence/test_admission.py::test_at_most_a_tenth_of_the_signals_let_in_are_worthless",
         "tests/evidence/test_admission.py::test_copies_of_a_known_factor_do_not_let_worthless_signals_in",
     ],
@@ -104,6 +116,9 @@ def judge(collected: Iterable[str], found: dict[str, str]) -> tuple[dict[str, st
     """(every test that did not pass, the state of every line of the checklist)."""
     results = {node: found.get(as_reported(node), "missing") for node in collected}
     wrong = {node: result for node, result in results.items() if result != "passed"}
+    # A module that skips itself is reported and never collected.
+    known = {as_reported(node) for node in results}
+    wrong |= {n: result for n, result in found.items() if result != "passed" and n not in known}
     lines: dict[str, str] = {}
     for line, wanted in CHECKLIST.items():
         bad = []
