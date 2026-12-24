@@ -338,7 +338,7 @@ def test_which_formulas_are_copies_is_asked_of_the_search_days_only(conn, judge,
 
 
 RIVALS = ["cs_rank(open)", "cs_rank(volume)", "cs_rank(close)", "cs_rank(ts_returns(close, 10))"]
-THIRD = "cs_rank(high)"
+THIRD, FOURTH = "cs_rank(high)", "cs_rank(low)"
 
 
 @pytest.fixture
@@ -347,7 +347,7 @@ def judge_rivals(conn, monkeypatch):
 
     The first two are sure to be real. The third passes only if both of them are finds.
     """
-    p_values = dict(zip([*RIVALS, THIRD], [1e-6, 1e-6, 0.07, 0.9, 1e-6], strict=True))
+    p_values = dict(zip([*RIVALS, THIRD, FOURTH], [1e-6, 1e-6, 0.07, 0.9, 1e-6, 1e-6], strict=True))
 
     def measure(expr, *args, **kwargs):
         verdict = certain(expr, *args, **kwargs)
@@ -505,6 +505,50 @@ def test_a_copy_of_the_judged_idea_does_not_take_back_a_find_of_another(conn, ju
         judge_rivals(*panels, [RIVALS[0]], limit=1)
         judge_rivals(*panels, [THIRD], limit=1, best=0.1)
         assert tries(conn) == [1e-6, 1e-6]
+
+
+@pytest.mark.parametrize("offered", [True, False], ids=["outside-the-limit", "not-offered"])
+def test_a_leader_nobody_judged_does_not_make_two_finds_of_one_signal(conn, judge_rivals, offered):
+    """Both finds show the signal of a stored leader. Only one of them can be compared with it."""
+    ctx = make_context(seed=5, n_dates=900)
+    x = np.random.default_rng(5).normal(size=ctx.sectors.shape)
+    ctx.panels["high"][:] = 100 + x
+    panels = ctx, only(ctx, slice(0, 16), x), only(ctx, slice(32, 48), x)
+    assert judge_rivals(*panels, [RIVALS[1]], best=0.5).accepted.all()
+    if not offered:
+        found_by_later_searches(conn, ctx)
+    assert judge_rivals(*panels, [THIRD], limit=1, best=0.7).accepted.all()
+    report = judge_rivals(*panels, [RIVALS[2], RIVALS[0]], limit=1, best=0.95)
+    assert tries(conn) == [1e-6, 0.07, 1.0] and not report.accepted[RIVALS[2]]
+
+
+def test_a_find_that_leads_others_and_is_a_miss_does_not_make_two_of_them(conn, judge_rivals):
+    """The newest find restates a stored idea and leads one of two finds that say the same."""
+    ctx = make_context(seed=5, n_dates=900)
+    x, other = np.random.default_rng(5).normal(size=(2, *ctx.sectors.shape))
+    other[:, :16] = x[:, :16]
+    ctx.panels["high"][:] = 100 + other
+    ctx.panels["low"][:] = 100 + only(ctx, slice(0, 16), x)
+    panels = ctx, x, only(ctx, slice(32, 48), other)
+    for formula in (RIVALS[0], RIVALS[1], THIRD, FOURTH):
+        assert judge_rivals(*panels, [formula], limit=1).accepted.all()
+        found_by_later_searches(conn, ctx)
+    judge_rivals(*panels, [RIVALS[2], RIVALS[0]], limit=1)
+    assert tries(conn) == [1e-6, 1e-6, 0.07, 1.0, 1.0]
+
+
+@pytest.mark.parametrize("order", [(THIRD, RIVALS[1]), (RIVALS[1], THIRD)], ids=["full", "thin"])
+def test_a_find_that_cannot_be_compared_does_not_hide_another_wording(conn, judge_rivals, order):
+    """One idea was found in two wordings. The full one was compared with the judged idea."""
+    ctx = make_context(seed=5, n_dates=900)
+    x, y = np.random.default_rng(5).normal(size=(2, *ctx.sectors.shape))
+    ctx.panels["high"][:] = 100 + y
+    panels = ctx, only(ctx, slice(0, 16), x), only(ctx, slice(16, 32), y)
+    for formula in order:
+        assert judge_rivals(*panels, [formula], limit=1).accepted.all()
+        found_by_later_searches(conn, ctx)
+    judge_rivals(*panels, [RIVALS[0]], limit=1)
+    assert tries(conn) == [1e-6, 1e-6, 1.0]
 
 
 def test_a_signal_without_values_on_the_search_days_stops_no_other(conn, judge_rivals):

@@ -178,14 +178,19 @@ def place_finds(
             left -= joined
 
 
-def not_comparable(rows: Iterable[Any], ideas: list[Idea], searched: Context) -> Iterator[Any]:
-    """Which of these finds, strongest first, may be one of `ideas` or one of the finds before it.
+def in_doubt(
+    finds: Iterable[tuple[Any, list[Idea]]], judged: list[Idea], searched: Context
+) -> Any | None:
+    """The first of these finds, strongest first, that may state an idea that counts already.
 
-    Only what counts is asked: a copy, or a find that is left out here, decides about no other.
+    A find comes with the leaders it stands under, because D16 tells ideas apart by them. If it
+    or one of them cannot be compared with what counts, nobody can say that they are two ideas.
+    Copies that do not count themselves are not asked.
     """
-    counting = [idea for idea in ideas if idea.signal is not None and not idea.not_compared]
-    for find, _ in _signals(rows, searched):
-        if _compare([find], [find, *counting])[1].any():
-            yield find.row
-        else:
-            counting.append(find)
+    counting = [idea for idea in judged if idea.signal is not None and not idea.not_compared]
+    for row, leaders in finds:
+        say = [next(_signals([row], searched))[0], *leaders]
+        if _compare(say, counting)[1].any():
+            return row
+        counting += say
+    return None

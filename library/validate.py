@@ -47,7 +47,7 @@ from validation.pipeline import Thresholds, Verdict, build_library, shared_bar
 from validation.redundancy import PCAReport, effective_trials, pca_report
 from validation.significance import FALSE_DISCOVERY_RATE
 
-from .ideas import Idea, admission_ideas, not_comparable, place_finds
+from .ideas import Idea, admission_ideas, in_doubt, place_finds
 from .progress import Progress, _duration
 from .store import (
     CANNOT_BE_COMPARED,
@@ -143,14 +143,15 @@ def one_find_per_idea(
     so it stays in the count. The first `n_judged` of `ideas` get their answer now, so nothing
     earlier counts as a find of them; any other idea keeps one.
 
-    A find that this study may not offer is in none of `ideas`, and is placed by what it says.
-    Last, one that cannot be compared with a judged idea or a stronger find is a miss, whoever
-    offers it: it may be the same idea.
+    A find that cannot be compared with what counts is a miss too, because it may be the same
+    idea. It hides no other wording: the rest are sorted again without it.
     Returns each of those that a judged idea answers for.
     """
-    members = [(i, row) for i, idea in enumerate(ideas) for row in [idea.row, *idea.copies]]
-    idea_of = {str(row.alpha_hash): i for i, row in members}
-    fitness = {str(row.alpha_hash): float(row.fitness) for _, row in members}
+    fitness = {
+        str(row.alpha_hash): float(row.fitness)
+        for idea in ideas
+        for row in [idea.row, *idea.copies]
+    }
     low = [trial for trial in others if trial["p"] <= FALSE_DISCOVERY_RATE]
     text = {
         row["alpha_hash"]: row["expression"]
@@ -163,20 +164,50 @@ def one_find_per_idea(
         SimpleNamespace(alpha_hash=trial["alpha"], expression=text[trial["alpha"]], trial=trial)
         for trial in low
     ]
+    left = finds
+    while True:
+        kept, answered = _one_each(left, ideas, n_judged, searched)
+        # Of a formula that this study may not offer it may not know the score.
+        kept.sort(key=lambda find: -fitness.get(str(find[0].alpha_hash), -np.inf))
+        doubtful = in_doubt(kept, ideas[:n_judged], searched)
+        if doubtful is None:
+            break
+        left = [find for find in left if find is not doubtful]
+    for find in finds:
+        if not any(find is one for one, _ in kept):
+            find.trial["p"] = 1.0
+    return answered
+
+
+def _one_each(
+    finds: list[Any], ideas: list[Idea], n_judged: int, searched: Context
+) -> tuple[list[tuple[Any, list[Idea]]], dict[str, str]]:
+    """(one find for each idea that has no answer now, and its leaders; what is answered now).
+
+    A find that this study may not offer is in none of `ideas`, and is placed by what it says.
+    """
+    idea_of = {
+        str(member.alpha_hash): i
+        for i, idea in enumerate(ideas)
+        for member in [idea.row, *idea.copies]
+    }
     counted = set(range(n_judged))
+    leaders: dict[int, list[Idea]] = {id(find): [] for find in finds}
+    misses: set[int] = set()
     rows = []
     for find in finds:
         i = idea_of.get(str(find.alpha_hash))
         if i is None:
             rows.append(find)
         elif i in counted or ideas[i].signal is None:
-            find.trial["p"] = 1.0
+            misses.add(id(find))
         else:
             counted.add(i)
+            leaders[id(find)].append(ideas[i])
     answered: dict[str, str] = {}
     for i, found in place_finds(rows, ideas, searched):
-        for find in found if i in counted else found[1:]:
-            find.trial["p"] = 1.0
+        misses |= {id(find) for find in (found if i in counted else found[1:])}
+        leaders[id(found[0])].append(ideas[i])
         counted.add(i)
         if i < n_judged:
             leader = str(ideas[i].row.alpha_hash)
@@ -185,16 +216,12 @@ def one_find_per_idea(
     # neither an answer nor a stored formula that nobody judged may split a find in two.
     unanswered = [find for find in rows if str(find.alpha_hash) not in answered]
     for group in [*admission_ideas(rows, searched), *admission_ideas(unanswered, searched)]:
-        kept = [f for f in [group.row, *group.copies] if f.trial["p"] <= FALSE_DISCOVERY_RATE]
+        kept = [find for find in [group.row, *group.copies] if id(find) not in misses]
         # Of an unreadable formula nobody can say any more which idea it was.
-        for find in kept if group.signal is None else kept[1:]:
-            find.trial["p"] = 1.0
-    # Strongest first; of a formula that this study may not offer it may not know the score.
-    still = [find for find in finds if find.trial["p"] <= FALSE_DISCOVERY_RATE]
-    still.sort(key=lambda find: -fitness.get(str(find.alpha_hash), -np.inf))
-    for find in not_comparable(still, ideas[:n_judged], searched):
-        find.trial["p"] = 1.0
-    return answered
+        misses |= {id(find) for find in (kept if group.signal is None else kept[1:])}
+        for find in kept[:1]:
+            leaders[id(find)].append(group)
+    return [(find, leaders[id(find)]) for find in finds if id(find) not in misses], answered
 
 
 def total_trials(conn: Connection) -> int:
