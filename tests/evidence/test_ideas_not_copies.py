@@ -10,8 +10,10 @@ import pytest
 from conftest import make_context
 
 from library.store import recorded_verdicts
+from library.validate import validate_library
 from research.strategy import build_signals
 from search import split_context
+from tests.evidence.test_admission import FIELDS, world
 from tests.test_library import TWENTY, _record_run, judge_top  # noqa: F401
 
 STUDY = make_context(seed=0, n_dates=900)
@@ -66,6 +68,25 @@ def test_the_copy_that_was_best_in_training_speaks_for_the_idea(conn, judge):
     assert COPIES[0] in report.index and LEADER not in report.index
 
 
+@pytest.mark.parametrize("limit", [5, 2])
+def test_noisy_restatements_count_once_even_when_the_original_ranks_last(conn, limit):
+    """Each version resembles the original more than it resembles the other versions."""
+    ctx, factors = world(seed=73708, real=1)
+    copies = [f"cs_rank(add({FIELDS[0]}, mul(ts_delay({name}, 240), 0.6)))" for name in FIELDS[1:4]]
+    original, unrelated = (f"cs_rank({name})" for name in (FIELDS[0], FIELDS[4]))
+    formulas = [*copies, original, unrelated]
+    _record_run(conn, ctx, [(text, 0.9 - i / 10) for i, text in enumerate(formulas)], trials=5)
+
+    report = validate_library(
+        conn, ctx, ctx.index[-1], factors, limit=limit, show_progress=False
+    ).set_index("expression")
+    assert report.formulas.to_dict() == {copies[0]: 4, unrelated: 1}
+    assert len(tries(conn)) == 2
+    verdicts = newest(conn)
+    for text in [*copies[1:], original]:
+        assert verdicts[text]["rejected_by"] == "restates a stronger formula"
+
+
 def test_the_limit_counts_ideas(conn, judge):
     _record_run(conn, STUDY, [(text, 0.8) for text in COPIES], trials=9)
     report = judge(limit=3)
@@ -95,13 +116,13 @@ def test_one_formula_at_two_horizons_is_one_find(conn, judge):
 def test_which_formulas_are_copies_is_asked_of_the_search_days_only(conn, judge, monkeypatch):
     import library.validate as validate
 
-    real, seen = validate.different_ideas, []
+    real, seen = validate.admission_ideas, []
 
     def watched(rows, searched, *known):
         seen.append(searched.index[-1])
         return real(rows, searched, *known)
 
-    monkeypatch.setattr(validate, "different_ideas", watched)
+    monkeypatch.setattr(validate, "admission_ideas", watched)
     judge(limit=20)
     admission = split_context(STUDY, purge=5)[1]
     assert seen and max(seen) < admission.score_index[0]

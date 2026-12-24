@@ -26,7 +26,9 @@ the stronger ones before it.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 from dataclasses import asdict
+from itertools import islice
 from time import perf_counter
 from types import SimpleNamespace
 from typing import Any, cast
@@ -45,7 +47,7 @@ from validation.pipeline import Thresholds, Verdict, build_library, shared_bar
 from validation.redundancy import PCAReport, effective_trials, pca_report
 from validation.significance import FALSE_DISCOVERY_RATE
 
-from .ideas import Idea, different_ideas
+from .ideas import Idea, admission_ideas
 from .progress import Progress, _duration
 from .store import (
     CANNOT_BE_READ,
@@ -102,18 +104,24 @@ def pick_ideas(rows: pd.DataFrame, searched: Context, limit: int, show: bool) ->
     Which formulas are copies is asked of the search days, before anything is measured on the
     days that admit.
     """
-    ideas: list[Idea] = []
-    bar = Progress(min(limit, len(rows)), label="ideas") if show else None
-    for idea, _ in different_ideas(rows.itertuples(), searched):
-        ideas.append(idea)
-        if bar:
-            bar.update(len(ideas))
-        if len(ideas) == limit:
-            break
+    bar = Progress(len(rows), label="comparing formulas") if show else None
+
+    def ranked() -> Iterator[Any]:
+        for i, row in enumerate(rows.itertuples(), start=1):
+            yield row
+            if bar:
+                bar.update(i)
+
+    ideas = list(islice(admission_ideas(ranked(), searched), limit))
     if bar:
         bar.close()
     n = sum(1 + len(idea.copies) for idea in ideas)
-    print(f"the first {n} stored formulas are {len(ideas)} different ideas; one of each is judged")
+    if n == len(rows):
+        print(
+            f"the first {n} stored formulas are {len(ideas)} different ideas; one of each is judged"
+        )
+    else:
+        print(f"judging the strongest {len(ideas)} ideas, stated by {n} of {len(rows)} formulas")
     return ideas
 
 
@@ -139,7 +147,7 @@ def one_find_per_idea(
         for trial in finds
     ]
     before = [len(idea.copies) for idea in ideas]
-    unrelated = [idea for idea, _ in different_ideas(rows, searched, ideas)]
+    unrelated = list(admission_ideas(rows, searched, ideas))
     for idea in unrelated:
         if idea.signal is None:  # nobody can say any more which idea it was
             idea.row.trial["p"] = 1.0

@@ -23,7 +23,7 @@ from dsl.context import ContextError
 from dsl.evaluate import EvaluationError
 from dsl.parser import ParseError
 
-#: At or above this absolute rank correlation, two formulas are the same idea.
+#: Minimum absolute rank correlation for a direct match on the search days.
 SAME_IDEA = 0.8
 #: Sessions compared, spread evenly over the search days. An average over this many days
 #: agrees with one over all of them to about two decimals, at a tenth of the memory.
@@ -48,18 +48,9 @@ class Idea:
         return abs(alpha_correlation(signal, self.signal)) >= SAME_IDEA
 
 
-def different_ideas(
-    rows: Iterable[Any], searched: Context, known: Iterable[Idea] = ()
-) -> Iterator[tuple[Idea, pd.DataFrame | None]]:
-    """Each different idea among `rows`, with its whole signal over the search days.
-
-    `rows` come strongest first, so an idea is represented by the first of its family. They
-    are read one at a time: a caller that has enough can stop. The copies of an idea are
-    complete only once the last row has been read. A row that restates one of `known` becomes
-    a copy of that one.
-    """
+def _signals(rows: Iterable[Any], searched: Context) -> Iterator[tuple[Idea, pd.DataFrame | None]]:
+    """Keep just the sampled days for comparisons, and offer the full panel to searches."""
     step = max(1, len(searched.index) // COMPARED_SESSIONS)
-    found = list(known)
     for row in rows:
         try:
             signal = evaluate_alpha(parse(str(row.expression)), searched)
@@ -68,9 +59,74 @@ def different_ideas(
             yield Idea(row, None), None
             continue
         compared = signal.iloc[::step].copy()  # a view would keep the whole signal in memory
-        same = next((idea for idea in found if idea.restated_by(compared)), None)
+        yield Idea(row, compared), signal
+
+
+def different_ideas(
+    rows: Iterable[Any], searched: Context
+) -> Iterator[tuple[Idea, pd.DataFrame | None]]:
+    """Stream search seeds and fingerprints, skipping direct matches to stronger choices."""
+    found: list[Idea] = []
+    for idea, signal in _signals(rows, searched):
+        if idea.signal is not None:
+            same = next((other for other in found if other.restated_by(idea.signal)), None)
+            if same is not None:
+                same.copies.append(idea.row)
+                continue
+            found.append(idea)
+        yield idea, signal
+
+
+def _family(first: int, remaining: set[int], matches: list[set[int]]) -> set[int]:
+    """Apply D16 to the strongest remaining formula and its connected component."""
+    direct = matches[first] & remaining
+    component = direct.copy()
+    pending = list(direct - {first})
+    while pending:
+        new = (matches[pending.pop()] & remaining) - component
+        component.update(new)
+        pending.extend(new)
+
+    # With three formulas a single blend can link two different predictors. Keep only
+    # the leader's direct matches in that case, and for chains without a common match.
+    if len(component) >= 4 and any(component <= matches[i] for i in component):
+        return component
+    return direct
+
+
+def admission_ideas(
+    rows: Iterable[Any], searched: Context, known: Iterable[Idea] = ()
+) -> Iterator[Idea]:
+    """Group before limiting: even the weakest formula can match every member of a family.
+
+    Earlier finds cannot regroup the candidates being judged now. Match them to the
+    existing families first, then apply the same rule among the remaining finds.
+    """
+    fixed = list(known)
+    members = {r.alpha_hash: idea for idea in fixed for r in [idea.row, *idea.copies]}
+    candidates: list[Idea] = []
+    matches: list[set[int]] = []
+    for idea, _ in _signals(rows, searched):
+        signal = idea.signal
+        same = members.get(idea.row.alpha_hash) if fixed else None
+        if same is None and signal is not None:
+            same = next((other for other in fixed if other.restated_by(signal)), None)
         if same is not None:
-            same.copies.append(row)
+            same.copies.append(idea.row)
             continue
-        found.append(Idea(row, compared))
-        yield found[-1], signal
+        i = len(candidates)
+        matches.append({i})
+        if signal is not None:
+            for j, other in enumerate(candidates):
+                if other.restated_by(signal):
+                    matches[i].add(j)
+                    matches[j].add(i)
+        candidates.append(idea)
+
+    remaining = set(range(len(candidates)))
+    for i, leader in enumerate(candidates):
+        if i in remaining:
+            family = _family(i, remaining, matches)
+            leader.copies.extend(candidates[j].row for j in sorted(family) if j != i)
+            remaining.difference_update(family)
+            yield leader

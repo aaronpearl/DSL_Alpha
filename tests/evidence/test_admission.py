@@ -232,6 +232,24 @@ def build(make, seed, formulas=SIGNALS, **details):
     return let_in, pool.verdicts
 
 
+@pytest.mark.parametrize("single_bridge", [True, False], ids=["one-blend", "chain"])
+def test_weaker_blends_do_not_join_two_distinct_predictors(single_bridge):
+    """One common blend in a trio, or a chain without a common match, must keep both leaders."""
+    x, y = FIELDS[:2]
+
+    def blend(a, b, weight):
+        return parse(f"cs_rank(add({a}, mul({b}, {weight})))")
+
+    if single_bridge:
+        leaders = [blend(x, y, 0.3), blend(y, x, 0.3)]
+        blends = [blend(x, y, 1.0)]
+    else:
+        leaders = SIGNALS[:2]
+        blends = [blend(x, y, 0.58), blend(y, x, 0.58)]
+    _, verdicts = build(world, 73700, [*leaders, *blends], real=2)
+    assert [v.expression for v in verdicts] == [canonical(f) for f in leaders]
+
+
 @pytest.mark.slow
 def test_copies_of_a_real_signal_do_not_help_worthless_ones_in(monkeypatch):
     """One real signal and 40 worthless ones, without and with 40 copies of the real one."""
