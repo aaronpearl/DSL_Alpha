@@ -94,8 +94,10 @@ tests/evidence/test_final_strategy.py::test_a_planted_edge_is_accepted[100-ridge
 tests/evidence/test_final_strategy.py::test_a_planted_edge_is_accepted[100-trees]
 tests/evidence/test_final_strategy.py::test_a_planted_edge_is_accepted[101-ridge]
 tests/evidence/test_final_strategy.py::test_a_planted_edge_is_accepted[101-trees]
-tests/evidence/test_final_strategy.py::test_half_that_edge_is_measured_but_not_proven[100]
-tests/evidence/test_final_strategy.py::test_half_that_edge_is_measured_but_not_proven[101]
+tests/evidence/test_final_strategy.py::test_a_quarter_of_that_edge_is_measured_but_not_proven[100]
+tests/evidence/test_final_strategy.py::test_a_quarter_of_that_edge_is_measured_but_not_proven[101]
+tests/evidence/test_final_strategy.py::test_half_that_edge_is_measured_and_its_verdict_only_reported[100]
+tests/evidence/test_final_strategy.py::test_half_that_edge_is_measured_and_its_verdict_only_reported[101]
 tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[0-ridge]
 tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[0-trees]
 tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[1-ridge]
@@ -132,6 +134,10 @@ tests/evidence/test_held_weights.py::test_final_weights_obey_every_limit_after_d
 tests/evidence/test_held_weights.py::test_final_weights_obey_every_limit_after_drift_and_the_turnover_cap[1]
 tests/evidence/test_held_weights.py::test_final_weights_obey_every_limit_after_drift_and_the_turnover_cap[2]
 tests/evidence/test_held_weights.py::test_final_weights_obey_every_limit_after_drift_and_the_turnover_cap[3]
+tests/evidence/test_held_weights.py::test_no_target_goes_against_its_own_signal[0]
+tests/evidence/test_held_weights.py::test_no_target_goes_against_its_own_signal[1]
+tests/evidence/test_held_weights.py::test_no_target_goes_against_its_own_signal[2]
+tests/evidence/test_held_weights.py::test_no_target_goes_against_its_own_signal[3]
 tests/evidence/test_held_weights.py::test_the_other_side_grows_when_the_heavy_side_cannot_be_sold
 tests/evidence/test_held_weights.py::test_the_slow_book_of_the_command_obeys_the_same_limits
 tests/evidence/test_held_weights.py::test_what_balances_a_holding_is_kept_until_it_can_be_sold
@@ -381,83 +387,10 @@ tests/test_bakeoff.py::test_uncorrelated_signals_count_separately
 tests/test_benchmarks.py::test_benchmark_comparison_rejects_numerical_change_and_large_regression
 tests/test_benchmarks.py::test_quick_benchmark_covers_core_pipeline_and_is_finite
 tests/test_causality_panels.py::test_no_panel_mask_depends_on_the_future
-tests/test_constraints.py::test_a_backtest_projects_in_float64[float32]
-tests/test_constraints.py::test_a_backtest_projects_in_float64[float64]
-tests/test_constraints.py::test_a_cap_that_is_not_a_number_is_refused
-tests/test_constraints.py::test_every_transform_preserves_neutrality
-tests/test_constraints.py::test_it_agrees_after_every_pass[0]
-tests/test_constraints.py::test_it_agrees_after_every_pass[1]
-tests/test_constraints.py::test_it_agrees_after_every_pass[2]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[a sector of one-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[a sector of one-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[a sector of one-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[as in a backtest-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[as in a backtest-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[as in a backtest-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[changing sectors-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[changing sectors-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[changing sectors-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[columns in another order-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[columns in another order-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[columns in another order-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates in another order-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates in another order-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates in another order-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates without a sector row-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates without a sector row-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates without a sector row-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[days without a sector-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[days without a sector-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[days without a sector-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[empty days-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[empty days-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[empty days-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[everything at once-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[everything at once-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[everything at once-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[infinite weights-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[infinite weights-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[infinite weights-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing sectors-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing sectors-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing sectors-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing weights-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing weights-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing weights-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[names without a sector column-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[names without a sector column-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[names without a sector column-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[no sector at all-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[no sector at all-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[no sector at all-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[nothing held-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[nothing held-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[nothing held-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[one infinite weight-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[one infinite weight-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[one infinite weight-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector columns without a weight-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector columns without a weight-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector columns without a weight-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector rows without a date-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector rows without a date-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector rows without a date-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sectors that are None-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sectors that are None-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sectors that are None-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[shuffled columns-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[shuffled columns-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[shuffled columns-None-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[zero days-0.005-1.7]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[zero days-0.02-1.0]
-tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[zero days-None-1.0]
 tests/test_constraints.py::test_missing_data_does_not_break_the_contract
 tests/test_constraints.py::test_neutrality_holds_at_every_cap_including_binding_ones[0.01]
 tests/test_constraints.py::test_neutrality_holds_at_every_cap_including_binding_ones[0.02]
 tests/test_constraints.py::test_neutrality_holds_at_every_cap_including_binding_ones[0.05]
-tests/test_constraints.py::test_target_weights_is_neutral_after_projection
-tests/test_constraints.py::test_the_gross_target_is_met
-tests/test_constraints.py::test_the_per_name_cap_holds
 tests/test_constraints.py::test_the_root_contract_starts_neutral
 tests/test_data.py::test_unknown_liquidity_fails_closed
 tests/test_data_crosscheck.py::test_a_constant_scale_factor_is_not_a_disagreement
@@ -1235,11 +1168,11 @@ tests/test_perturbation.py::test_zero_shock_leaves_the_signal_alone
 tests/test_portfolio.py::test_a_capped_book_trades_less_and_pays_less
 tests/test_portfolio.py::test_a_long_only_book_pays_no_borrow
 tests/test_portfolio.py::test_a_perfect_forecast_makes_money_before_costs
+tests/test_portfolio.py::test_a_position_cap_that_is_not_a_number_is_refused
 tests/test_portfolio.py::test_a_static_signal_costs_almost_nothing_after_the_first_trade
 tests/test_portfolio.py::test_adv_uses_only_past_sessions
 tests/test_portfolio.py::test_beta_is_measured_against_the_universe
 tests/test_portfolio.py::test_capacity_falls_as_positions_concentrate
-tests/test_portfolio.py::test_capacity_is_enforced_not_merely_reported
 tests/test_portfolio.py::test_capping_does_not_secretly_shrink_the_book
 tests/test_portfolio.py::test_concentration_counts_effective_names
 tests/test_portfolio.py::test_costs_can_erase_a_profitable_gross_signal

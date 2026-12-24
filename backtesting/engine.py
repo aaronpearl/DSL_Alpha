@@ -29,11 +29,9 @@ from .risk import (
     BETA_ALARM,
     balanced,
     book_beta,
-    capacity_cap,
     concentration,
     feasible_weights,
     inverse_vol_scale,
-    project_constraints,
     sector_risk_parity,
     trailing_volatility,
 )
@@ -78,6 +76,10 @@ class PortfolioConfig:
     #: to report a ceiling that nothing enforced.
     enforce_capacity: bool = True
     max_participation: float = 0.05
+
+    def __post_init__(self) -> None:
+        if np.isnan(self.max_weight):
+            raise ValueError("max_weight is not a number")
 
 
 @dataclass
@@ -311,19 +313,11 @@ def run_backtest(
         sectors = sectors.loc[dates]
     sized = inverse_vol_scale(signal, volatility) if config.risk_scaling else signal
 
-    # One constraint projection after every transformation. Each of these scales names
-    # differently and none of them puts the neutrality contract back on its own —
-    # measured, the chain drifted to 5.6% net-of-gross with `target_weights` alone
-    # accounting for 3.1pp of it. These steps shape the target. What may be held is decided
-    # after them, by `feasible_weights` and on each day by `_rebalance`.
-    def _project(weights: pd.DataFrame) -> pd.DataFrame:
-        if sectors is None:
-            return weights
-        return project_constraints(weights, sectors, config.gross_exposure, config.max_weight)
-
-    targets = _project(target_weights(sized, config))
+    # These steps shape the target. What may be held is decided after them, by `feasible_weights`
+    # and on each day by `_rebalance`.
+    targets = target_weights(sized, config)
     if config.sector_risk_parity and sectors is not None:
-        targets = _project(sector_risk_parity(targets, sectors, volatility))
+        targets = sector_risk_parity(targets, sectors, volatility)
     # Earned from t+gap to t+gap+1.
     seen = close.pct_change().shift(-(gap + 1)).loc[dates]
     eligible = seen if sectors is None else seen.where(sectors.notna())
@@ -351,8 +345,6 @@ def run_backtest(
     else:
         delisting = pd.DataFrame(0.0, index=signal.index, columns=signal.columns)
     adv = costs.average_dollars(dollar_volume).loc[dates]
-    if config.enforce_capacity:
-        targets = _project(capacity_cap(targets, adv, config.capital, config.max_participation))
 
     # What a name may hold, and what it may trade in a day. No sector or no known volume: nothing.
     everyone = pd.DataFrame("all", index=signal.index, columns=signal.columns)

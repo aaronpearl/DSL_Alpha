@@ -355,7 +355,7 @@ def liquidity_mask(
     # anything was known about them — and because a cross-sectional alpha puts its capital
     # in the tails of the ranking, those are exactly the names it wants to hold most.
     #
-    # The effect is on the IC rather than on the traded book: `capacity_cap` already
+    # The effect is on the IC rather than on the traded book: the engine already
     # refuses positions with no ADV, so the portfolio layer was rejecting names the
     # evaluation layer had already scored. Two layers disagreeing about who is tradable.
     return typical.notna() & typical.ge(floor, axis=0)

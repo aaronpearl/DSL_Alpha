@@ -153,6 +153,15 @@ def test_without_halts_every_sector_nets_to_zero_every_day(seed):
     assert book.turnover.max() <= RULES.max_turnover + TINY
 
 
+@pytest.mark.parametrize("seed", range(4))
+def test_no_target_goes_against_its_own_signal(seed):
+    """Balancing a sector by its mean would sell a name with a weak signal to be bought."""
+    ctx, signal = world(seed)
+    wanted = measured(ctx, signal)[0].targets
+    assert (wanted != 0).any(axis=1).iloc[60:].all()
+    assert (wanted * signal.fillna(0.0) >= 0).all().all()
+
+
 def test_what_was_wanted_traded_and_left_at_the_end_of_the_day_is_kept():
     ctx, signal = world(0)
     book, most, _, _ = measured(ctx, signal)

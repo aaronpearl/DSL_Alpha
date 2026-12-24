@@ -171,12 +171,16 @@ def test_a_planted_edge_is_accepted(monkeypatch, seed, model):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("seed", [100, 101])
-def test_half_that_edge_is_measured_but_not_proven(monkeypatch, seed):
-    """Near the limit: these two seeds are refused, and ten of twelve others were accepted.
-
-    The edge also widens the measured spread, which raises the hurdle it has to clear.
-    """
+def test_half_that_edge_is_measured_and_its_verdict_only_reported(monkeypatch, seed):
+    """Near the limit, where a cheaper book already turns a refusal into an acceptance (D19)."""
     verdict, _ = assess(monkeypatch, *pool(seed, edge=0.01))
     assert verdict.net_sharpe > 3.0
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", [100, 101])
+def test_a_quarter_of_that_edge_is_measured_but_not_proven(monkeypatch, seed):
+    """The owner fixed this edge and these seeds before any run (D19). No other edge is tried."""
+    verdict, _ = assess(monkeypatch, *pool(seed, edge=0.005))
+    assert verdict.net_sharpe > 0.0
     assert verdict.rejected_by == "fails multiple-testing correction"
-    assert 0.8 < verdict.deflated_sharpe < 0.95

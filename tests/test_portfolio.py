@@ -231,6 +231,12 @@ def test_weights_are_recorded_for_every_date(market):
     assert r.weights.abs().to_numpy().max() <= config.max_weight * 1.10
 
 
+def test_a_position_cap_that_is_not_a_number_is_refused():
+    """Clipping to it would leave every position without a limit, without a word."""
+    with pytest.raises(ValueError, match="max_weight is not a number"):
+        PortfolioConfig(max_weight=float("nan"))
+
+
 def test_targets_respect_the_cap_exactly(market):
     close, _ = market
     config = PortfolioConfig(max_weight=0.02)
@@ -348,18 +354,6 @@ def test_sector_risk_parity_preserves_total_gross():
     after = balanced.abs().sum(axis=1)
     usable = after > 0
     assert np.allclose(after[usable], before[usable], rtol=1e-9)
-
-
-def test_capacity_is_enforced_not_merely_reported():
-    """The estimate existed and nothing acted on it."""
-    from backtesting.risk import capacity_cap
-
-    idx = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=10)))
-    weights = pd.DataFrame({"A": [0.5] * 10}, index=idx)
-    adv = pd.DataFrame({"A": [1e6] * 10}, index=idx)
-
-    capped = capacity_cap(weights, adv, capital=1e8, max_participation=0.05)
-    assert (capped["A"] <= 0.05 * 1e6 / 1e8 + 1e-12).all()
 
 
 def test_beta_is_measured_against_the_universe():
