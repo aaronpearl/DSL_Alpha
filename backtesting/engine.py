@@ -65,6 +65,9 @@ class PortfolioConfig:
     max_weight: float = 0.02
     #: Cap on one-way turnover per day, as a fraction of capital. None disables it.
     max_turnover: float | None = 0.20
+    #: Share of the way to the target that is traded in a day. `research strategy` sets one over
+    #: the horizon: a five-day forecast does not need a new book every day. Not a setting to tune.
+    trade_fraction: float = 1.0
     capital: float = 100_000_000.0
     #: Divide the signal by each name's trailing volatility before sizing, so a unit of
     #: signal means a unit of risk rather than a unit of conviction.
@@ -82,6 +85,8 @@ class BacktestResult:
     returns: pd.Series = field(default_factory=pd.Series)
     gross_returns: pd.Series = field(default_factory=pd.Series)
     costs: pd.Series = field(default_factory=pd.Series)
+    #: The same costs as `spread`, `impact` and `borrow`.
+    costs_by_type: pd.DataFrame = field(default_factory=pd.DataFrame)
     turnover: pd.Series = field(default_factory=pd.Series)
     #: What was held after the day's trades. `targets` is what the signal asked for inside the
     #: limits, and `end_weights` is what the holdings had become when the return was in.
@@ -115,10 +120,11 @@ class BacktestResult:
     #: threads it through. `report()` always prints the line, so an unthreaded caller
     #: shows "unspecified" rather than silently showing nothing.
     universe_provenance: str = "unspecified"
-    #: Net asset value in units of starting capital, one point per scored day. Exists so
-    #: the accounting identity — ending NAV equals starting NAV compounded by the net
-    #: returns — is checkable rather than assumed.
-    nav: pd.Series = field(default_factory=pd.Series)
+
+    @property
+    def nav(self) -> pd.Series:
+        """Value in units of starting capital after each reported day, and of no other day."""
+        return (1.0 + self.returns.dropna()).cumprod().rename("nav")
 
     def summary(self) -> dict[str, float]:
         """Headline numbers, with the arithmetic and geometric returns kept apart.
@@ -130,6 +136,9 @@ class BacktestResult:
         the geometric one is spelled `cagr` so it cannot be mistaken for the other.
         """
         net, gross = self.returns.dropna(), self.gross_returns.dropna()
+        # The same trades. What a higher cost would do to later weights is far smaller.
+        dear = (self.gross_returns - 2.0 * self.costs).dropna()
+        by_type = self.costs_by_type.mean() * TRADING_DAYS
         return {
             "net_sharpe": sharpe(net),
             "gross_sharpe": sharpe(gross),
@@ -138,6 +147,9 @@ class BacktestResult:
             "net_arithmetic_annual_return": float(net.mean() * TRADING_DAYS),
             "gross_arithmetic_annual_return": float(gross.mean() * TRADING_DAYS),
             "annual_cost_drag": float(self.costs.dropna().mean() * TRADING_DAYS),
+            **{f"annual_{kind}": float(cost) for kind, cost in by_type.items()},
+            "net_sharpe_at_twice_the_costs": sharpe(dear),
+            "net_cagr_at_twice_the_costs": _cagr(dear),
             "max_drawdown": max_drawdown(net),
             "daily_turnover": float(self.turnover.dropna().mean()),
             "n_days": float(len(net)),
@@ -163,6 +175,11 @@ class BacktestResult:
         return (
             f"  net Sharpe {s['net_sharpe']:+.2f}   gross {s['gross_sharpe']:+.2f}"
             f"   (cost drag {s['annual_cost_drag']:.2%}/yr)\n"
+            f"  costs:      spread {s.get('annual_spread', float('nan')):.2%}"
+            f"   impact {s.get('annual_impact', float('nan')):.2%}"
+            f"   borrow {s.get('annual_borrow', float('nan')):.2%}\n"
+            f"  at twice the costs: net Sharpe {s['net_sharpe_at_twice_the_costs']:+.2f}"
+            f"   net CAGR {s['net_cagr_at_twice_the_costs']:+.2%}/yr\n"
             f"  net CAGR {s['net_cagr']:+.2%}/yr   maxDD {s['max_drawdown']:.1%}"
             f"   turnover {s['daily_turnover']:.1%}/day\n"
             f"  capacity ~${s['median_capacity'] / 1e6:,.0f}m   over {s['n_days']:.0f} days\n"
@@ -219,12 +236,14 @@ def _rebalance(
     sector: np.ndarray,
     n_sectors: int,
     cap: float | None,
+    fraction: float,
 ) -> tuple[np.ndarray, bool]:
     """The weights after today's trades, and whether the turnover cap held them back.
 
     No name trades more than `room`. Within that, a holding above its `limit` comes down and every
-    sector is brought back to zero, whatever the cap says. The cap is spent on the way from there
-    to the target. Both ends obey the limits and net to zero, so every point between them does.
+    sector is brought back to zero, whatever the cap says. From there it goes `fraction` of the way
+    to the target, or as far as the cap allows. Both ends obey the limits and net to zero, so every
+    point between them does.
     """
     low, high = np.maximum(held - room, -limit), np.minimum(held + room, limit)
     # A holding too large to come down to its limit in one day comes down as far as it can.
@@ -236,12 +255,16 @@ def _rebalance(
     net = np.bincount(sector, wanted, n_sectors)[sector]
     keep = (np.abs(net) > 1e-15) & (least * net < 0)
     wanted = balanced(np.where(keep, least, wanted), low, high, sector, n_sectors)
+    # And when only the target has another side, that much of the way is not a choice.
+    alone, matched = (np.abs(np.bincount(sector, w, n_sectors)) for w in (least, wanted))
+    least = np.where((alone > matched + 1e-15)[sector], wanted, least)
 
     forced, chosen = (float(np.abs(trade).sum()) / 2.0 for trade in (least - held, wanted - least))
-    if cap is None or forced + chosen <= cap:
-        return wanted, False
     # Scale the whole trade rather than dropping names, which would distort the book.
-    return least + (wanted - least) * (max(cap - forced, 0.0) / chosen if chosen else 0.0), True
+    bound = cap is not None and forced + fraction * chosen > cap
+    if cap is not None and bound:
+        fraction = max(cap - forced, 0.0) / chosen if chosen else 0.0
+    return least + (wanted - least) * fraction, bound
 
 
 def run_backtest(
@@ -366,8 +389,6 @@ def run_backtest(
 
     gross_rows, cost_rows, turnover_rows, weight_rows, delisting_rows = [], [], [], [], []
     end_rows, bound_rows = [], []
-    # NAV in units of starting capital, so the accounting identity is checkable.
-    nav, nav_rows = 1.0, []
     target_values = targets.to_numpy()
     return_values = daily_return.to_numpy()
     # After a halt the trailing window is empty, and a sale still costs what its size costs.
@@ -383,6 +404,7 @@ def run_backtest(
             sector_values[i],
             n_sectors,
             config.max_turnover,
+            config.trade_fraction,
         )
         one_way = np.abs(traded - held).sum() / 2.0
         bound_rows.append(bound)
@@ -409,14 +431,19 @@ def run_backtest(
             * (costs.borrow_bps_per_year / 1e4)
             / 252.0
         )
-        cost_fraction = (spread_cost + impact_cost).sum() / config.capital + borrow_fraction
+        day_costs = (
+            spread_cost.sum() / config.capital,
+            impact_cost.sum() / config.capital,
+            borrow_fraction,
+        )
+        cost_fraction = sum(day_costs)
 
         realised = np.nan_to_num(return_values[i])
         day_gross = float(traded @ realised)
         day_delisting = float(traded @ delisting_values[i])
         gross_rows.append(day_gross)
         delisting_rows.append(day_delisting)
-        cost_rows.append(float(cost_fraction))
+        cost_rows.append(day_costs)
         turnover_rows.append(float(one_way))
         weight_rows.append(traded.copy())
 
@@ -432,18 +459,16 @@ def run_backtest(
         # addition to it. Including it here double-counted the adjustment and broke the
         # identity against `net = gross - cost`.
         day_net = day_gross - float(cost_fraction)
-        nav *= 1.0 + day_net
-        nav_rows.append(nav)
         held = traded * (1.0 + realised) / (1.0 + day_net) if day_net != -1.0 else traded * 0.0
         held[stopped[i]] = 0.0
         end_rows.append(held.copy())
 
     gross = pd.Series(gross_rows, index=dates, name="gross")
-    nav_series = pd.Series(nav_rows, index=dates, name="nav")
     weights = pd.DataFrame(weight_rows, index=dates, columns=names)
     # Borrow is already in `cost_rows`, charged per day inside the loop against the
     # positions actually held.
-    cost = pd.Series(cost_rows, index=dates, name="cost")
+    by_type = pd.DataFrame(cost_rows, index=dates, columns=["spread", "impact", "borrow"])
+    cost = by_type.sum(axis=1).rename("cost")
     lost_day, lost_name = np.nonzero((weights.to_numpy() != 0.0) & can_trade & ~paid)
     first = close.index.get_indexer(dates)[lost_day] + gap + 1
     unresolved = pd.DataFrame(
@@ -455,8 +480,9 @@ def run_backtest(
             "later": (close.bfill() / close.ffill() - 1.0).to_numpy()[first, lost_name],
         }
     )
-    # The final `gap + 1` rows have no realised return yet.
-    valid = daily_return.notna().any(axis=1)
+    # The final `gap + 1` rows have no realised return yet. A day on which no name has a signal is
+    # missing, not a zero: no series below reports it, and the final test refuses the gap.
+    valid = daily_return.notna().any(axis=1) & signal.notna().any(axis=1)
 
     turnover_series = pd.Series(turnover_rows, index=dates, name="turnover").where(valid)
     net = (gross - cost).where(valid).rename("net")
@@ -469,6 +495,7 @@ def run_backtest(
         concentration=concentration(weights, sectors),
         gross_returns=gross.where(valid),
         costs=cost.where(valid),
+        costs_by_type=by_type.where(valid),
         turnover=turnover_series,
         weights=weights,
         targets=targets,
@@ -481,5 +508,4 @@ def run_backtest(
         unresolved=unresolved,
         terminal_return=terminal_return,
         universe_provenance=universe_provenance,
-        nav=nav_series.where(valid),
     )

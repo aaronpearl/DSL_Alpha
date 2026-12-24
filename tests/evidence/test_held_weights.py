@@ -39,14 +39,14 @@ def world(seed, halts=True):
     signal = pd.DataFrame(g.normal(size=(T, N)), DAYS, NAMES).ewm(halflife=5).mean()
     panels = {"close": frame(close), "dollar_volume": frame(dollars)}
     ctx = Context(panels, {}, frame(sectors), min_names_per_sector=2)
-    # A name that may be ranked and has no signal may be held, and may not be bought.
+    # A name that may be ranked and has no signal is bought only to balance its sector.
     signal = signal.where(ctx.sectors.notna()).mask(g.random((T, N)) < 0.05)
     return ctx, signal
 
 
 def measured(ctx, signal):
     """The book, and what each name could hold and trade on each day, worked out from the data."""
-    book = trade_configurations({"one": signal}, signal, ctx, 0.0)["ensemble"]
+    book = trade_configurations({"one": signal}, signal, ctx, 0.0, 1)["ensemble"]
     average = ctx.panels["dollar_volume"].rolling(20).mean()
     share = RULES.max_participation / RULES.capital
     most = (average * share).clip(upper=RULES.max_weight).where(ctx.sectors.notna()).fillna(0.0)
@@ -91,7 +91,7 @@ def halted(names, change):
     dollars = pd.DataFrame([[1e12, 1e12, 2e7, 2e7]] * 80, days, close.columns)
     dollars = dollars.where(close.notna())
     ctx = Context({"close": close, "dollar_volume": dollars}, {}, sectors)
-    return trade_configurations({"one": signal}, signal, ctx, 0.0)["ensemble"].weights
+    return trade_configurations({"one": signal}, signal, ctx, 0.0, 1)["ensemble"].weights
 
 
 def test_what_balances_a_holding_is_kept_until_it_can_be_sold():
@@ -116,6 +116,22 @@ def test_the_other_side_grows_when_the_heavy_side_cannot_be_sold():
     held = halted(["C", "D"], fall)
     assert held["C"].iloc[51] == pytest.approx(held["C"].iloc[49], rel=0.01)
     assert held.iloc[49:55].sum(axis=1).abs().max() < TINY
+
+
+@pytest.mark.parametrize("horizon", [1, 5])
+def test_a_holding_that_lost_its_other_side_is_balanced_the_same_day(horizon):
+    """A is short and halted. B leaves the index, and C may be bought from that day on."""
+    days, names = DAYS[:80], list("ABC")
+    close = pd.DataFrame(100.0, days, names)
+    close.iloc[51:54, 0] = np.nan
+    sectors = pd.DataFrame("S", days, names).where(close.notna())
+    sectors.iloc[50:, 1] = sectors.iloc[:50, 2] = None
+    signal = pd.DataFrame([[-1.0, 1.0, 1.0]] * 80, days, names).where(sectors.notna())
+    ctx = Context({"close": close, "dollar_volume": close * 1e10}, {}, sectors)
+    book = trade_configurations({"one": signal}, signal, ctx, 0.0, horizon)["ensemble"]
+    before, after = book.weights.iloc[49], book.weights.iloc[50]
+    assert before["A"] == pytest.approx(-before["B"]) and before["B"] > 0.01
+    assert after["B"] == 0 and after["A"] < -0.01 and after["C"] == pytest.approx(-after["A"])
 
 
 @pytest.mark.parametrize("seed", range(4))

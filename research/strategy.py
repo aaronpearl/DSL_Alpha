@@ -26,7 +26,7 @@ from typing import Any
 
 import pandas as pd
 
-from backtesting import EXECUTION_GAP, BacktestResult, run_backtest
+from backtesting import EXECUTION_GAP, BacktestResult, PortfolioConfig, run_backtest
 from backtesting.metrics import TRADING_DAYS
 from data.panels import UNIVERSE_PROVENANCE
 from dsl import Context, evaluate_alpha, parse
@@ -130,6 +130,7 @@ def trade_configurations(
     forecast: pd.DataFrame,
     ctx: Context,
     terminal_return: float,
+    horizon: int,
 ) -> dict[str, BacktestResult]:
     """Backtest the forecast, the equal-weight mix and every alpha on identical terms.
 
@@ -145,18 +146,15 @@ def trade_configurations(
     books: dict[str, BacktestResult] = {}
     for name, panel in panels.items():
         signal = panel.loc[forecast.index].where(forecast.notna())
-        book = run_backtest(
+        books[name] = run_backtest(
             signal,
             ctx.panels["close"],
             ctx.panels["dollar_volume"],
+            PortfolioConfig(trade_fraction=1.0 / horizon),
             sectors=ctx.sectors,
             terminal_return=terminal_return,
             universe_provenance=UNIVERSE_PROVENANCE,
         )
-        # With no signal at all the book holds nothing and earns exactly zero. That is a
-        # missing day, not a result.
-        book.returns = book.returns.where(signal.notna().any(axis=1))
-        books[name] = book
     return books
 
 
@@ -197,7 +195,7 @@ def assess(
     returns: dict[str, pd.DataFrame] = {}
     backtests: dict[str, BacktestResult] = {}
     for ending, terminal_return in ENDINGS.items():
-        books = trade_configurations(signals, traded, ctx, terminal_return)
+        books = trade_configurations(signals, traded, ctx, terminal_return, horizon)
         returns[ending] = pd.DataFrame({name: book.returns for name, book in books.items()})
         backtests[ending] = books["ensemble"]
         verdicts[ending] = assess_strategy(

@@ -298,7 +298,7 @@ def test_the_liquidity_floor_and_the_book_use_the_dollars_that_were_paid(load):
     # Held all the same, to see what the book takes for its dollars.
     ctx = replace(ctx, sectors=ctx.sectors.assign(**{PAYER: "B"}))
     signal = evaluate_alpha(WEEK, ctx)
-    book = trade_configurations({"week": signal}, signal, ctx, 0.0)["ensemble"]
+    book = trade_configurations({"week": signal}, signal, ctx, 0.0, 1)["ensemble"]
     raw = raw_bars(NAMES.index(PAYER))
     raw.loc[INDEX[100:], "close"] *= 0.1 * raw["close"].iloc[99] / raw["close"].iloc[100]
     real = (raw["close"] * raw["volume"]).rolling(20).mean().iloc[200:]

@@ -44,7 +44,9 @@ def trade(ctx, terminal_return=0.0, flip=None):
         signal.iloc[flip:] *= -1
     signal = signal.where(ctx.sectors.notna())
     signal = signal.sub(signal.mean(axis=1), axis=0)
-    return strategy.trade_configurations({"one": signal}, signal, ctx, terminal_return)["ensemble"]
+    return strategy.trade_configurations({"one": signal}, signal, ctx, terminal_return, 1)[
+        "ensemble"
+    ]
 
 
 def always():
