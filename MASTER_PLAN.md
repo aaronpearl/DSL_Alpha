@@ -538,6 +538,7 @@ Publish a **new** snapshot. Bump the snapshot schema version.
 - [ ] Short-term reversal and at least two others have the expected sign over the whole period.
 - [ ] The random and shifted controls are flat. The deliberate leak is enormous.
 - [ ] A hand-computed ten-day, four-stock book matches to the cent.
+- [ ] Every stock that stopped trading by the rule of five sessions is listed by name, with its dates (D20).
 
 A known effect with the wrong sign is a question about data, not permission to change the expected sign. If reversal is missing before 2010, stop and find out why.
 

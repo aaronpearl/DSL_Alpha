@@ -8,9 +8,8 @@ next step changes.
 which has not been run. The owner controls the merges and GATE-A.
 
 **Phase 2 is a draft** - DA-01, DA-03, DA-02, EX-01 and EX-02, on `task/phase-2-draft` (#44), with
-made-up prices only. None is accepted, and #44 waits for GATE-A. Two slow tests fail there, so the
-gate command would too: the slower book of EX-02 accepts a planted edge of 0.01 that a test expects
-to be refused. The owner decides (EX-02 in `tasks.json`).
+made-up prices only. None is accepted, and #44 waits for GATE-A. Its slow strategy tests pass: 0.02
+is accepted, 0.005 is measured and refused (D19), worthless signals are refused.
 
 **What we know**
 - No strategy is validated. Every verdict recorded before the tag `pre-overhaul` is void in
@@ -35,11 +34,12 @@ to be refused. The owner decides (EX-02 in `tasks.json`).
 
 **Blocked** - accepting Phase 2 until GATE-A passes. Everything in Phase 4 until gates A and B pass.
 
-**On the laptop with the real data** - before GATE-B only a backup and
-`python -m library migrate --check`, which only reads. The migration itself, and
-`python -m data.publish`, which cuts the files that research may open, come after GATE-B.
+**On the laptop with the real data** - before GATE-B: a backup, `python -m library migrate --check`,
+which only reads, then, with the owner present, a new release (`python -m data.release`) and
+`python -m data.publish`, which cuts the files research may open. After GATE-B: the real
+`python -m library migrate` and `python -m library validate`.
 
-**Waiting on the owner** - the merges, GATE-A and the four questions in #44. Tasks marked `"owner": true` are the owner's
-to start.
+**Waiting on the owner** - the merges, GATE-A, and the companies missing from the membership table
+(DA-01 in `tasks.json`), before the new release. Tasks marked `"owner": true` are the owner's.
 
 **Known problems, not fixed** - noted in the evidence of DA-01, ST-01, ST-02 and CL-01.

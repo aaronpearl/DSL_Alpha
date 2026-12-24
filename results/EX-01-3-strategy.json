@@ -1,0 +1,15 @@
+{
+  "task": "EX-01",
+  "tested": "Draft. The strategy decision without the two old target steps",
+  "date": "2026-12-24",
+  "commit": "5f7459a",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "36 slow tests",
+  "numbers": {
+    "worthless signals": "40 of 40 verdicts refused, net Sharpe -1.55 to +0.55, largest deflated Sharpe 0.219",
+    "planted edge 0.02": "accepted on every seed"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s -m slow tests/evidence/test_final_strategy.py"
+}
