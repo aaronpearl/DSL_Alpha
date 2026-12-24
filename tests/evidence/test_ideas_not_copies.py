@@ -338,7 +338,7 @@ def test_which_formulas_are_copies_is_asked_of_the_search_days_only(conn, judge,
 
 
 RIVALS = ["cs_rank(open)", "cs_rank(volume)", "cs_rank(close)", "cs_rank(ts_returns(close, 10))"]
-THIRD, FOURTH = "cs_rank(high)", "cs_rank(low)"
+OTHERS = THIRD, FOURTH, FIFTH = "cs_rank(high)", "cs_rank(low)", "cs_rank(dollar_volume)"
 
 
 @pytest.fixture
@@ -347,7 +347,7 @@ def judge_rivals(conn, monkeypatch):
 
     The first two are sure to be real. The third passes only if both of them are finds.
     """
-    p_values = dict(zip([*RIVALS, THIRD, FOURTH], [1e-6, 1e-6, 0.07, 0.9, 1e-6, 1e-6], strict=True))
+    p_values = dict(zip(RIVALS, [1e-6, 1e-6, 0.07, 0.9], strict=True)) | dict.fromkeys(OTHERS, 1e-6)
 
     def measure(expr, *args, **kwargs):
         verdict = certain(expr, *args, **kwargs)
@@ -538,17 +538,44 @@ def test_a_find_that_leads_others_and_is_a_miss_does_not_make_two_of_them(conn, 
 
 
 @pytest.mark.parametrize("order", [(THIRD, RIVALS[1]), (RIVALS[1], THIRD)], ids=["full", "thin"])
-def test_a_find_that_cannot_be_compared_does_not_hide_another_wording(conn, judge_rivals, order):
-    """One idea was found in two wordings. The full one was compared with the judged idea."""
+@pytest.mark.parametrize("stored", [(), (THIRD, RIVALS[1]), (FOURTH,)], ids=lambda s: str(len(s)))
+def test_a_find_that_cannot_be_compared_does_not_hide_another_wording(
+    conn, judge_rivals, order, stored
+):
+    """One idea was found in two wordings. The full one was compared with the judged idea.
+
+    The study may offer neither of them, or both, or only a third wording that nobody judged.
+    """
     ctx = make_context(seed=5, n_dates=900)
     x, y = np.random.default_rng(5).normal(size=(2, *ctx.sectors.shape))
-    ctx.panels["high"][:] = 100 + y
+    for field in ("high", "low"):
+        ctx.panels[field][:] = 100 + y
     panels = ctx, only(ctx, slice(0, 16), x), only(ctx, slice(16, 32), y)
     for formula in order:
         assert judge_rivals(*panels, [formula], limit=1).accepted.all()
         found_by_later_searches(conn, ctx)
+    if stored:
+        _record_run(conn, ctx, [(text, 0.5) for text in stored], trials=2)
     judge_rivals(*panels, [RIVALS[0]], limit=1)
     assert tries(conn) == [1e-6, 1e-6, 1.0]
+
+
+@pytest.mark.parametrize("last", [RIVALS[1], THIRD], ids=["thin", "full"])
+def test_a_find_that_cannot_be_compared_still_holds_its_idea_together(conn, judge_rivals, last):
+    """Three noisy copies of one original match it and not each other, so by D16 they are one idea.
+
+    The original has other names than the judged formula. It may not count, and still groups them.
+    """
+    ctx = make_context(seed=5, n_dates=900)
+    x, other, *noise = np.random.default_rng(5).normal(size=(5, *ctx.sectors.shape))
+    for field, own in zip(("high", "low", "dollar_volume"), noise, strict=True):
+        ctx.panels[field][:] = 100 + x + 0.6 * own
+    panels = ctx, only(ctx, slice(0, 16), other), only(ctx, slice(16, 32), x)
+    for formula in [f for f in (*OTHERS, RIVALS[1]) if f != last] + [last]:
+        assert judge_rivals(*panels, [formula], limit=1).accepted.all()
+        found_by_later_searches(conn, ctx)
+    report = judge_rivals(*panels, [RIVALS[0], RIVALS[2]], limit=2)
+    assert tries(conn) == [1e-6, 1e-6, 0.07, 1.0, 1.0, 1.0] and not report.accepted[RIVALS[2]]
 
 
 def test_a_signal_without_values_on_the_search_days_stops_no_other(conn, judge_rivals):

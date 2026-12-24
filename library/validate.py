@@ -144,7 +144,7 @@ def one_find_per_idea(
     earlier counts as a find of them; any other idea keeps one.
 
     A find that cannot be compared with what counts is a miss too, because it may be the same
-    idea. It hides no other wording: the rest are sorted again without it.
+    idea. It hides no other wording, and still shows which of the others are one idea.
     Returns each of those that a judged idea answers for.
     """
     fitness = {
@@ -164,15 +164,15 @@ def one_find_per_idea(
         SimpleNamespace(alpha_hash=trial["alpha"], expression=text[trial["alpha"]], trial=trial)
         for trial in low
     ]
-    left = finds
+    doubted: set[int] = set()
     while True:
-        kept, answered = _one_each(left, ideas, n_judged, searched)
+        kept, answered = _one_each(finds, doubted, ideas, n_judged, searched)
         # Of a formula that this study may not offer it may not know the score.
         kept.sort(key=lambda find: -fitness.get(str(find[0].alpha_hash), -np.inf))
         doubtful = in_doubt(kept, ideas[:n_judged], searched)
         if doubtful is None:
             break
-        left = [find for find in left if find is not doubtful]
+        doubted.add(id(doubtful))
     for find in finds:
         if not any(find is one for one, _ in kept):
             find.trial["p"] = 1.0
@@ -180,11 +180,12 @@ def one_find_per_idea(
 
 
 def _one_each(
-    finds: list[Any], ideas: list[Idea], n_judged: int, searched: Context
+    finds: list[Any], doubted: set[int], ideas: list[Idea], n_judged: int, searched: Context
 ) -> tuple[list[tuple[Any, list[Idea]]], dict[str, str]]:
     """(one find for each idea that has no answer now, and its leaders; what is answered now).
 
     A find that this study may not offer is in none of `ideas`, and is placed by what it says.
+    One in `doubted` is grouped like the others, and neither counts nor leads.
     """
     idea_of = {
         str(member.alpha_hash): i
@@ -193,7 +194,7 @@ def _one_each(
     }
     counted = set(range(n_judged))
     leaders: dict[int, list[Idea]] = {id(find): [] for find in finds}
-    misses: set[int] = set()
+    misses = set(doubted)
     rows = []
     for find in finds:
         i = idea_of.get(str(find.alpha_hash))
@@ -201,14 +202,16 @@ def _one_each(
             rows.append(find)
         elif i in counted or ideas[i].signal is None:
             misses.add(id(find))
-        else:
+        elif id(find) not in doubted:
             counted.add(i)
             leaders[id(find)].append(ideas[i])
     answered: dict[str, str] = {}
     for i, found in place_finds(rows, ideas, searched):
-        misses |= {id(find) for find in (found if i in counted else found[1:])}
-        leaders[id(found[0])].append(ideas[i])
-        counted.add(i)
+        able = [find for find in found if id(find) not in doubted]
+        misses |= {id(find) for find in (able if i in counted else able[1:])}
+        if able:
+            leaders[id(able[0])].append(ideas[i])
+            counted.add(i)
         if i < n_judged:
             leader = str(ideas[i].row.alpha_hash)
             answered |= {str(find.alpha_hash): leader for find in found}
@@ -219,8 +222,8 @@ def _one_each(
         kept = [find for find in [group.row, *group.copies] if id(find) not in misses]
         # Of an unreadable formula nobody can say any more which idea it was.
         misses |= {id(find) for find in (kept if group.signal is None else kept[1:])}
-        for find in kept[:1]:
-            leaders[id(find)].append(group)
+        if kept and id(group.row) not in doubted:
+            leaders[id(kept[0])].append(group)
     return [(find, leaders[id(find)]) for find in finds if id(find) not in misses], answered
 
 
