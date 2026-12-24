@@ -1,0 +1,17 @@
+{
+  "task": "EX-02",
+  "tested": "Draft. The strategy decision on the slower book. Two tests fail; the owner decides",
+  "date": "2026-12-24",
+  "commit": "3c5f9e5",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "34 slow tests",
+  "numbers": {
+    "tests": "32 passed, 2 failed",
+    "worthless signals": "40 of 40 verdicts refused, net Sharpe -1.53 to +0.51",
+    "planted edge 0.02": "accepted on every seed",
+    "half that edge, expected to be refused": "ACCEPTED on both seeds, +3.97 and +4.28, deflated Sharpe 0.987 and 0.986"
+  },
+  "result": "fail",
+  "command": "python -m pytest -q -s -m slow tests/evidence/test_final_strategy.py"
+}

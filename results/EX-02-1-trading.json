@@ -1,0 +1,16 @@
+{
+  "task": "EX-02",
+  "tested": "Draft. Moving one fifth of the way a day, against all the way",
+  "date": "2026-12-24",
+  "commit": "3c5f9e5",
+  "data": "synthetic",
+  "dates_covered": "synthetic sessions",
+  "trials": "20 made-up worlds, horizon 5",
+  "numbers": {
+    "daily turnover": "10.3% to 2.5%",
+    "yearly cost": "9.9% to 1.2%",
+    "mean gross": "0.34 to 0.22"
+  },
+  "result": "pass",
+  "command": "Script not kept in the repository: trade_configurations at horizons 1 and 5 on the worlds of tests/evidence/test_held_weights.py, seeds 0 to 19"
+}

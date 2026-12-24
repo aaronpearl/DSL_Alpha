@@ -1,0 +1,17 @@
+{
+  "task": "EX-02",
+  "tested": "Draft. Why half the edge is accepted now: the same forecasts at both paces, and fresh noise",
+  "date": "2026-12-24",
+  "commit": "3c5f9e5",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "2 pools at edge 0.01, 20 fresh worthless pools with ridge",
+  "numbers": {
+    "Sharpe before costs, at once and a fifth a day": "+4.53 and +4.38; +4.95 and +4.73",
+    "net Sharpe": "+3.55 and +3.97; +3.86 and +4.28",
+    "yearly cost": "2.7 and 0.9%",
+    "fresh worthless pools": "20 of 20 refused, largest deflated Sharpe 0.127"
+  },
+  "result": "not recorded",
+  "command": "Script not kept in the repository: assess() on the pools of tests/evidence/test_final_strategy.py, seeds 100 and 101 at both paces, seeds 200 to 219 at one fifth"
+}

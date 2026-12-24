@@ -1,0 +1,14 @@
+{
+  "task": "DA-02",
+  "tested": "Draft. First version, in review: a stop must not be decided by a price that comes later",
+  "date": "2026-12-24",
+  "commit": "541340b",
+  "data": "synthetic",
+  "dates_covered": "hand-made sessions",
+  "trials": "1 review",
+  "numbers": {
+    "finding": "a gap was a stop only if no price ever returned, which nobody can know on the day"
+  },
+  "result": "fail",
+  "command": "not recorded"
+}

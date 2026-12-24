@@ -1,0 +1,15 @@
+{
+  "task": "DA-02",
+  "tested": "Draft. The same after the repair, with the full check",
+  "date": "2026-12-24",
+  "commit": "70664a6",
+  "data": "synthetic",
+  "dates_covered": "hand-made and synthetic sessions",
+  "trials": "1 full check",
+  "numbers": {
+    "stock counts as stopped after": "5 sessions without a price",
+    "full check": "1,547 fast and 163 PostgreSQL tests, 1 skipped"
+  },
+  "result": "pass",
+  "command": "bash scripts/check.sh full"
+}

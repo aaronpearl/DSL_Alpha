@@ -1,0 +1,16 @@
+{
+  "task": "EX-01",
+  "tested": "Draft. The strategy decision with the new limits",
+  "date": "2026-12-24",
+  "commit": "8c664cf",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "34 slow tests",
+  "numbers": {
+    "worthless signals": "40 of 40 verdicts refused, net Sharpe -2.17 to -0.52",
+    "planted edge 0.02": "accepted on every seed",
+    "half that edge": "refused, +3.55 and +3.86, deflated Sharpe 0.924 and 0.914"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s -m slow tests/evidence/test_final_strategy.py"
+}
