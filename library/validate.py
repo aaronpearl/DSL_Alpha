@@ -99,8 +99,8 @@ def candidates(conn: Connection, first_admitted: pd.Timestamp) -> pd.DataFrame:
 
 def pick_ideas(
     rows: pd.DataFrame, searched: Context, limit: int, show: bool
-) -> tuple[list[Idea], dict[str, str]]:
-    """The strongest ideas to judge and the family of every eligible formula.
+) -> tuple[list[Idea], list[Idea]]:
+    """The strongest ideas, which are judged, and all of them.
 
     Which formulas are copies is asked of the search days, before anything is measured on the
     days that admit.
@@ -115,12 +115,6 @@ def pick_ideas(
 
     all_ideas = list(admission_ideas(ranked(), searched))
     ideas = all_ideas[:limit]
-    families = {
-        str(member.alpha_hash): str(idea.row.alpha_hash)
-        for idea in all_ideas
-        if idea.signal is not None
-        for member in [idea.row, *idea.copies]
-    }
     if bar:
         bar.close()
     n = sum(1 + len(idea.copies) for idea in ideas)
@@ -130,35 +124,25 @@ def pick_ideas(
         )
     else:
         print(f"judging the strongest {len(ideas)} ideas, stated by {n} of {len(rows)} formulas")
-    return ideas, families
+    return ideas, all_ideas
 
 
 def one_find_per_idea(
     conn: Connection,
     others: list[dict[str, Any]],
     ideas: list[Idea],
-    families: dict[str, str],
+    n_judged: int,
     searched: Context,
 ) -> dict[str, str]:
     """Turn every earlier find that states an idea again into a miss, in place.
 
     One idea is one discovery. A second find of it, by another formula, in an earlier run or at
     another horizon, would loosen the bar for everything judged beside it. It was still tried,
-    so it stays in the count. Returns each such formula with the one that speaks for it now.
+    so it stays in the count. The first `n_judged` of `ideas` get their answer now, so nothing
+    earlier counts as a find of them; any other idea keeps one. Returns each formula that a
+    judged idea answers for.
     """
-    selected = {str(idea.row.alpha_hash) for idea in ideas}
-    seen = selected.copy()
-    finds = []
-    for trial in others:
-        if trial["p"] > FALSE_DISCOVERY_RATE:
-            continue
-        family = families.get(str(trial["alpha"]))
-        if family is None:
-            finds.append(trial)
-        elif family in seen:
-            trial["p"] = 1.0
-        else:
-            seen.add(family)
+    finds = [trial for trial in others if trial["p"] <= FALSE_DISCOVERY_RATE]
     text = {
         row["alpha_hash"]: row["expression"]
         for row in conn.execute(
@@ -171,18 +155,20 @@ def one_find_per_idea(
         for trial in finds
     ]
     before = [len(idea.copies) for idea in ideas]
-    unrelated = list(admission_ideas(rows, searched, ideas))
-    for idea in unrelated:
+    for idea in admission_ideas(rows, searched, ideas):  # what none of `ideas` states
         if idea.signal is None:  # nobody can say any more which idea it was
             idea.row.trial["p"] = 1.0
         for copy in idea.copies:
             copy.trial["p"] = 1.0
     answered: dict[str, str] = {}
-    for idea, known in zip(ideas, before, strict=True):
-        for copy in idea.copies[known:]:
-            copy.trial["p"] = 1.0
-            answered[copy.alpha_hash] = str(idea.row.alpha_hash)
+    for i, (idea, known) in enumerate(zip(ideas, before, strict=True)):
+        found = idea.copies[known:]
         del idea.copies[known:]
+        judged = i < n_judged
+        for copy in found if judged or idea.signal is None else found[1:]:
+            copy.trial["p"] = 1.0
+        if judged:
+            answered |= {str(copy.alpha_hash): str(idea.row.alpha_hash) for copy in found}
     return answered
 
 
@@ -285,7 +271,7 @@ def validate_library(
             "they are left out of the attribution"
         )
     n_trials = total_trials(conn)
-    ideas, families = pick_ideas(stored, train, limit, show_progress)
+    ideas, all_ideas = pick_ideas(stored, train, limit, show_progress)
     frame = pd.DataFrame([idea.row for idea in ideas])
     copies_of = {str(idea.row.alpha_hash): idea.copies for idea in ideas}
 
@@ -347,7 +333,7 @@ def validate_library(
     others = tried_on(
         conn, snapshot, inputs, horizon, oos.score_index, offered, judgement.score_index[0]
     )
-    answered = one_find_per_idea(conn, others, ideas, families, train)
+    answered = one_find_per_idea(conn, others, all_ideas, len(ideas), train)
     if others:
         print(f"{len(others)} other tests were made on these days before and count as tried")
 

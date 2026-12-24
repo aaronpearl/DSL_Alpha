@@ -170,6 +170,22 @@ def test_the_limit_does_not_hide_the_common_match_of_earlier_finds(
     assert tries(conn) == [1e-6, 1e-6, 1.0], "the earlier family is one find beside the new one"
 
 
+def test_a_find_this_study_may_not_offer_is_still_the_same_idea(conn, judge, monkeypatch):
+    """A search that ended a day too late for this study found it, and a longer study let it in.
+
+    Its idea is outside the limit now, so nothing else would notice that it is stated twice.
+    """
+    monkeypatch.setattr("validation.pipeline.measure", certain)
+    longer = make_context(seed=0, n_dates=905)
+    before = longer.index < split_context(longer, purge=5)[1].score_index[0]
+    _record_run(conn, longer, [(COPIES[0], 0.99)], trials=1, trained_on=longer.index[before])
+    assert judge(limit=1, on=longer).expression.tolist() == [COPIES[0]]
+    assert judge(limit=1).expression.tolist() == [LEADER]
+    _record_run(conn, STUDY, [(TWENTY[1], 0.95)], trials=1)
+    assert judge(limit=1).expression.tolist() == [TWENTY[1]]
+    assert tries(conn) == [1e-6, 1e-6, 1.0]
+
+
 def test_replacing_prices_from_admission_does_not_change_groups(conn, monkeypatch):
     ctx, factors = world(seed=73708, real=1)
     _, admission, _ = split_context(ctx, purge=5)
