@@ -9,9 +9,9 @@ and pushed, but not reviewed. Nothing is merged. No searches, no campaigns, no s
 **What we know**
 - No strategy is validated. Every verdict recorded before the tag `pre-overhaul` is void in
   both directions: the acceptances and the rejections.
-- On made-up prices the repaired tests refuse noise and find a strong planted edge. It has to be
-  0.02: at 0.01 both seeds are refused. The numbers and their commits are in `docs/RESULTS.md`.
-  There is no result on real prices yet.
+- On made-up prices both planted-edge seeds passed at 0.02 and were refused at 0.01. A separate
+  split experiment accepted 10 of 12 trials at 0.01. The numbers and commits are in
+  `docs/RESULTS.md`. There is no result on real prices yet.
 - `research strategy` rarely accepts a good but realistic strategy on two judged years: 0 of 12
   made-up books near a net Sharpe of 1.2, 6 of 12 near 3.2 (EV-08 in `tasks.json`). Its "no"
   means not proven. The 31-signal study is judged on about 13 years instead (D12).
