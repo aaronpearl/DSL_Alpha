@@ -1,0 +1,20 @@
+{
+  "task": "EV-15",
+  "tested": "Every search day compared, and signals that cannot be compared",
+  "date": "2026-12-23",
+  "commit": "0a37149",
+  "data": "synthetic",
+  "dates_covered": "1,100 generated sessions for the admission tests, 2,700 for the timings",
+  "trials": "20 seeds each for exact and noisy copies, 80 and 40 sets for the other two tests, 4 timing cases",
+  "numbers": {
+    "exact copies": "noise in 0 of 20 sets as one idea, 11 of 20 counted as finds",
+    "noisy copies": "noise in 0 of 20 sets as one idea, 11 of 20 counted as finds; the real idea found on 6 of 20",
+    "the other slow admission tests": "1.2% of the signals let in worthless, 80% of the real ones found, 2.5% of sets without a real signal let something in, 5.0% of sets of known-factor copies",
+    "true correlation 0.875, 0.937 and 0.250": "one, one and two ideas; before: two, two and one",
+    "comparing 64 formulas on 857 names": "18 s on all 2,700 days; before: 31 s on 270 of them",
+    "comparing and evaluating 512 formulas": "12.3 minutes; 1,000 take an estimated 35 minutes and 4.6 GB of ranks",
+    "choosing 35 seeds from 50 formulas": "54 s of comparing; before: 11 s"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s -m slow tests/evidence/test_admission.py. The timing script was not kept: random formulas of the search's own grammar, with stocks that join and leave. If every formula has its own scattered gaps, comparing is far slower."
+}
