@@ -88,6 +88,13 @@ class BacktestResult:
     concentration: dict[str, float] = field(default_factory=dict)
     delisting_adjustment: pd.Series = field(default_factory=pd.Series)
     delisting_provenance: str = "not modelled"
+    #: Every holding whose price went missing: the first day without one, the name, its weight,
+    #: and whether a price ever came back (`ended` when not).
+    unresolved: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=["date", "name", "weight", "ended"])
+    )
+    #: What a stock earned on the day it had stopped trading. An assumption, not a price.
+    terminal_return: float = 0.0
     #: How the universe was established, supplied by whoever assembled the panels.
     #:
     #: Deliberately a plain string with a blunt default rather than an import from
@@ -133,6 +140,8 @@ class BacktestResult:
             )
             if len(self.delisting_adjustment.dropna())
             else 0.0,
+            "unresolved_exits": float(len(self.unresolved)),
+            "unresolved_weight": float(self.unresolved["weight"].abs().sum()),
             **self.concentration,
         }
 
@@ -149,6 +158,9 @@ class BacktestResult:
             f"  beta {s['beta']:+.2f}{alarm}"
             f"   effective names {s.get('effective_names', float('nan')):.0f}"
             f"   turnover cap bound {s['turnover_cap_binding']:.0%} of days\n"
+            f"  no price:   {s['unresolved_exits']:.0f} holdings, {s['unresolved_weight']:.1%} of "
+            f"capital in all; {int(self.unresolved['ended'].sum())} never traded again and ended "
+            f"at {self.terminal_return:+.0%}\n"
             f"  delistings: {self.delisting_provenance}\n"
             f"  universe:   {self.universe_provenance}"
         )
@@ -211,6 +223,7 @@ def run_backtest(
     variance: pd.DataFrame | None = None,
     delisting_returns: pd.DataFrame | None = None,
     delisting_provenance: str | None = None,
+    terminal_return: float = 0.0,
     universe_provenance: str = "unspecified",
 ) -> BacktestResult:
     """Simulate trading a forecast, with costs.
@@ -221,6 +234,11 @@ def run_backtest(
     The prices may start before the signal does. Those sessions feed the trailing
     windows; the book starts empty on the first signal date and is judged from there.
     `close` is adjusted and gives the returns. `dollar_volume` is raw and limits the trades.
+
+    A name that may no longer be ranked is sold whole at the next close. Without a price it
+    cannot be traded: it is kept at its last price, and the first price that comes back pays
+    for the whole gap. When none ever does, the holding earns `terminal_return` on the first
+    day without one and is cash from then on.
     """
     config = config or PortfolioConfig()
     costs = costs or CostModel()
@@ -246,9 +264,22 @@ def run_backtest(
     if config.sector_risk_parity and sectors is not None:
         targets = _project(sector_risk_parity(targets, sectors, volatility))
     # Earned from t+gap to t+gap+1.
-    daily_return = close.pct_change().shift(-(gap + 1)).loc[dates]
-    eligible = daily_return if sectors is None else daily_return.where(sectors.notna())
+    seen = close.pct_change().shift(-(gap + 1)).loc[dates]
+    eligible = seen if sectors is None else seen.where(sectors.notna())
     market = eligible.mean(axis=1)
+    # A holding without a price is worth its last one, so a gap pays when it closes.
+    priced = close.notna()
+    daily_return = close.ffill().pct_change().shift(-(gap + 1)).loc[dates]
+    can_trade = priced.shift(-gap, fill_value=True).loc[dates].to_numpy()
+    paid = priced.shift(-(gap + 1), fill_value=True).loc[dates].to_numpy()
+    comes_back = priced[::-1].cummax()[::-1].shift(-(gap + 1), fill_value=True).loc[dates]
+    stopped = can_trade & ~comes_back.to_numpy()
+    daily_return = daily_return.mask(stopped, terminal_return)
+    leaves = (
+        np.zeros(signal.shape, bool)
+        if sectors is None
+        else sectors.reindex_like(signal).isna().to_numpy()
+    )
     if delisting_returns is not None:
         if not delisting_provenance:
             raise ValueError("delisting_returns require a non-empty provenance description")
@@ -270,7 +301,10 @@ def run_backtest(
         if isinstance(raw_impact_scale, pd.DataFrame)
         else raw_impact_scale
     )
-    impact_values = impact_scale.to_numpy() if isinstance(impact_scale, pd.DataFrame) else None
+    # After a halt the trailing windows are empty, and a sale still costs what its size costs.
+    impact_values = (
+        impact_scale.ffill().to_numpy() if isinstance(impact_scale, pd.DataFrame) else None
+    )
 
     names = signal.columns
     held = np.zeros(len(names))
@@ -280,12 +314,19 @@ def run_backtest(
     nav, nav_rows = 1.0, []
     target_values = targets.to_numpy()
     return_values = daily_return.to_numpy()
-    adv_values = adv.to_numpy()
+    adv_values = adv.ffill().to_numpy()
     delisting_values = delisting.to_numpy()
 
     for i in range(len(dates)):
-        target = np.nan_to_num(target_values[i])
-        traded, one_way = _apply_turnover_cap(held, target, config.max_turnover)
+        # What has to go is sold first, and only the rest of the day's limit is a choice.
+        gone = leaves[i] & can_trade[i]
+        kept = np.where(gone, 0.0, held)
+        forced = np.abs(held - kept).sum() / 2.0
+        target = np.where(gone, 0.0, np.nan_to_num(target_values[i]))
+        target = np.where(can_trade[i], target, held)
+        room = None if config.max_turnover is None else max(config.max_turnover - forced, 0.0)
+        traded, one_way = _apply_turnover_cap(kept, target, room)
+        one_way += forced
 
         trade_size = np.abs(traded - held)
         day_adv = adv_values[i]
@@ -335,6 +376,7 @@ def run_backtest(
         nav *= 1.0 + day_net
         nav_rows.append(nav)
         held = traded * (1.0 + realised) / (1.0 + day_net) if day_net != -1.0 else traded * 0.0
+        held[stopped[i]] = 0.0
 
     gross = pd.Series(gross_rows, index=dates, name="gross")
     nav_series = pd.Series(nav_rows, index=dates, name="nav")
@@ -342,6 +384,15 @@ def run_backtest(
     # Borrow is already in `cost_rows`, charged per day inside the loop against the
     # positions actually held.
     cost = pd.Series(cost_rows, index=dates, name="cost")
+    lost_day, lost_name = np.nonzero((weights.to_numpy() != 0.0) & can_trade & ~paid)
+    unresolved = pd.DataFrame(
+        {
+            "date": close.index[close.index.get_indexer(dates)[lost_day] + gap + 1],
+            "name": names[lost_name],
+            "weight": weights.to_numpy()[lost_day, lost_name],
+            "ended": stopped[lost_day, lost_name],
+        }
+    )
     # The final `gap + 1` rows have no realised return yet.
     valid = daily_return.notna().any(axis=1)
 
@@ -367,6 +418,8 @@ def run_backtest(
             delisting_rows, index=dates, name="delisting_adjustment"
         ).where(valid),
         delisting_provenance=delisting_provenance or "not modelled",
+        unresolved=unresolved,
+        terminal_return=terminal_return,
         universe_provenance=universe_provenance,
         nav=nav_series.where(valid),
     )

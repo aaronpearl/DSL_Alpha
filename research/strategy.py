@@ -21,6 +21,7 @@ import argparse
 import functools
 import operator
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 import pandas as pd
@@ -43,6 +44,9 @@ from validation.strategy import StrategyVerdict, Tier2Thresholds, assess_strateg
 #: Smallest pool worth combining. Below this the "ensemble" is a rename of one alpha and
 #: Tier 2 would be answering the per-alpha question it exists to avoid.
 MIN_POOL = 3
+#: What a holding was worth when its stock had stopped trading. Nobody recorded it, so the book
+#: is judged at both. Delistings for poor performance on the NYSE lost about 30% on average.
+ENDINGS = {"its last price": 0.0, "a 30% loss": -0.30}
 
 
 def _not_for_this_study(row: dict[str, Any], horizon: int, first_judged: pd.Timestamp) -> str:
@@ -122,7 +126,10 @@ def build_signals(
 
 
 def trade_configurations(
-    signals: dict[str, pd.DataFrame], forecast: pd.DataFrame, ctx: Context
+    signals: dict[str, pd.DataFrame],
+    forecast: pd.DataFrame,
+    ctx: Context,
+    terminal_return: float,
 ) -> dict[str, BacktestResult]:
     """Backtest the forecast, the equal-weight mix and every alpha on identical terms.
 
@@ -143,6 +150,7 @@ def trade_configurations(
             ctx.panels["close"],
             ctx.panels["dollar_volume"],
             sectors=ctx.sectors,
+            terminal_return=terminal_return,
             universe_provenance=UNIVERSE_PROVENANCE,
         )
         # With no signal at all the book holds nothing and earns exactly zero. That is a
@@ -184,23 +192,39 @@ def assess(
         horizon=horizon,
         min_train=judgement.warmup - admission.warmup,
     )
-    books = trade_configurations(signals, forecast.loc[fits["first_prediction"].iloc[0] :], ctx)
-    net_returns = pd.DataFrame({name: book.returns for name, book in books.items()})
-    verdict = assess_strategy(
-        net_returns,
-        judged="ensemble",
-        declared=["ensemble", "equal_weight", *(f"single:{name}" for name in signals)],
-        # The last signals are paid after the segment.
-        sessions=judgement.score_index[: -(EXECUTION_GAP + 1)],
-        gross_returns=books["ensemble"].gross_returns,
-        thresholds=Tier2Thresholds(require_hlz=require_hlz),
-    )
+    traded = forecast.loc[fits["first_prediction"].iloc[0] :]
+    verdicts: dict[str, StrategyVerdict] = {}
+    returns: dict[str, pd.DataFrame] = {}
+    backtests: dict[str, BacktestResult] = {}
+    for ending, terminal_return in ENDINGS.items():
+        books = trade_configurations(signals, traded, ctx, terminal_return)
+        returns[ending] = pd.DataFrame({name: book.returns for name, book in books.items()})
+        backtests[ending] = books["ensemble"]
+        verdicts[ending] = assess_strategy(
+            returns[ending],
+            judged="ensemble",
+            declared=["ensemble", "equal_weight", *(f"single:{name}" for name in signals)],
+            # The last signals are paid after the segment.
+            sessions=judgement.score_index[: -(EXECUTION_GAP + 1)],
+            gross_returns=books["ensemble"].gross_returns,
+            thresholds=Tier2Thresholds(require_hlz=require_hlz),
+        )
+    # The worse of the two speaks.
+    worse = min(verdicts, key=lambda e: (verdicts[e].accepted, verdicts[e].deflated_sharpe))
+    verdict = verdicts[worse]
+    if any(other.accepted for other in verdicts.values()) and not verdict.accepted:
+        verdict = replace(
+            verdict,
+            rejected_by="depends on what a stock that stopped trading was worth",
+            notes=f"at {worse}: {verdict.rejected_by}. {verdict.notes}".strip(),
+        )
     evidence = {
         "n_alphas": len(signals),
-        "n_configurations": len(books),
-        "net_returns": net_returns,
+        "n_configurations": len(returns[worse].columns),
+        "net_returns": returns[worse],
         "fits": fits,
-        "backtest": books["ensemble"],
+        "backtest": backtests[worse],
+        "endings": verdicts,
     }
     return verdict, evidence
 
@@ -247,6 +271,8 @@ def main() -> None:
     for name, value in (net.mean() / net.std() * TRADING_DAYS**0.5).items():
         print(f"    {name:<22} {value:+.2f}")
     print("\n" + evidence["backtest"].report())
+    for ending, judged in evidence["endings"].items():
+        print(f"\n  if a stock that stopped trading was worth {ending}: {judged.summary()}", end="")
     print(f"\nTier 2: {verdict.summary()}")
     print(f"  {verdict.explain_hurdle()}")
     if not verdict.accepted and verdict.notes:

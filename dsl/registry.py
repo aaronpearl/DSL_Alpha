@@ -11,7 +11,7 @@ govern what is admitted:
 
 1. **Causal only.** Every time-series operator reads `[t-w+1, t]` and nothing later.
 2. **Non-redundant.** No operator that is a short composition of others. `adv{d}`
-   from the paper is `ts_mean(mul(close, volume), d)`; the paper's `min(x, d)`/`max(x, d)`
+   from the paper is `ts_mean(dollar_volume, d)`; the paper's `min(x, d)`/`max(x, d)`
    are its own `ts_min`/`ts_max`. Aliases would give one computation two canonical
    forms and two hashes, defeating the population dedup the hash exists for.
 3. **Meaningful in a sector-neutral cross-section.** An operator that only makes

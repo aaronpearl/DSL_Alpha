@@ -283,6 +283,8 @@ def test_a_dividend_day_holds_the_dollars_that_were_paid(load):
     assert adjusted.iloc[350] == pytest.approx(10_000)
     assert panels["dollar_volume"][PAYER].iloc[350] == pytest.approx(9_900)
     np.testing.assert_allclose(panels["dollar_volume"][PAYER], kept[PAYER], rtol=1e-6)
+    move = panels["close"][PAYER].pct_change().abs().iloc[351]
+    assert panels["amihud_illiq"][PAYER].iloc[351] == pytest.approx(move / kept[PAYER].iloc[351])
 
 
 def test_the_liquidity_floor_and_the_book_use_the_dollars_that_were_paid(load):
@@ -293,10 +295,12 @@ def test_the_liquidity_floor_and_the_book_use_the_dollars_that_were_paid(load):
 
     ctx.sectors[PAYER] = "B"  # held all the same, to see what the book takes for its dollars
     signal = evaluate_alpha(WEEK, ctx)
-    book = trade_configurations({"week": signal}, signal, ctx)["ensemble"]
+    book = trade_configurations({"week": signal}, signal, ctx, 0.0)["ensemble"]
     raw = raw_bars(NAMES.index(PAYER))
     raw.loc[INDEX[100:], "close"] *= 0.1 * raw["close"].iloc[99] / raw["close"].iloc[100]
     real = (raw["close"] * raw["volume"]).rolling(20).mean().iloc[200:]
     held = book.weights[PAYER].abs().iloc[200:]
     limit = PortfolioConfig().max_participation * real / held
     assert held.min() > 0 and (book.capacity.iloc[200:] <= limit * 1.0001).all()
+    # It is the name with the least room on most days, so this also notices shares.
+    assert (book.capacity.iloc[200:] >= limit * 0.9999).mean() > 0.8

@@ -7,6 +7,8 @@ stored direction, and counted. Whether the verdict is right is in
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -17,6 +19,7 @@ from data.panels import UNIVERSE_PROVENANCE
 from dsl import evaluate_alpha, parse
 from research import strategy
 from search import split_context
+from validation.strategy import StrategyVerdict
 
 #: Before any session these panels are judged on.
 EARLY = pd.Timestamp("2004-01-01").date()
@@ -253,6 +256,46 @@ def test_an_alpha_without_a_signal_on_judged_days_rejects(stubbed, monkeypatch, 
     assert verdict.notes == "; ".join(
         f"single:{i:012x} covers {n} of {len(paid)} judged sessions" for i, n in ((2, 0), (3, 300))
     )
+
+
+def test_a_stock_that_stopped_trading_is_judged_at_both_values(stubbed, long_history, capsys):
+    """Held or not, the same name disappears in the middle of the judged days."""
+    judged = split_context(long_history, purge=5)[2].score_index
+    name, last = long_history.columns[0], judged[len(judged) // 2]
+    dead = long_history.index > last
+    ctx = replace(
+        long_history,
+        panels={field: panel.copy() for field, panel in long_history.panels.items()},
+        sectors=long_history.sectors.copy(),
+    )
+    for frame in (*ctx.panels.values(), ctx.sectors):
+        frame.loc[dead, name] = np.nan
+    verdict, evidence = strategy.assess(stubbed, ctx, horizon=5)
+    assert list(evidence["endings"]) == ["its last price", "a 30% loss"]
+    kept, lost = (judgement.net_sharpe for judgement in evidence["endings"].values())
+    assert kept != lost
+    assert verdict.deflated_sharpe == min(v.deflated_sharpe for v in evidence["endings"].values())
+    book = evidence["backtest"]
+    assert book.unresolved["name"].tolist() == [name] and book.unresolved["ended"].all()
+    assert "1 never traded again" in book.report()
+
+
+@pytest.mark.parametrize("answers", [(True, False), (False, True), (True, True), (False, False)])
+def test_a_conclusion_that_depends_on_an_assumed_value_is_not_established(
+    stubbed, long_history, monkeypatch, answers
+):
+    given = iter(answers)
+
+    def answer(*args, **kwargs):
+        accepted = next(given)
+        return StrategyVerdict(accepted, "" if accepted else "why", deflated_sharpe=0.9)
+
+    monkeypatch.setattr(strategy, "assess_strategy", answer)
+    verdict, _ = strategy.assess(stubbed, long_history, horizon=5)
+    assert verdict.accepted == all(answers)
+    if len(set(answers)) == 2:
+        assert verdict.rejected_by == "depends on what a stock that stopped trading was worth"
+        assert "why" in verdict.notes
 
 
 def test_the_signals_are_evaluated_not_fabricated(stubbed):
