@@ -119,6 +119,17 @@ CLOSED = [
             [(evaluated, 1, "2023-05-01", "2022-05-01")],
             "snapshot 1: read from 2023-05-01 to 2022-05-01, which is not a period",
         ),
+        # Dates that the snapshot itself does not have: after its end, and past it.
+        (
+            [(claimed, 2), (evaluated, 2, "2023-01-01", "2024-01-01")],
+            "snapshot 2: read from 2023-01-01 to 2024-01-01, and its own dates are "
+            "2004-01-02 to 2021-11-01",
+        ),
+        (
+            [(evaluated, 1, "2022-01-26", "2026-08-08")],
+            "snapshot 1: read from 2022-01-26 to 2026-08-08, and its own dates are "
+            "2004-01-02 to 2026-08-07",
+        ),
         (
             [(claimed, 1), (evaluated, 2, "2021-01-04", "2021-11-01")],
             "snapshot 1: opened.*snapshot 2: read from 2021-01-04",
@@ -179,6 +190,18 @@ def test_a_normal_version_7_library_loses_nothing(old):
 
     create_schema(old)
     assert everything(old)[1] == after
+
+
+def test_migration_11_clears_the_old_pruning_marks(old):
+    """They were made by verdicts that do not say which days they read."""
+    old.execute(
+        "INSERT INTO alpha (alpha_hash, expression, complexity, lookback, superseded_by) "
+        "VALUES ('b', 'cs_rank(open)', 2, 0, 'a')"
+    )
+    old.commit()
+    create_schema(old)
+    marks = old.execute("SELECT superseded_by FROM alpha").fetchall()
+    assert [row["superseded_by"] for row in marks] == [None, None]
 
 
 def test_an_empty_database_gets_the_whole_schema(old):
