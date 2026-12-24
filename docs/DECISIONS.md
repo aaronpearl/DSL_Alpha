@@ -73,7 +73,7 @@ as it is for now. This has to be settled before RS-06. It never decides the fixe
 best in training with its direct matches. Indirect matches join only if the connected group has at
 least four formulas and one matches all others. Repeat. Only each leader is judged; the others are
 neither tries nor finds. An earlier find by another formula, run or horizon is a miss. To settle
-before RS-06: noisy copies hide real ideas (6 of 20 found, 11 without); 1,000 formulas take 153 min.
+before RS-06: noisy copies hide real ideas (6 of 20 found, 11 without); 1,000 formulas: 153 min, estimated.
 
 **D17. The 1e-12 rule of EV-18 covers float64.** (2026-12, owner) Every command passes float64
 weights to `project_constraints`. Its old rounding of float32, up to 3.6e-9 away, is not copied.

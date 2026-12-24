@@ -17,5 +17,5 @@
     "scale estimate, grouping alone": "1,000 formulas take about 153 minutes and 1.6 GiB of sampled values at this panel size, and the old rule takes about 14 minutes when it can stop at 300 ideas"
   },
   "result": "pass",
-  "command": "python -m pytest -q --no-skip-postgres tests/evidence/test_ideas_not_copies.py. The scripts of the paired reproduction, the v13 replay and the timings were not kept in the repository. EV-15-5 repeats the paired one."
+  "command": "python -m pytest -q --no-skip-postgres tests/evidence/test_ideas_not_copies.py. The scripts of the paired reproduction, the v13 replay and the timings were not kept in the repository. EV-15-5 is a similar test, with copies made differently."
 }
