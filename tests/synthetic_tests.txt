@@ -1668,6 +1668,7 @@ tests/test_universe.py::test_sic_to_sector_returns_none_when_unmappable[9999]
 tests/test_universe.py::test_sic_to_sector_returns_none_when_unmappable[None]
 tests/test_universe.py::test_sic_to_sector_returns_none_when_unmappable[]
 tests/test_universe.py::test_sic_to_sector_returns_none_when_unmappable[abc]
+tests/test_universe.py::test_todays_att_is_sbc_all_along_and_not_the_company_it_bought
 tests/test_validation.py::test_a_measured_dispersion_changes_the_verdict
 tests/test_validation.py::test_a_missing_factor_column_is_an_error
 tests/test_validation.py::test_a_near_duplicate_names_the_one_it_restates
