@@ -198,7 +198,7 @@ def two_histories(conn, monkeypatch):
     `judge(formulas)` is today's run with a limit of one idea. U alone has a p-value of 0.06,
     which passes only if enough earlier finds loosen the bar.
     """
-    today, factors = world(seed=73708, real=1)
+    today, factors = world(seed=73708, real=2)
 
     def cut(panel):
         return panel.iloc[-1080:]
@@ -258,6 +258,22 @@ def test_an_earlier_find_is_compared_with_every_wording_of_an_idea(conn, two_his
     if not judged:
         assert judge([(UNRELATED, 0.95)]).expression.tolist() == [UNRELATED]
     assert tries(conn) == ([1e-6, 1.0] if judged else [1e-6, 0.06, 1.0])
+
+
+def test_an_earlier_find_of_another_idea_is_not_withdrawn(conn, two_histories):
+    """Two unrelated signals and a blend towards each: a chain, in which D16 sees two ideas."""
+    find, judge = two_histories
+    x, y = FIELDS[:2]
+
+    def mostly(a, b):
+        return f"cs_rank(add({a}, mul({b}, 0.58)))"
+
+    find(f"cs_rank({y})", 0.5)
+    find(mostly(y, x), 0.9)
+    report = judge([(f"cs_rank({x})", 0.9), (mostly(x, y), 0.8)])
+    assert report.formulas.tolist() == [2]
+    assert tries(conn) == [1e-6, 1e-6, 1.0]
+    assert newest(conn)[mostly(y, x)]["accepted"]
 
 
 def test_replacing_prices_from_admission_does_not_change_groups(conn, monkeypatch):

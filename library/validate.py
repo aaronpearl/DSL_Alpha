@@ -46,7 +46,7 @@ from validation.pipeline import Thresholds, Verdict, build_library, shared_bar
 from validation.redundancy import PCAReport, effective_trials, pca_report
 from validation.significance import FALSE_DISCOVERY_RATE
 
-from .ideas import Idea, admission_ideas
+from .ideas import Idea, admission_ideas, place_finds
 from .progress import Progress, _duration
 from .store import (
     CANNOT_BE_READ,
@@ -141,11 +141,8 @@ def one_find_per_idea(
     so it stays in the count. The first `n_judged` of `ideas` get their answer now, so nothing
     earlier counts as a find of them; any other idea keeps one.
 
-    A find that this study may not offer is in none of `ideas`. Such finds are grouped with each
-    other first, and a group that shares a wording with an idea states that idea as a whole.
-    Taken one by one, the find that links the others could leave them behind as separate ideas.
-
-    Returns each formula of such a group that a judged idea answers for.
+    A find that this study may not offer is in none of `ideas`, and is placed by what it says.
+    Returns each of those that a judged idea answers for.
     """
     idea_of = {
         str(member.alpha_hash): i
@@ -176,18 +173,18 @@ def one_find_per_idea(
         for trial in elsewhere
     ]
     answered: dict[str, str] = {}
-    for group in admission_ideas(rows, searched):
-        members = [group.row, *group.copies]
-        stated = [i for i, idea in enumerate(ideas) if idea.shares_a_wording(group)]
+    placed, unplaced = place_finds(rows, ideas, searched)
+    for i, found in placed:
+        for find in found if i in counted else found[1:]:
+            find.trial["p"] = 1.0
+        counted.add(i)
+        if i < n_judged:
+            leader = str(ideas[i].row.alpha_hash)
+            answered |= {str(find.alpha_hash): leader for find in found}
+    for idea in unplaced:
         # Of an unreadable formula nobody can say any more which idea it was.
-        again = group.signal is None or not counted.isdisjoint(stated)
-        for member in members if again else group.copies:
-            member.trial["p"] = 1.0
-        if not again:
-            counted.update(stated)
-        if stated and stated[0] < n_judged:
-            leader = str(ideas[stated[0]].row.alpha_hash)
-            answered |= {str(member.alpha_hash): leader for member in members}
+        for find in [idea.row, *idea.copies] if idea.signal is None else idea.copies:
+            find.trial["p"] = 1.0
     return answered
 
 

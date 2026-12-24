@@ -40,21 +40,12 @@ class Idea:
     signal: pd.DataFrame | None
     #: The rows of the formulas that restate it, strongest first.
     copies: list[Any] = field(default_factory=list)
-    #: What those say on the compared days. Only `admission_ideas` keeps it.
-    copied: list[pd.DataFrame] = field(default_factory=list)
 
     def restated_by(self, signal: pd.DataFrame) -> bool:
         """An inverted formula is the same idea, so the sign of the correlation is dropped."""
         if self.signal is None:
             return False
         return abs(alpha_correlation(signal, self.signal)) >= SAME_IDEA
-
-    def shares_a_wording(self, other: Idea) -> bool:
-        """Whether any formula of one restates any formula of the other."""
-        mine, theirs = (
-            [] if idea.signal is None else [idea.signal, *idea.copied] for idea in (self, other)
-        )
-        return any(abs(alpha_correlation(a, b)) >= SAME_IDEA for a in mine for b in theirs)
 
 
 def _signals(rows: Iterable[Any], searched: Context) -> Iterator[tuple[Idea, pd.DataFrame | None]]:
@@ -103,25 +94,68 @@ def _family(first: int, remaining: set[int], matches: list[set[int]]) -> set[int
     return direct
 
 
-def admission_ideas(rows: Iterable[Any], searched: Context) -> Iterator[Idea]:
-    """Group before limiting: even the weakest formula can match every member of a family."""
-    candidates: list[Idea] = []
+def _matches(formulas: list[Idea]) -> list[set[int]]:
+    """For each formula, the positions of those it matches directly, its own included."""
     matches: list[set[int]] = []
-    for i, (idea, _) in enumerate(_signals(rows, searched)):
+    for i, formula in enumerate(formulas):
         matches.append({i})
-        if idea.signal is not None:
-            for j, other in enumerate(candidates):
-                if other.restated_by(idea.signal):
-                    matches[i].add(j)
-                    matches[j].add(i)
-        candidates.append(idea)
+        for j, other in enumerate(formulas[:i]):
+            if formula.signal is not None and other.restated_by(formula.signal):
+                matches[i].add(j)
+                matches[j].add(i)
+    return matches
 
-    remaining = set(range(len(candidates)))
-    for i, leader in enumerate(candidates):
+
+def _grouped(formulas: list[Idea], matches: list[set[int]], remaining: set[int]) -> Iterator[Idea]:
+    """The ideas among the `remaining` formulas, each led by the first of them."""
+    for i in sorted(remaining):
         if i in remaining:
             family = _family(i, remaining, matches)
-            copies = [candidates[j] for j in sorted(family - {i})]
-            leader.copies = [copy.row for copy in copies]
-            leader.copied = [copy.signal for copy in copies if copy.signal is not None]
+            formulas[i].copies.extend(formulas[j].row for j in sorted(family - {i}))
             remaining.difference_update(family)
-            yield leader
+            yield formulas[i]
+
+
+def admission_ideas(rows: Iterable[Any], searched: Context) -> Iterator[Idea]:
+    """Group before limiting: even the weakest formula can match every member of a family."""
+    formulas = [idea for idea, _ in _signals(rows, searched)]
+    yield from _grouped(formulas, _matches(formulas), set(range(len(formulas))))
+
+
+def place_finds(
+    rows: Iterable[Any], ideas: list[Idea], searched: Context
+) -> tuple[list[tuple[int, list[Any]]], list[Idea]]:
+    """Which of `ideas` earlier finds state, and the ideas among the finds that state none.
+
+    The finds are formulas that `ideas` does not contain, and cannot regroup it. A find belongs to
+    an idea if D16 puts it with the leader, beside that idea's formulas and either alone or with
+    the other finds: one find can link another to the idea, and cannot cut it off.
+    """
+    finds = [find for find, _ in _signals(rows, searched)]
+    between = _matches(finds)
+    left = set(range(len(finds)))
+    placed = []
+    for i, idea in enumerate(ideas):
+        if idea.signal is None or not left:
+            continue
+        own = [Idea(idea.row, idea.signal), *(copy for copy, _ in _signals(idea.copies, searched))]
+        n = len(own)
+        touched = [
+            {j for j in left if (say := finds[j].signal) is not None and formula.restated_by(say)}
+            for formula in own
+        ]
+        if not any(touched):
+            continue
+        # The idea's formulas come first, then the finds.
+        matches = [a | {n + j for j in b} for a, b in zip(_matches(own), touched, strict=True)]
+        for j, others in enumerate(between):
+            matches.append({n + k for k in others} | {k for k in range(n) if j in touched[k]})
+        mine = set(range(n))
+        together = _family(0, mine | {n + j for j in left}, matches)
+        joined = {
+            j for j in left if n + j in together or n + j in _family(0, mine | {n + j}, matches)
+        }
+        if joined:
+            placed.append((i, [finds[j].row for j in sorted(joined)]))
+            left -= joined
+    return placed, list(_grouped(finds, between, left))
