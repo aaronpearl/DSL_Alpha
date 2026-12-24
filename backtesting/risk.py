@@ -279,3 +279,70 @@ def concentration(weights: pd.DataFrame, sectors: pd.DataFrame | None = None) ->
             frame = pd.concat(by_sector, axis=1)
             out["max_sector_share"] = float(frame.max(axis=1).mean())
     return out
+
+
+def feasible_weights(
+    target: pd.DataFrame,
+    sectors: pd.DataFrame,
+    limit: pd.DataFrame,
+    gross_exposure: float = 1.0,
+    passes: int = 10,
+) -> pd.DataFrame:
+    """Sector-neutral weights that never exceed a per-name limit.
+
+    `limit` is the smaller of the position cap and what the name's liquidity can carry; a
+    missing limit means no position. Neutrality is restored by shrinking the heavier side
+    of each sector, never by demeaning, because demeaning hands weight back to names whose
+    limit is zero. When the gross target cannot be reached inside the limits the book is
+    simply smaller, which is the honest answer.
+    """
+    bound = limit.reindex_like(target).fillna(0.0).clip(lower=0.0).to_numpy()
+    w = np.clip(np.nan_to_num(target.to_numpy(dtype=float)), -bound, bound)
+    labels = sectors.reindex_like(target).to_numpy()
+    groups = [labels == s for s in pd.unique(labels.ravel()) if not pd.isna(s)]
+    w = np.where(np.logical_or.reduce(groups), w, 0.0)
+
+    def balance(x: np.ndarray) -> np.ndarray:
+        for member in groups:
+            longs = np.where(member & (x > 0), x, 0.0).sum(axis=1, keepdims=True)
+            shorts = -np.where(member & (x < 0), x, 0.0).sum(axis=1, keepdims=True)
+            side = np.minimum(longs, shorts)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                up = np.where(longs > 0, side / longs, 0.0)
+                down = np.where(shorts > 0, side / shorts, 0.0)
+            x = np.where(member, np.where(x > 0, x * up, x * down), x)
+        return x
+
+    w = balance(w)
+    for _ in range(passes):
+        gross = np.abs(w).sum(axis=1, keepdims=True)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            scale = np.where(gross > 0, gross_exposure / gross, 0.0)
+        w = balance(np.clip(w * scale, -bound, bound))
+    gross = np.abs(w).sum(axis=1, keepdims=True)
+    w = np.where(gross > gross_exposure, w * gross_exposure / np.maximum(gross, 1e-300), w)
+    return pd.DataFrame(w, index=target.index, columns=target.columns)
+
+
+def balanced(
+    weights: np.ndarray, low: np.ndarray, high: np.ndarray, sector: np.ndarray, n_sectors: int
+) -> np.ndarray:
+    """One day's weights inside `low` and `high`, with every sector netting to zero.
+
+    The heavier side shrinks, and each name gives up the same share of what it can. When names
+    that cannot be sold keep that side too heavy, the names on the other side grow toward their
+    own bounds. What is left after that cannot be balanced today.
+    """
+
+    def move(x: np.ndarray, bound: np.ndarray, heavier: bool) -> np.ndarray:
+        net = np.bincount(sector, x, n_sectors)[sector]
+        side = x * net > 0 if heavier else x * net < 0
+        step = np.where(side, bound - x, 0.0)
+        total = np.bincount(sector, step, n_sectors)[sector]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            share = np.where(total != 0, np.minimum(-net / total, 1.0), 0.0)
+        return x + step * share
+
+    x = np.clip(weights, low, high)
+    x = move(x, np.clip(0.0, low, high), heavier=True)
+    return move(x, np.where(x > 0, high, low), heavier=False)

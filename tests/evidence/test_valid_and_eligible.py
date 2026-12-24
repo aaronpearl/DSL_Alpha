@@ -2,6 +2,8 @@
 the release and `data.publish` to the panel that research loads (DA-01). So do the dollars that
 were really traded (DA-03)."""
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -293,14 +295,15 @@ def test_the_liquidity_floor_and_the_book_use_the_dollars_that_were_paid(load):
     assert ctx.sectors[PAYER].iloc[60:100].notna().all()
     assert ctx.sectors[PAYER].iloc[200:].isna().all()
 
-    ctx.sectors[PAYER] = "B"  # held all the same, to see what the book takes for its dollars
+    # Held all the same, to see what the book takes for its dollars.
+    ctx = replace(ctx, sectors=ctx.sectors.assign(**{PAYER: "B"}))
     signal = evaluate_alpha(WEEK, ctx)
     book = trade_configurations({"week": signal}, signal, ctx, 0.0)["ensemble"]
     raw = raw_bars(NAMES.index(PAYER))
     raw.loc[INDEX[100:], "close"] *= 0.1 * raw["close"].iloc[99] / raw["close"].iloc[100]
     real = (raw["close"] * raw["volume"]).rolling(20).mean().iloc[200:]
+    limit = PortfolioConfig().max_participation * real / PortfolioConfig().capital
     held = book.weights[PAYER].abs().iloc[200:]
-    limit = PortfolioConfig().max_participation * real / held
-    assert held.min() > 0 and (book.capacity.iloc[200:] <= limit * 1.0001).all()
-    # It is the name with the least room on most days, so this also notices shares.
-    assert (book.capacity.iloc[200:] >= limit * 0.9999).mean() > 0.8
+    assert (held <= limit * 1.0001).all()
+    # On many days it has reached that limit, so this also notices shares.
+    assert (held >= limit * 0.9999).mean() > 0.2
