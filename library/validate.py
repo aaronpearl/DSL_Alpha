@@ -18,6 +18,7 @@ Each run adds a judgement with the exact set of tries it counted, and changes no
 
 One discovery is one independent idea. Formulas that rank the stocks alike on the search days
 are one idea: its best formula in training is judged, and the others get no verdict of their own.
+Of two that cannot be compared the weaker one is not judged and counts as a try that failed.
 
 Candidates are offered best-first, so the similarity stored with each accepted alpha is to
 the stronger ones before it.
@@ -49,6 +50,7 @@ from validation.significance import FALSE_DISCOVERY_RATE
 from .ideas import Idea, admission_ideas, place_finds
 from .progress import Progress, _duration
 from .store import (
+    CANNOT_BE_COMPARED,
     CANNOT_BE_READ,
     Connection,
     best_in_training,
@@ -142,6 +144,7 @@ def one_find_per_idea(
     earlier counts as a find of them; any other idea keeps one.
 
     A find that this study may not offer is in none of `ideas`, and is placed by what it says.
+    One that cannot be compared with what counts already is a miss: it may be the same idea.
     Returns each of those that a judged idea answers for.
     """
     idea_of = {
@@ -157,7 +160,7 @@ def one_find_per_idea(
         i = idea_of.get(str(trial["alpha"]))
         if i is None:
             elsewhere.append(trial)
-        elif i in counted or ideas[i].signal is None:
+        elif i in counted or ideas[i].signal is None or ideas[i].not_compared:
             trial["p"] = 1.0
         else:
             counted.add(i)
@@ -173,10 +176,13 @@ def one_find_per_idea(
         for trial in elsewhere
     ]
     answered: dict[str, str] = {}
-    for i, found in place_finds(rows, ideas, searched):
+    for i, found, unclear in place_finds(rows, ideas, searched):
         for find in found if i in counted else found[1:]:
             find.trial["p"] = 1.0
-        counted.add(i)
+        if found:
+            counted.add(i)
+        for find in unclear if i in counted else []:
+            find.trial["p"] = 1.0
         if i < n_judged:
             leader = str(ideas[i].row.alpha_hash)
             answered |= {str(find.alpha_hash): leader for find in found}
@@ -185,8 +191,9 @@ def one_find_per_idea(
     unanswered = [find for find in rows if str(find.alpha_hash) not in answered]
     for group in [*admission_ideas(rows, searched), *admission_ideas(unanswered, searched)]:
         low = [f for f in [group.row, *group.copies] if f.trial["p"] <= FALSE_DISCOVERY_RATE]
-        # Of an unreadable formula nobody can say any more which idea it was.
-        for find in low if group.signal is None else low[1:]:
+        # Of an unreadable formula nobody can say any more which idea it was, nor of one that
+        # cannot be compared with a stronger one.
+        for find in low if group.signal is None or group.not_compared else low[1:]:
             find.trial["p"] = 1.0
     return answered
 
@@ -322,30 +329,47 @@ def validate_library(
     signs: list[float | None] = []
     keep: list[Any] = []
     broken: list[Any] = []
-    unreadable: list[Verdict] = []
-    for row in frame.itertuples():
-        try:
-            parsed.append(parse(str(row.expression)))
-        except Exception:  # noqa: BLE001 - named below, and counted as a failed try
-            broken.append(row)
-            unreadable.append(
-                Verdict(
-                    expression=str(row.expression),
-                    alpha_hash=str(row.alpha_hash),
-                    rejected_by=CANNOT_BE_READ,
-                    decision_p=1.0,
-                )
+    not_judged: list[Verdict] = []
+
+    def fail(row: Any, reason: str, notes: str = "") -> None:
+        """Not judged, named below, and counted as a failed try."""
+        broken.append(row)
+        not_judged.append(
+            Verdict(
+                expression=str(row.expression),
+                alpha_hash=str(row.alpha_hash),
+                rejected_by=reason,
+                decision_p=1.0,
+                notes=notes,
             )
+        )
+
+    for row, idea in zip(frame.itertuples(), ideas, strict=True):
+        try:
+            expr = parse(str(row.expression))
+        except Exception:  # noqa: BLE001 - `fail` names it
+            fail(row, CANNOT_BE_READ)
             continue
+        if idea.not_compared:
+            fail(row, CANNOT_BE_COMPARED, idea.not_compared)
+            continue
+        parsed.append(expr)
         signs.append(cast(float | None, row.in_sample_ic))
         keep.append(row)
 
+    unreadable = [v.expression for v in not_judged if v.rejected_by == CANNOT_BE_READ]
     if unreadable:
         plural = len(unreadable) > 1
         print(
             f"{len(unreadable)} stored formula{'s' if plural else ''} cannot be read and "
-            f"count{'' if plural else 's'} as tried: " + "; ".join(v.expression for v in unreadable)
+            f"count{'' if plural else 's'} as tried: " + "; ".join(unreadable)
         )
+    for verdict in not_judged:
+        if verdict.rejected_by == CANNOT_BE_COMPARED:
+            print(
+                f"not judged, counted as a try that failed: {verdict.expression} "
+                f"{CANNOT_BE_COMPARED} {verdict.notes}"
+            )
     offered = [str(value) for value in frame.alpha_hash]
     # What a verdict reads: nothing after the admission days.
     inputs = fingerprint_inputs(oos, factors=factors.loc[: oos.index[-1]])
@@ -373,14 +397,14 @@ def validate_library(
             thresholds=thresholds,
             population=None,
             in_sample_ic=signs,
-            earlier=[trial["p"] for trial in others] + [v.decision_p for v in unreadable],
+            earlier=[trial["p"] for trial in others] + [v.decision_p for v in not_judged],
             trial_sr_std=trial_sr_std,
             on_measured=bar.update if bar else None,
         )
-        verdicts = [*result.verdicts, *unreadable]
+        verdicts = [*result.verdicts, *not_judged]
         judged = [{"alpha": v.alpha_hash, "horizon": horizon, "p": v.decision_p} for v in verdicts]
         trials = [*judged, *others]
-        for verdict in unreadable:
+        for verdict in not_judged:
             verdict.p_bar = shared_bar([trial["p"] for trial in trials], FALSE_DISCOVERY_RATE)
             verdict.judged_with = len(trials)
             verdict.judged_through = oos.index[-1].date()

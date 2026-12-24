@@ -13,6 +13,7 @@ for that; how often it is wrong is measured in `tests/evidence/test_false_alarms
 from __future__ import annotations
 
 import warnings
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
@@ -370,6 +371,72 @@ def alpha_correlation(a: pd.DataFrame, b: pd.DataFrame, min_names: int = 20) -> 
     both = a.notna() & b.notna()
     values = _row_corr(_row_ranks(a.where(both)), _row_ranks(b.where(both)), min_names)
     return float(np.nanmean(values)) if np.isfinite(values).any() else float("nan")
+
+
+def whole_ranks(signal: pd.DataFrame) -> np.ndarray:
+    """Twice the per-date ranks, which ties cannot make fractional, and 0 for a missing value."""
+    return (2 * signal.rank(axis=1)).fillna(0).to_numpy(dtype=np.uint16)
+
+
+def _numbered(sets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The different rows among these packed sets of names, and which of them each row is."""
+    numbers: dict[bytes, int] = {}
+    rows = np.ascontiguousarray(sets).view(f"V{sets.shape[1]}").ravel().tolist()
+    which = np.array([numbers.setdefault(row, len(numbers)) for row in rows])
+    return np.frombuffer(b"".join(numbers), dtype=np.uint8).reshape(-1, sets.shape[1]), which
+
+
+def _unit_ranks(rows: np.ndarray) -> np.ndarray:
+    """Rank each row again within itself, centred and scaled to length one. NaN if it is flat.
+
+    The entries are small whole numbers, so counting them ranks them, ties included.
+    """
+    n, width = len(rows), int(rows.max()) + 1
+    cell = rows + width * np.arange(n)[:, None]
+    up_to = np.bincount(cell.ravel(), minlength=n * width).reshape(n, width).cumsum(axis=1).ravel()
+    dev = up_to[cell] + up_to[cell - 1] - float(rows.shape[1])
+    size = np.sqrt((dev**2).sum(axis=1, keepdims=True))
+    return np.divide(dev, size, out=np.full_like(dev, np.nan), where=size > 0)
+
+
+def rank_correlations(
+    first: Sequence[np.ndarray], second: Sequence[np.ndarray], min_names: int
+) -> np.ndarray:
+    """`alpha_correlation` of each signal in `first` with each in `second`, over every date.
+
+    Both hold `whole_ranks`. A pair is ranked on the names that both cover. On one date many
+    pairs share that set of names, so each set is ranked once and all its pairs are multiplied
+    out together.
+    """
+    same = first is second
+    total = np.zeros((len(first), len(second)))
+    dates = np.zeros(total.shape, dtype=int)
+    for start in range(0, len(first[0]) if len(first) and len(second) else 0, 64):
+        a = np.stack([ranks[start : start + 64] for ranks in first], axis=1).astype(np.int64)
+        b = (
+            a
+            if same
+            else np.stack([ranks[start : start + 64] for ranks in second], axis=1).astype(np.int64)
+        )
+        for x, y in zip(a, b, strict=True):
+            sets_x, of_x = _numbered(np.packbits(x > 0, axis=1))
+            sets_y, of_y = (sets_x, of_x) if same else _numbered(np.packbits(y > 0, axis=1))
+            shared, of_pair = _numbered((sets_x[:, None] & sets_y).reshape(-1, sets_x.shape[1]))
+            of_pair = of_pair.reshape(len(sets_x), len(sets_y))
+            for number, packed in enumerate(shared):
+                names = np.flatnonzero(np.unpackbits(packed))
+                if len(names) < min_names:
+                    continue
+                here = of_pair == number
+                rows = np.flatnonzero(here.any(axis=1)[of_x])
+                cols = np.flatnonzero(here.any(axis=0)[of_y])
+                left = _unit_ranks(x[np.ix_(rows, names)])
+                right = left if same else _unit_ranks(y[np.ix_(cols, names)])
+                rho = left @ right.T
+                usable = here[np.ix_(of_x[rows], of_y[cols])] & np.isfinite(rho)
+                total[np.ix_(rows, cols)] += np.where(usable, rho, 0.0)
+                dates[np.ix_(rows, cols)] += usable
+    return np.divide(total, dates, out=np.full(total.shape, np.nan), where=dates > 0)
 
 
 def deflated_sharpe_ratio(

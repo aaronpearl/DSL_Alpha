@@ -8,16 +8,18 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import numpy as np
 import pytest
 from conftest import make_context
 
-from dsl import canonical, expr_hash, parse
+from backtesting.metrics import alpha_correlation
+from dsl import canonical, evaluate_alpha, expr_hash, parse
 from library.store import recorded_verdicts
 from library.validate import validate_library
 from research.strategy import build_signals
 from search import split_context
 from tests.evidence.test_admission import FIELDS, world
-from tests.test_library import TWENTY, _record_run, judge_top  # noqa: F401
+from tests.test_library import TWENTY, _factor_frame, _record_run, judge_top  # noqa: F401
 from validation.attribution import Attribution
 from validation.pipeline import Significance, Verdict
 
@@ -333,3 +335,144 @@ def test_which_formulas_are_copies_is_asked_of_the_search_days_only(conn, judge,
     judge(limit=20)
     admission = split_context(STUDY, purge=5)[1]
     assert seen and max(seen) < admission.score_index[0]
+
+
+RIVALS = ["cs_rank(open)", "cs_rank(volume)", "cs_rank(close)", "cs_rank(ts_returns(close, 10))"]
+
+
+@pytest.fixture
+def judge_rivals(conn, monkeypatch):
+    """Judge `RIVALS`, strongest first, on these opening prices and volumes.
+
+    The first two are sure to be real. The third passes only if both of them are finds.
+    """
+    p_values = dict(zip(RIVALS, [1e-6, 1e-6, 0.07, 0.9], strict=True))
+
+    def measure(expr, *args, **kwargs):
+        verdict = certain(expr, *args, **kwargs)
+        verdict.significance = Significance(tstat=2.1, p_value=p_values[canonical(expr)])
+        return verdict
+
+    monkeypatch.setattr("validation.pipeline.measure", measure)
+
+    def run(ctx, first, second, formulas=RIVALS, limit=300, best=0.9):
+        ctx.panels["open"][:] = 100 + first
+        ctx.panels["volume"][:] = 1e6 + 1000 * second
+        _record_run(conn, ctx, [(text, best - i / 10) for i, text in enumerate(formulas)], trials=4)
+        return validate_library(
+            conn, ctx, ctx.index[-1], _factor_frame(ctx.index), limit=limit, show_progress=False
+        ).set_index("expression")
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("sessions", "every", "mostly", "correlation"),
+    [(2700, 8, "alike", 0.875), (1500, 4, "alike", 0.937), (1500, 4, "apart", 0.250)],
+)
+def test_every_search_day_decides_whether_two_formulas_are_one_idea(
+    conn, judge_rivals, sessions, every, mostly, correlation
+):
+    """The odd days return at a fixed interval, so a sample at that interval sees only them."""
+    ctx = make_context(seed=88431, n_dates=sessions)
+    rng = np.random.default_rng(88431)
+    x, noise = rng.normal(size=ctx.sectors.shape), rng.normal(size=ctx.sectors.shape)
+    odd = np.arange(sessions)[:, None] % every == 0
+    other = noise if every == 8 else x + 0.75 * noise
+    y = np.where(odd, other, x) if mostly == "alike" else np.where(odd, x, noise)
+    report = judge_rivals(ctx, x, y)
+    searched = split_context(ctx, purge=5)[0]
+    first, second = (evaluate_alpha(parse(text), searched) for text in RIVALS[:2])
+    assert alpha_correlation(first, second) == pytest.approx(correlation, abs=0.005)
+    if mostly == "alike":
+        assert report.formulas.to_dict() == {RIVALS[0]: 2, RIVALS[2]: 1, RIVALS[3]: 1}
+        assert tries(conn) == [1e-6, 0.07, 0.9] and not report.accepted[RIVALS[2]]
+    else:
+        assert report.formulas.to_dict() == dict.fromkeys(RIVALS, 1)
+
+
+def only(ctx, names, values):
+    """These values for the names in this slice, and none for the others."""
+    kept = np.full(ctx.sectors.shape, np.nan)
+    kept[:, names] = values[:, names]
+    return kept
+
+
+def test_a_copy_that_covers_few_names_is_still_a_copy(conn, judge_rivals):
+    """Admission measures a signal on 16 names of one sector, so it can be compared on them."""
+    ctx = make_context(seed=88433, n_dates=900)
+    x = only(ctx, slice(0, 16), np.random.default_rng(88433).normal(size=ctx.sectors.shape))
+    report = judge_rivals(ctx, x, x)
+    assert report.formulas[RIVALS[0]] == 2 and RIVALS[1] not in report.index
+    assert tries(conn) == [1e-6, 0.07, 0.9] and not report.accepted[RIVALS[2]]
+
+
+def test_of_two_signals_that_cannot_be_compared_the_weaker_one_is_a_failed_try(
+    conn, judge_rivals, capsys
+):
+    """They share no names, so nobody can say whether they are one idea or two."""
+    ctx = make_context(seed=88433, n_dates=900)
+    x = np.random.default_rng(88433).normal(size=ctx.sectors.shape)
+    report = judge_rivals(ctx, only(ctx, slice(0, 16), x), only(ctx, slice(16, 32), x))
+    assert (
+        f"not judged, counted as a try that failed: {RIVALS[1]} "
+        f"cannot be compared with the stronger {RIVALS[0]}" in capsys.readouterr().out
+    )
+    assert report.accepted[RIVALS[0]] and not report.accepted[RIVALS[1]]
+    assert report.rejected_by[RIVALS[1]] == "cannot be compared"
+    assert tries(conn) == [1e-6, 0.07, 0.9, 1.0] and not report.accepted[RIVALS[2]]
+    row = conn.execute(
+        "SELECT v.notes, v.decision_p, v.judged_with FROM verdict v JOIN alpha a USING (alpha_hash)"
+        " WHERE a.expression = %s",
+        (RIVALS[1],),
+    ).fetchone()
+    assert row == {"notes": f"with the stronger {RIVALS[0]}", "decision_p": 1, "judged_with": 4}
+
+
+@pytest.mark.parametrize("offered", [True, False], ids=["outside-the-limit", "not-offered"])
+def test_an_earlier_find_that_cannot_be_compared_with_a_judged_idea_is_a_miss(
+    conn, judge_rivals, offered
+):
+    """It may be the idea that is judged now, which would then be two finds."""
+    ctx = make_context(seed=88433, n_dates=900)
+    x = np.random.default_rng(88433).normal(size=ctx.sectors.shape)
+    first, second = only(ctx, slice(0, 16), x), only(ctx, slice(16, 32), x)
+    assert judge_rivals(ctx, first, second, RIVALS[1:2]).accepted.all()
+    if not offered:
+        conn.execute("UPDATE search_run SET offered_before = %s", (ctx.index[-1].date(),))
+    judge_rivals(ctx, first, second, RIVALS[:1], limit=1)
+    assert tries(conn) == [1e-6, 1.0]
+
+
+@pytest.mark.parametrize("offered", [True, False], ids=["outside-the-limit", "not-offered"])
+def test_two_earlier_finds_that_cannot_be_compared_are_one_find(conn, judge_rivals, offered):
+    ctx = make_context(seed=88433, n_dates=900)
+    x = np.random.default_rng(88433).normal(size=ctx.sectors.shape)
+    panels = ctx, only(ctx, slice(0, 16), x), only(ctx, slice(16, 32), x)
+    for i, score in [(1, 0.5), (0, 0.6)]:
+        assert judge_rivals(*panels, RIVALS[i : i + 1], limit=1, best=score).accepted.all()
+        if not offered:
+            # Known to searches of later days only, so the next run may not offer it.
+            conn.execute("UPDATE search_run SET offered_before = %s", (ctx.index[-1].date(),))
+    report = judge_rivals(*panels, RIVALS[2:3], limit=1)
+    assert tries(conn) == [1e-6, 0.07, 1.0] and not report.accepted.any()
+
+
+def test_a_signal_without_values_on_the_search_days_stops_no_other(conn, judge_rivals):
+    """It can be compared with nothing, itself included, so it is the one that fails."""
+    ctx = make_context(seed=88433, n_dates=900)
+    x, y = np.random.default_rng(88433).normal(size=(2, *ctx.sectors.shape))
+    x[ctx.index < split_context(ctx, purge=5)[1].score_index[0]] = np.nan
+    report = judge_rivals(ctx, x, y)
+    assert report.rejected_by[RIVALS[0]] == "cannot be compared"
+    assert report.accepted[RIVALS[1]]
+
+
+def test_nor_does_it_take_back_an_earlier_find(conn, judge_rivals):
+    ctx = make_context(seed=88433, n_dates=900)
+    x, y = np.random.default_rng(88433).normal(size=(2, *ctx.sectors.shape))
+    x[ctx.index < split_context(ctx, purge=5)[1].score_index[0]] = np.nan
+    assert judge_rivals(ctx, x, y, RIVALS[1:2]).accepted.all()
+    conn.execute("UPDATE search_run SET offered_before = %s", (ctx.index[-1].date(),))
+    judge_rivals(ctx, x, y, RIVALS[:1])
+    assert tries(conn) == [1e-6, 1.0]

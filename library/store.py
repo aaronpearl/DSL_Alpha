@@ -57,6 +57,8 @@ PASSWORD_FILE_VAR = "DSL_ALPHA_PASSWORD_FILE"
 
 #: Why a stored formula that no longer parses is rejected.
 CANNOT_BE_READ = "cannot be read"
+#: Why one is rejected that may be the idea of a stronger formula, for all anybody can tell.
+CANNOT_BE_COMPARED = "cannot be compared"
 
 
 class LibraryError(Exception):

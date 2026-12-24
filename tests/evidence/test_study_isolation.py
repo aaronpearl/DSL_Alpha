@@ -131,10 +131,11 @@ def test_only_a_formula_that_cannot_be_read_is_passed_over(conn, monkeypatch, ca
         library_seed(conn, searched, before, 10)
 
 
-def test_an_idea_keeps_the_days_it_compares_and_not_the_whole_signal(conn, histories):
+def test_an_idea_keeps_every_day_in_a_quarter_of_the_memory(conn, histories):
     later = histories[1]
     searched, admission, _ = split_context(later, purge=5)
     rows = best_in_training(conn, admission.score_index[0]).itertuples()
     idea, signal = next(different_ideas(rows, searched))
-    assert len(idea.signal) < len(signal) / 4
-    assert not np.shares_memory(idea.signal.to_numpy(), signal.to_numpy())
+    assert idea.signal.shape == signal.shape
+    assert idea.signal.nbytes <= signal.to_numpy().nbytes / 4
+    assert not np.shares_memory(idea.signal, signal.to_numpy())
