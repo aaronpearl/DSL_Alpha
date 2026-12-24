@@ -222,7 +222,7 @@ def build(make, seed, formulas=SIGNALS, **details):
     stored = pd.DataFrame(
         {"alpha_hash": range(len(formulas)), "expression": [canonical(f) for f in formulas]}
     )
-    ideas = pick_ideas(stored, make(seed + 10**6, **details)[0], len(stored), show=False)
+    ideas, _ = pick_ideas(stored, make(seed + 10**6, **details)[0], len(stored), show=False)
     picked = [formulas[idea.row.alpha_hash] for idea in ideas]
     signs = [0.01] * len(picked)
     pool = build_library(picked, *make(seed, **details), n_trials=1, in_sample_ic=signs)

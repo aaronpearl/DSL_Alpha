@@ -28,7 +28,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterator
 from dataclasses import asdict
-from itertools import islice
 from time import perf_counter
 from types import SimpleNamespace
 from typing import Any, cast
@@ -98,8 +97,10 @@ def candidates(conn: Connection, first_admitted: pd.Timestamp) -> pd.DataFrame:
     return best_in_training(conn, first_admitted)
 
 
-def pick_ideas(rows: pd.DataFrame, searched: Context, limit: int, show: bool) -> list[Idea]:
-    """The first `limit` different ideas, each led by its best formula in training.
+def pick_ideas(
+    rows: pd.DataFrame, searched: Context, limit: int, show: bool
+) -> tuple[list[Idea], dict[str, str]]:
+    """The strongest ideas to judge and the family of every eligible formula.
 
     Which formulas are copies is asked of the search days, before anything is measured on the
     days that admit.
@@ -112,7 +113,13 @@ def pick_ideas(rows: pd.DataFrame, searched: Context, limit: int, show: bool) ->
             if bar:
                 bar.update(i)
 
-    ideas = list(islice(admission_ideas(ranked(), searched), limit))
+    all_ideas = list(admission_ideas(ranked(), searched))
+    ideas = all_ideas[:limit]
+    families = {
+        str(member.alpha_hash): str(idea.row.alpha_hash)
+        for idea in all_ideas
+        for member in [idea.row, *idea.copies]
+    }
     if bar:
         bar.close()
     n = sum(1 + len(idea.copies) for idea in ideas)
@@ -122,11 +129,15 @@ def pick_ideas(rows: pd.DataFrame, searched: Context, limit: int, show: bool) ->
         )
     else:
         print(f"judging the strongest {len(ideas)} ideas, stated by {n} of {len(rows)} formulas")
-    return ideas
+    return ideas, families
 
 
 def one_find_per_idea(
-    conn: Connection, others: list[dict[str, Any]], ideas: list[Idea], searched: Context
+    conn: Connection,
+    others: list[dict[str, Any]],
+    ideas: list[Idea],
+    families: dict[str, str],
+    searched: Context,
 ) -> dict[str, str]:
     """Turn every earlier find that states an idea again into a miss, in place.
 
@@ -134,7 +145,19 @@ def one_find_per_idea(
     another horizon, would loosen the bar for everything judged beside it. It was still tried,
     so it stays in the count. Returns each such formula with the one that speaks for it now.
     """
-    finds = [trial for trial in others if trial["p"] <= FALSE_DISCOVERY_RATE]
+    selected = {str(idea.row.alpha_hash) for idea in ideas}
+    seen = selected.copy()
+    finds = []
+    for trial in others:
+        if trial["p"] > FALSE_DISCOVERY_RATE:
+            continue
+        family = families.get(str(trial["alpha"]))
+        if family is None:
+            finds.append(trial)
+        elif family in seen:
+            trial["p"] = 1.0
+        else:
+            seen.add(family)
     text = {
         row["alpha_hash"]: row["expression"]
         for row in conn.execute(
@@ -261,7 +284,7 @@ def validate_library(
             "they are left out of the attribution"
         )
     n_trials = total_trials(conn)
-    ideas = pick_ideas(stored, train, limit, show_progress)
+    ideas, families = pick_ideas(stored, train, limit, show_progress)
     frame = pd.DataFrame([idea.row for idea in ideas])
     copies_of = {str(idea.row.alpha_hash): idea.copies for idea in ideas}
 
@@ -323,7 +346,7 @@ def validate_library(
     others = tried_on(
         conn, snapshot, inputs, horizon, oos.score_index, offered, judgement.score_index[0]
     )
-    answered = one_find_per_idea(conn, others, ideas, train)
+    answered = one_find_per_idea(conn, others, ideas, families, train)
     if others:
         print(f"{len(others)} other tests were made on these days before and count as tried")
 

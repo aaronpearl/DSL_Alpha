@@ -6,21 +6,27 @@ copies of one real signal are forty finds, and let worthless signals in beside t
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from conftest import make_context
 
+from dsl import canonical, expr_hash, parse
 from library.store import recorded_verdicts
 from library.validate import validate_library
 from research.strategy import build_signals
 from search import split_context
 from tests.evidence.test_admission import FIELDS, world
 from tests.test_library import TWENTY, _record_run, judge_top  # noqa: F401
+from validation.attribution import Attribution
+from validation.pipeline import Significance, Verdict
 
 STUDY = make_context(seed=0, n_dates=900)
 FIRST_JUDGED = split_context(STUDY, purge=5)[2].score_index[0]
 LEADER = TWENTY[0]
 #: What `LEADER` says, in other words. Every one of them is as sure as it is.
 COPIES = [f"mul({LEADER}, {factor})" for factor in range(2, 12)]
+INVERTED = f"mul({LEADER}, -1)"
 
 
 @pytest.fixture
@@ -111,6 +117,79 @@ def test_one_formula_at_two_horizons_is_one_find(conn, judge):
     assert tries(conn) == [1e-6, 1.0]
     stored = [(r["horizon"], r["accepted"]) for r in recorded_verdicts(conn)]
     assert stored == [(5, True), (10, True)], "the other horizon keeps its own answer"
+
+
+def test_a_rejection_on_this_download_does_not_hide_a_newer_accepted_copy(conn, judge, monkeypatch):
+    assert not judge(limit=1, first=0.9, on=STUDY).accepted.any()
+    refreshed = replace(STUDY, panels={**STUDY.panels, "volume": STUDY.panels["volume"] * 2})
+    assert judge(limit=1, first=1e-6, on=refreshed).accepted.all()
+    assert traded(conn) == 1
+    _record_run(conn, STUDY, [(INVERTED, 0.9)], trials=9, ic_mean=-0.01)
+    monkeypatch.setattr("validation.pipeline.measure", certain)
+    report = judge(limit=1, on=STUDY)
+    assert report.expression.tolist() == [INVERTED]
+    assert report.accepted.tolist() == [True]
+    assert newest(conn)[LEADER]["rejected_by"] == "restates a stronger formula"
+    assert set(build_signals(conn, STUDY, 50, FIRST_JUDGED, 5)) == {expr_hash(parse(INVERTED))[:12]}
+
+
+def certain(expr, ctx, factors, n_trials, in_sample_ic, **kwargs):
+    """Strong measured evidence so the grouping and the decision are isolated."""
+    return Verdict(
+        expression=canonical(expr),
+        alpha_hash=expr_hash(expr),
+        orientation=1.0 if in_sample_ic > 0 else -1.0,
+        significance=Significance(tstat=8.0, p_value=1e-6),
+        attribution=Attribution(0.001, 0.25, alpha_tstat=8.0, r_squared=0.0, n_obs=900),
+    )
+
+
+@pytest.mark.parametrize("first_horizon", [5, 10])
+def test_the_limit_does_not_hide_the_common_match_of_earlier_finds(
+    conn, monkeypatch, first_horizon
+):
+    ctx, factors = world(seed=73708, real=1)
+    refreshed = replace(ctx, panels={**ctx.panels, "volume": ctx.panels["volume"] * 2})
+    copies = [f"cs_rank(add({FIELDS[0]}, mul(ts_delay({name}, 240), 0.6)))" for name in FIELDS[1:4]]
+    original, unrelated = (f"cs_rank({name})" for name in (FIELDS[0], FIELDS[4]))
+
+    monkeypatch.setattr("validation.pipeline.measure", certain)
+
+    def run(on, horizon):
+        return validate_library(
+            conn, on, on.index[-1], factors, limit=1, horizon=horizon, show_progress=False
+        )
+
+    _record_run(conn, ctx, [(copies[0], 0.4)], trials=1)
+    assert run(ctx, first_horizon).accepted.tolist() == [True]
+    _record_run(conn, ctx, [(copies[1], 0.5)], trials=1)
+    assert run(refreshed, 10 if first_horizon == 5 else 5).accepted.tolist() == [True]
+
+    _record_run(conn, ctx, [(unrelated, 0.9), (copies[2], 0.3), (original, 0.2)], trials=3)
+    assert run(ctx, 5).expression.tolist() == [unrelated]
+    assert tries(conn) == [1e-6, 1e-6, 1.0], "the earlier family is one find beside the new one"
+
+
+def test_replacing_prices_from_admission_does_not_change_groups(conn, monkeypatch):
+    ctx, factors = world(seed=73708, real=1)
+    _, admission, _ = split_context(ctx, purge=5)
+    first = admission.score_index[0]
+    changed, _ = world(seed=431, real=0)
+    panels = {name: panel.copy() for name, panel in ctx.panels.items()}
+    for name, panel in panels.items():
+        panel.loc[first:] = changed.panels[name].loc[first:]
+    copies = [f"cs_rank(add({FIELDS[0]}, mul(ts_delay({name}, 240), 0.6)))" for name in FIELDS[1:4]]
+    formulas = [*copies, f"cs_rank({FIELDS[0]})", f"cs_rank({FIELDS[4]})"]
+    _record_run(conn, ctx, [(text, 0.9 - i / 10) for i, text in enumerate(formulas)], trials=5)
+    monkeypatch.setattr("validation.pipeline.measure", certain)
+
+    def groups(on):
+        report = validate_library(conn, on, on.index[-1], factors, limit=2, show_progress=False)
+        return report.set_index("expression").formulas.to_dict()
+
+    expected = {copies[0]: 4, formulas[-1]: 1}
+    assert groups(ctx) == expected
+    assert groups(replace(ctx, panels=panels)) == expected
 
 
 def test_which_formulas_are_copies_is_asked_of_the_search_days_only(conn, judge, monkeypatch):
