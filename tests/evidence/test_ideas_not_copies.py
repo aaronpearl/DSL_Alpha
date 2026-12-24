@@ -192,6 +192,18 @@ def test_replacing_prices_from_admission_does_not_change_groups(conn, monkeypatc
     assert groups(replace(ctx, panels=panels)) == expected
 
 
+def test_an_unreadable_previous_find_outside_the_limit_counts_as_a_miss(conn, judge, monkeypatch):
+    assert judge(limit=1, first=1e-6).accepted.tolist() == [True]
+    conn.execute(
+        "UPDATE alpha SET expression = 'gone(close)' WHERE alpha_hash = %s",
+        (expr_hash(parse(LEADER)),),
+    )
+    _record_run(conn, STUDY, [(TWENTY[1], 0.9)], trials=1)
+    monkeypatch.setattr("validation.pipeline.measure", certain)
+    assert judge(limit=1).expression.tolist() == [TWENTY[1]]
+    assert tries(conn) == [1e-6, 1.0]
+
+
 def test_which_formulas_are_copies_is_asked_of_the_search_days_only(conn, judge, monkeypatch):
     import library.validate as validate
 

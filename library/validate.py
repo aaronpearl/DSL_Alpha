@@ -118,6 +118,7 @@ def pick_ideas(
     families = {
         str(member.alpha_hash): str(idea.row.alpha_hash)
         for idea in all_ideas
+        if idea.signal is not None
         for member in [idea.row, *idea.copies]
     }
     if bar:
