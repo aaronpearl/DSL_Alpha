@@ -145,13 +145,12 @@ def admission_ideas(rows: Iterable[Any], searched: Context) -> Iterator[Idea]:
 
 def place_finds(
     rows: Iterable[Any], ideas: list[Idea], searched: Context
-) -> Iterator[tuple[int, list[Any], list[Any]]]:
+) -> Iterator[tuple[int, list[Any]]]:
     """Which of `ideas` earlier finds state: the position of each such idea, and its finds.
 
     The finds are formulas that `ideas` does not contain, and cannot regroup it. A find belongs to
     an idea if D16 puts it with the leader, beside that idea's formulas and either alone or with
-    the other finds. Last come the finds that cannot be compared with one of its formulas. An
-    idea that could not be compared itself is no find, so there it does not matter.
+    the other finds.
     """
     finds = [find for find, _ in _signals(rows, searched)]
     between = _matches(_compare(finds, finds)[0])
@@ -161,12 +160,8 @@ def place_finds(
             continue
         own = [Idea(idea.row, idea.signal), *(copy for copy, _ in _signals(idea.copies, searched))]
         n = len(own)
-        alike, unknown = _compare(own, finds)
-        touched = [{j for j in np.flatnonzero(row).tolist() if j in left} for row in alike]
-        unclear = {j for j in left if unknown[:, j].any() and not idea.not_compared}
+        touched = [set(np.flatnonzero(row).tolist()) & left for row in _compare(own, finds)[0]]
         if not any(touched):
-            if unclear:
-                yield i, [], [finds[j].row for j in sorted(unclear)]
             continue
         # The idea's formulas come first, then the finds.
         within = _matches(_compare(own, own)[0])
@@ -178,10 +173,19 @@ def place_finds(
         joined = {
             j for j in left if n + j in together or n + j in _family(0, mine | {n + j}, matches)
         }
-        if joined or unclear:
-            yield (
-                i,
-                [finds[j].row for j in sorted(joined)],
-                [finds[j].row for j in sorted(unclear - joined)],
-            )
+        if joined:
+            yield i, [finds[j].row for j in sorted(joined)]
             left -= joined
+
+
+def not_comparable(rows: Iterable[Any], ideas: list[Idea], searched: Context) -> Iterator[Any]:
+    """Which of these finds, strongest first, may be one of `ideas` or one of the finds before it.
+
+    Only what counts is asked: a copy, or a find that is left out here, decides about no other.
+    """
+    counting = [idea for idea in ideas if idea.signal is not None and not idea.not_compared]
+    for find, _ in _signals(rows, searched):
+        if _compare([find], [find, *counting])[1].any():
+            yield find.row
+        else:
+            counting.append(find)

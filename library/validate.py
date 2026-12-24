@@ -47,7 +47,7 @@ from validation.pipeline import Thresholds, Verdict, build_library, shared_bar
 from validation.redundancy import PCAReport, effective_trials, pca_report
 from validation.significance import FALSE_DISCOVERY_RATE
 
-from .ideas import Idea, admission_ideas, place_finds
+from .ideas import Idea, admission_ideas, not_comparable, place_finds
 from .progress import Progress, _duration
 from .store import (
     CANNOT_BE_COMPARED,
@@ -144,45 +144,40 @@ def one_find_per_idea(
     earlier counts as a find of them; any other idea keeps one.
 
     A find that this study may not offer is in none of `ideas`, and is placed by what it says.
-    One that cannot be compared with what counts already is a miss: it may be the same idea.
+    Last, one that cannot be compared with a judged idea or a stronger find is a miss, whoever
+    offers it: it may be the same idea.
     Returns each of those that a judged idea answers for.
     """
-    idea_of = {
-        str(member.alpha_hash): i
-        for i, idea in enumerate(ideas)
-        for member in [idea.row, *idea.copies]
-    }
-    counted = set(range(n_judged))
-    elsewhere = []
-    for trial in others:
-        if trial["p"] > FALSE_DISCOVERY_RATE:
-            continue
-        i = idea_of.get(str(trial["alpha"]))
-        if i is None:
-            elsewhere.append(trial)
-        elif i in counted or ideas[i].signal is None or ideas[i].not_compared:
-            trial["p"] = 1.0
-        else:
-            counted.add(i)
+    members = [(i, row) for i, idea in enumerate(ideas) for row in [idea.row, *idea.copies]]
+    idea_of = {str(row.alpha_hash): i for i, row in members}
+    fitness = {str(row.alpha_hash): float(row.fitness) for _, row in members}
+    low = [trial for trial in others if trial["p"] <= FALSE_DISCOVERY_RATE]
     text = {
         row["alpha_hash"]: row["expression"]
         for row in conn.execute(
             "SELECT alpha_hash, expression FROM alpha WHERE alpha_hash = ANY(%s)",
-            ([trial["alpha"] for trial in elsewhere],),
+            ([trial["alpha"] for trial in low],),
         )
     }
-    rows = [
+    finds = [
         SimpleNamespace(alpha_hash=trial["alpha"], expression=text[trial["alpha"]], trial=trial)
-        for trial in elsewhere
+        for trial in low
     ]
+    counted = set(range(n_judged))
+    rows = []
+    for find in finds:
+        i = idea_of.get(str(find.alpha_hash))
+        if i is None:
+            rows.append(find)
+        elif i in counted or ideas[i].signal is None:
+            find.trial["p"] = 1.0
+        else:
+            counted.add(i)
     answered: dict[str, str] = {}
-    for i, found, unclear in place_finds(rows, ideas, searched):
+    for i, found in place_finds(rows, ideas, searched):
         for find in found if i in counted else found[1:]:
             find.trial["p"] = 1.0
-        if found:
-            counted.add(i)
-        for find in unclear if i in counted else []:
-            find.trial["p"] = 1.0
+        counted.add(i)
         if i < n_judged:
             leader = str(ideas[i].row.alpha_hash)
             answered |= {str(find.alpha_hash): leader for find in found}
@@ -190,11 +185,15 @@ def one_find_per_idea(
     # neither an answer nor a stored formula that nobody judged may split a find in two.
     unanswered = [find for find in rows if str(find.alpha_hash) not in answered]
     for group in [*admission_ideas(rows, searched), *admission_ideas(unanswered, searched)]:
-        low = [f for f in [group.row, *group.copies] if f.trial["p"] <= FALSE_DISCOVERY_RATE]
-        # Of an unreadable formula nobody can say any more which idea it was, nor of one that
-        # cannot be compared with a stronger one.
-        for find in low if group.signal is None or group.not_compared else low[1:]:
+        kept = [f for f in [group.row, *group.copies] if f.trial["p"] <= FALSE_DISCOVERY_RATE]
+        # Of an unreadable formula nobody can say any more which idea it was.
+        for find in kept if group.signal is None else kept[1:]:
             find.trial["p"] = 1.0
+    # Strongest first; of a formula that this study may not offer it may not know the score.
+    still = [find for find in finds if find.trial["p"] <= FALSE_DISCOVERY_RATE]
+    still.sort(key=lambda find: -fitness.get(str(find.alpha_hash), -np.inf))
+    for find in not_comparable(still, ideas[:n_judged], searched):
+        find.trial["p"] = 1.0
     return answered
 
 

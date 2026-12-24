@@ -338,6 +338,7 @@ def test_which_formulas_are_copies_is_asked_of_the_search_days_only(conn, judge,
 
 
 RIVALS = ["cs_rank(open)", "cs_rank(volume)", "cs_rank(close)", "cs_rank(ts_returns(close, 10))"]
+THIRD = "cs_rank(high)"
 
 
 @pytest.fixture
@@ -346,7 +347,7 @@ def judge_rivals(conn, monkeypatch):
 
     The first two are sure to be real. The third passes only if both of them are finds.
     """
-    p_values = dict(zip(RIVALS, [1e-6, 1e-6, 0.07, 0.9], strict=True))
+    p_values = dict(zip([*RIVALS, THIRD], [1e-6, 1e-6, 0.07, 0.9, 1e-6], strict=True))
 
     def measure(expr, *args, **kwargs):
         verdict = certain(expr, *args, **kwargs)
@@ -444,18 +445,66 @@ def test_an_earlier_find_that_cannot_be_compared_with_a_judged_idea_is_a_miss(
     assert tries(conn) == [1e-6, 1.0]
 
 
+def found_by_later_searches(conn, ctx):
+    """What is stored so far may not be offered by a study of `ctx`."""
+    conn.execute("UPDATE search_run SET offered_before = %s", (ctx.index[-1].date(),))
+
+
 @pytest.mark.parametrize("offered", [True, False], ids=["outside-the-limit", "not-offered"])
-def test_two_earlier_finds_that_cannot_be_compared_are_one_find(conn, judge_rivals, offered):
+def test_of_two_earlier_finds_that_cannot_be_compared_the_stronger_counts(
+    conn, judge_rivals, offered
+):
     ctx = make_context(seed=88433, n_dates=900)
     x = np.random.default_rng(88433).normal(size=ctx.sectors.shape)
     panels = ctx, only(ctx, slice(0, 16), x), only(ctx, slice(16, 32), x)
-    for i, score in [(1, 0.5), (0, 0.6)]:
-        assert judge_rivals(*panels, RIVALS[i : i + 1], limit=1, best=score).accepted.all()
+    for i, score in [(0, 0.4), (1, 0.5)]:
+        assert judge_rivals(*panels, [RIVALS[i]], limit=1, best=score).accepted.all()
         if not offered:
-            # Known to searches of later days only, so the next run may not offer it.
-            conn.execute("UPDATE search_run SET offered_before = %s", (ctx.index[-1].date(),))
-    report = judge_rivals(*panels, RIVALS[2:3], limit=1)
+            found_by_later_searches(conn, ctx)
+    # The older find has the better score by now.
+    report = judge_rivals(*panels, [RIVALS[2], RIVALS[0]], limit=1)
     assert tries(conn) == [1e-6, 0.07, 1.0] and not report.accepted.any()
+    newest_set = conn.execute(
+        "SELECT trials FROM judgement ORDER BY judgement_id DESC LIMIT 1"
+    ).fetchone()["trials"]
+    assert [t["alpha"] for t in newest_set if t["p"] == 1e-6] == [expr_hash(parse(RIVALS[0]))]
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["alone", "beside-a-stronger-wording"])
+def test_a_formula_nobody_judged_does_not_make_two_finds_of_one_signal(conn, judge_rivals, stored):
+    """The judged idea and the earlier find show one signal on different names.
+
+    A stored formula says the same as the find, and could be compared with the judged idea.
+    """
+    ctx = make_context(seed=5, n_dates=900)
+    x, noise = np.random.default_rng(5).normal(size=(2, *ctx.sectors.shape))
+    noise[:, 16:32] = x[:, 16:32]
+    ctx.panels["high"][:] = 100 + noise
+    panels = ctx, only(ctx, slice(0, 16), x), only(ctx, slice(16, 32), x)
+    assert judge_rivals(*panels, [RIVALS[1]], best=0.5).accepted.all()
+    now = [RIVALS[0], RIVALS[2], *[THIRD] * stored]
+    report = judge_rivals(*panels, now, limit=2)
+    assert tries(conn) == [1e-6, 0.07, 1.0] and not report.accepted[RIVALS[2]]
+
+
+@pytest.mark.parametrize("found", [False, True], ids=["weaker-copy", "answered-find"])
+def test_a_copy_of_the_judged_idea_does_not_take_back_a_find_of_another(conn, judge_rivals, found):
+    """The find was compared with the judged idea and differs. Only the copy shares no names."""
+    ctx = make_context(seed=5, n_dates=900)
+    x, y = np.random.default_rng(5).normal(size=(2, *ctx.sectors.shape))
+    ctx.panels["high"][:] = 100 + only(ctx, slice(0, 16), x)
+    panels = ctx, x, only(ctx, slice(16, 32), y)
+    assert judge_rivals(*panels, [RIVALS[1]], best=0.7).accepted.all()
+    found_by_later_searches(conn, ctx)
+    if found:
+        assert judge_rivals(*panels, [THIRD], limit=1).accepted.all()
+        found_by_later_searches(conn, ctx)
+        judge_rivals(*panels, [RIVALS[0]], limit=1)
+        assert tries(conn) == [1e-6, 1e-6, 1.0]
+    else:
+        judge_rivals(*panels, [RIVALS[0]], limit=1)
+        judge_rivals(*panels, [THIRD], limit=1, best=0.1)
+        assert tries(conn) == [1e-6, 1e-6]
 
 
 def test_a_signal_without_values_on_the_search_days_stops_no_other(conn, judge_rivals):
@@ -473,6 +522,6 @@ def test_nor_does_it_take_back_an_earlier_find(conn, judge_rivals):
     x, y = np.random.default_rng(88433).normal(size=(2, *ctx.sectors.shape))
     x[ctx.index < split_context(ctx, purge=5)[1].score_index[0]] = np.nan
     assert judge_rivals(ctx, x, y, RIVALS[1:2]).accepted.all()
-    conn.execute("UPDATE search_run SET offered_before = %s", (ctx.index[-1].date(),))
+    found_by_later_searches(conn, ctx)
     judge_rivals(ctx, x, y, RIVALS[:1])
     assert tries(conn) == [1e-6, 1.0]
