@@ -3,8 +3,8 @@
 Overwrite this file. Never append to it. Change it only when a decision, a blocker or the
 next step changes.
 
-**Phase** - 1. EV-01 to EV-14 and EV-18 are done and reviewed. EV-15, EV-16 and EV-17 are written
-and pushed, but not reviewed. Nothing is merged. No searches, no campaigns, no strategy claims.
+**Phase** - 1. EV-01 to EV-18 are done and reviewed. The full check and tool rehearsal ran on
+clean commit `820a9c6`. The owner controls the merges and GATE-A decision. No strategy is validated.
 
 **What we know**
 - No strategy is validated. Every verdict recorded before the tag `pre-overhaul` is void in
@@ -19,9 +19,6 @@ and pushed, but not reviewed. Nothing is merged. No searches, no campaigns, no s
 - The reserved segment was looked at in the past. It can never support a final claim.
 
 **Next**
-0. Before #43 leaves draft: settle the open finding in the evidence of EV-15 (noisy copies still
-   split into many ideas), review EV-15, EV-16 and EV-17, run `check.sh full`, then run
-   `check.sh gate-a` once as a rehearsal. None of the three has been done on the last commit.
 1. The owner merges #38, #39, #40, #41, #42, #43, in that order, each with "Create a merge
    commit". Delete the merged branch each time, so that GitHub points the next one at `main`.
    #37 is contained in #38.
