@@ -4,7 +4,9 @@ Deterministic and small, so operator semantics can be checked against answers wo
 out by hand rather than against whatever the data happens to do.
 """
 
+import datetime
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -12,6 +14,10 @@ import pytest
 
 from backtesting.returns import forward_returns
 from data.derived import with_derived
+from data.factors import FACTOR_COLUMNS
+from data.panels import PanelSet, save_panels
+from data.panels_io import PRICE_FIELDS
+from data.publish import publish_development
 from dsl import Context
 from library import LibraryError
 from search.scoring import Scoring
@@ -89,6 +95,53 @@ def scoring_for(ctx: Context, horizon: int = 5, aligned: np.ndarray | None = Non
     )
 
 
+def recorded(rows: pd.DataFrame) -> list[dict]:
+    """Rows as `recorded_verdicts` gives them, usable by any study unless they say otherwise."""
+    usable = {
+        "accepted": True,
+        "segment": "validation",
+        "judgement_id": 1,
+        "horizon": 5,
+        "first_session": datetime.date(2000, 1, 4),
+        "offered_before": datetime.date(2000, 1, 4),
+    }
+    found = [{**usable, **row} for row in rows.to_dict("records")]
+    return [{"last_session": row["judged_through"], **row} for row in found]
+
+
+def released(ctx: Context, directory: Path, as_of: str = "2026-01-01") -> Path:
+    """A full release of `ctx`, as `data.release` leaves it, with every date it has."""
+    return save_panels(
+        PanelSet(
+            panels={name: ctx.panels[name] for name in PRICE_FIELDS},
+            market={"vix": ctx.market["vix"]},
+            sectors=ctx.sectors,
+            as_of=pd.Timestamp(as_of),
+            data_quality_report={"summary": {"release_passed": True, "compared": 50}},
+        ),
+        directory,
+    )
+
+
+def published(ctx: Context, directory: Path, factors: pd.DataFrame | None = None) -> Path:
+    """What `data.publish` makes of that release: the snapshot research reads."""
+    if factors is None:
+        factors = pd.DataFrame(0.0, index=ctx.index, columns=FACTOR_COLUMNS)
+    full = released(ctx, directory / "full")
+    factors.to_parquet(directory / "factors.parquet")
+    # One name leaves in the panel's time, one after it, and one joins after it.
+    names, late = list(ctx.columns), pd.Timestamp("2022-02-01")
+    pd.DataFrame(
+        {
+            "ticker": [*names, "LATER"],
+            "start_date": [pd.Timestamp("2004-01-01")] * len(names) + [late],
+            "end_date": [ctx.index[len(ctx.index) // 2], late] + [pd.NaT] * (len(names) - 1),
+        }
+    ).to_csv(directory / "membership.csv", index=False)
+    tables = [directory / name for name in ("factors.parquet", "membership.csv")]
+    return publish_development(full, *tables, directory / "development")
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     """Every download in this repository goes through `requests`, and none belongs in a test."""
@@ -124,6 +177,7 @@ def dsl_context() -> Context:
 TABLES = (
     "alpha_correlation",
     "verdict",
+    "judgement",
     "evaluation",
     "search_result",
     "search_run",
@@ -137,7 +191,7 @@ TEST_DSN = os.environ.get("DSL_ALPHA_TEST_DSN", "postgresql:///dsl_alpha_test")
 
 
 @pytest.fixture
-def conn():
+def conn(request):
     """A clean library per test, in a database reserved for tests.
 
     The store commits inside each `record_*` call, so wrapping a test in a transaction
@@ -146,6 +200,10 @@ def conn():
     a separate database: pointed at the working library, running the suite would destroy
     every alpha ever found.
     """
+    if request.node.get_closest_marker("postgres") is None:
+        # Asked for at run time, so the hook below did not see it. In the fast lane it would
+        # be skipped for want of a database, and in the database lane nobody would select it.
+        pytest.fail("a test that uses `conn` needs the marker `postgres`")
     pytest.importorskip("psycopg")
     from library import connect, create_schema
 

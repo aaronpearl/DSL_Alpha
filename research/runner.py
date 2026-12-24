@@ -28,7 +28,7 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -38,7 +38,7 @@ import pandas as pd
 
 from data.panels_io import latest_snapshot, load_context
 from data.paths import CHECKPOINT_DIR as _CHECKPOINT_DIR
-from dsl import Context, Expr, canonical, evaluate_alpha, parse
+from dsl import Context, Expr, canonical, parse
 from search import evolve
 from search.evolve import TRAIN_FRACTION, EvolutionResult, split_context
 from search.fitness import Fitness
@@ -244,20 +244,10 @@ class LoopState:
         return json.dumps(asdict(self), indent=1, default=str)
 
 
-def _checkpoint_paths(name: str, directory: Path) -> tuple[Path, Path, Path, Path]:
+def _checkpoint_bundle(name: str, directory: Path) -> Path:
     if not CHECKPOINT_NAME.fullmatch(name):
         raise CheckpointError("checkpoint name must contain only letters, numbers, '.', '_' or '-'")
     directory.mkdir(parents=True, exist_ok=True)
-    return (
-        directory / f"{name}_state.json",
-        directory / f"{name}_cache.json",
-        directory / f"{name}_population.json",
-        directory / f"{name}_metadata.json",
-    )
-
-
-def _checkpoint_bundle(name: str, directory: Path) -> Path:
-    _checkpoint_paths(name, directory)  # validates the name and creates the directory
     return directory / f"{name}_checkpoint.json"
 
 
@@ -309,6 +299,25 @@ def save_checkpoint(
     _atomic_write_text(_checkpoint_bundle(name, directory), json.dumps(bundle, sort_keys=True))
 
 
+def _require_unchanged(saved: dict[str, Any], current: dict[str, Any] | None) -> None:
+    """Refuse a checkpoint whose scores were measured on something else, and name what."""
+    if current is None or saved == current:
+        return
+    missing = object()
+    changed: list[str] = []
+    for group in sorted(set(saved) | set(current)):
+        old, new = saved.get(group, missing), current.get(group, missing)
+        if isinstance(old, dict) and isinstance(new, dict):
+            names = [*new, *(name for name in old if name not in new)]
+            changed += [n for n in names if old.get(n, missing) != new.get(n, missing)]
+        elif old != new:
+            changed.append(group)
+    raise CheckpointError(
+        "the checkpoint does not match this run, so its scores cannot be used again. "
+        f"What changed since then: {', '.join(changed)}. Search under a new --name"
+    )
+
+
 def load_checkpoint(
     name: str,
     directory: Path = CHECKPOINT_DIR,
@@ -326,8 +335,7 @@ def load_checkpoint(
             population_payload = bundle["population"]
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise CheckpointError(f"invalid checkpoint bundle at {bundle_path}") from exc
-        if expected_metadata is not None and actual_metadata != expected_metadata:
-            raise CheckpointError("checkpoint does not match this snapshot and configuration")
+        _require_unchanged(actual_metadata, expected_metadata)
         state = LoopState(**state_payload)
         population = []
         for expression in population_payload:
@@ -337,54 +345,43 @@ def load_checkpoint(
                 log.warning("skipping unparseable checkpoint expression: %s", expression)
         return state, population
 
-    # Read compatibility for checkpoints written before the atomic bundle schema.
-    state_path, _, pop_path, metadata_path = _checkpoint_paths(name, directory)
-    if not state_path.exists():
-        return LoopState(), []
-    if expected_metadata is not None:
-        if not metadata_path.exists():
-            raise CheckpointError("checkpoint predates compatibility metadata")
-        actual = json.loads(metadata_path.read_text())
-        if actual != expected_metadata:
-            raise CheckpointError("checkpoint does not match this snapshot and configuration")
-    state = LoopState(**json.loads(state_path.read_text()))
-    population = []
-    if pop_path.exists():
-        for text in json.loads(pop_path.read_text()):
-            try:
-                population.append(parse(text))
-            except Exception:  # noqa: BLE001 - a stale expression must not block resume
-                continue
-    return state, population
+    parts = [directory / f"{name}_{part}.json" for part in ("state", "cache", "population")]
+    if old := [path.name for path in parts if path.exists()]:
+        raise CheckpointError(
+            f"{', '.join(old)}: an older version kept these and not what their scores were "
+            "measured on. Search under a new --name"
+        )
+    return LoopState(), []
 
 
 def load_checkpoint_cache(name: str, directory: Path = CHECKPOINT_DIR) -> dict[str, Fitness]:
     """Restore every memoized score from a generation-level checkpoint."""
     bundle_path = _checkpoint_bundle(name, directory)
-    if bundle_path.exists():
-        try:
-            payload = json.loads(bundle_path.read_text())["cache"]
-            return {key: _fitness_from_payload(value) for key, value in payload.items()}
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise CheckpointError(f"invalid fitness cache at {bundle_path}") from exc
-    _, cache_path, _, _ = _checkpoint_paths(name, directory)
-    if not cache_path.exists():
+    if not bundle_path.exists():
         return {}
     try:
-        payload = json.loads(cache_path.read_text())
+        payload = json.loads(bundle_path.read_text())["cache"]
         return {key: _fitness_from_payload(value) for key, value in payload.items()}
-    except (OSError, ValueError, TypeError) as exc:
-        raise CheckpointError(f"invalid fitness cache at {cache_path}") from exc
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise CheckpointError(f"invalid fitness cache at {bundle_path}") from exc
 
 
-def checkpoint_metadata(config: LoopConfig, snapshot: Path, scoring: Scoring) -> dict[str, Any]:
-    """The numerical compatibility boundary for resuming a search."""
-    from data.panels_io import snapshot_manifest
+def checkpoint_metadata(
+    config: LoopConfig, snapshot: Path, scoring: Scoring, searched: Context
+) -> dict[str, Any]:
+    """Every input and setting a kept score depends on. Resuming on others would mix two searches.
+
+    The contents of `searched`, and not only the manifest: `--no-library` accepts a snapshot
+    without one. Of the code it holds only the version number of the score, which has to be
+    raised with every change of what a score means.
+    """
+    from data.panels_io import fingerprint_inputs, snapshot_manifest
 
     manifest = snapshot_manifest(snapshot)
     return {
         "snapshot": str(snapshot.resolve()),
         "snapshot_files": (manifest or {}).get("files"),
+        "inputs": fingerprint_inputs(searched),
         "config": asdict(config),
         "fitness_version": scoring.version,
         "scoring": scoring.identity(),
@@ -397,46 +394,52 @@ MAX_SEED_SHARE_PER_OPERATOR = 0.25
 
 def library_seed(
     conn: Connection | None,
+    searched: Context,
     before: pd.Timestamp,
     limit: int,
     max_share: float = MAX_SEED_SHARE_PER_OPERATOR,
 ) -> list[Expr]:
-    """Best expressions that searches ending before `before` found, across operator families.
+    """Different ideas that searches ending before `before` found, best first.
 
     Neither a score nor a verdict from later days counts: a search that starts from what
     those days chose has read them.
 
     Taking the top `limit` by fitness returns one family: the strongest candidates are
     near-duplicates of each other by construction, since that is what a converging
-    search produces. Capping how many seeds may share a root operator turns the seed set
-    into a survey of what has worked rather than a single lineage repeated.
+    search produces. Restatements are left out, and capping how many seeds may share a root
+    operator turns the rest into a survey of what has worked.
     """
     if conn is None or limit <= 0:
         return []
+    from library.ideas import different_ideas
     from library.store import best_in_training
 
-    rows = best_in_training(conn, before, limit * 20)
+    rows = best_in_training(conn, before)
     cap = max(1, int(limit * max_share))
-    per_family: dict[str, int] = {}
+    per_family: Counter[str] = Counter()
+
+    def below_the_cap() -> Iterator[Any]:
+        """Read one row at a time, so a family that is full costs no more evaluations."""
+        for row in rows.itertuples():
+            if per_family[str(row.expression).split("(")[0]] < cap:
+                yield row
+
     seeds: list[Expr] = []
-    for text in rows["expression"]:
-        if len(seeds) >= limit:
+    for idea, panel in different_ideas(below_the_cap(), searched):
+        if panel is None:
+            continue
+        text = str(idea.row.expression)
+        seeds.append(parse(text))
+        per_family[text.split("(")[0]] += 1
+        if len(seeds) == limit:
             break
-        family = text.split("(")[0]
-        if per_family.get(family, 0) >= cap:
-            continue
-        try:
-            seeds.append(parse(text))
-        except Exception:  # noqa: BLE001 - the library may predate an operator rename
-            continue
-        per_family[family] = per_family.get(family, 0) + 1
     return seeds
 
 
 def library_fingerprints(
     conn: Connection | None, ctx: Context, before: pd.Timestamp, limit: int
 ) -> list[np.ndarray]:
-    """Fingerprints of the strongest alphas that searches ending before `before` found.
+    """Fingerprints of the strongest ideas that searches ending before `before` found.
 
     The crowding reference set used to start empty every generation, so the search knew
     what this generation contained and nothing about what it had already found. With most
@@ -445,31 +448,34 @@ def library_fingerprints(
     spread *within* a top-20 and cannot tell that this top-20 is where the last five
     cycles ended up too.
 
-    Computed once per cycle rather than per generation: evaluating fifty alphas over the
-    full training panel is not something to repeat every few seconds.
+    Computed once per cycle rather than per generation: it evaluates stored formulas until
+    `limit` different ideas are found, at about half a second each on the real panel.
     """
-    if conn is None:
+    if conn is None or limit <= 0:
         return []
+    from library.ideas import different_ideas
     from library.store import best_in_training
     from search.fitness import fingerprint
 
     prints: list[np.ndarray] = []
-    for expression in best_in_training(conn, before, limit)["expression"]:
-        try:
-            prints.append(fingerprint(evaluate_alpha(parse(expression), ctx)))
-        except Exception:  # noqa: BLE001 - an unevaluable stored alpha is not a crash
-            continue
+    for _, panel in different_ideas(best_in_training(conn, before).itertuples(), ctx):
+        if panel is not None:
+            prints.append(fingerprint(panel))
+        if len(prints) == limit:
+            break
     return prints
 
 
-def campaign_scoring(train: Context, horizon: int, factor_orthogonal: bool) -> Scoring:
+def campaign_scoring(
+    train: Context, horizon: int, factor_orthogonal: bool, snapshot: Path
+) -> Scoring:
     """What every formula of a run is scored against. Fails here, before the first one."""
     if not factor_orthogonal:
         return build_scoring(train, "raw_ic", horizon)
-    from data.factors import fetch_factors
+    from data.panels_io import load_factors
 
     try:
-        scoring = build_scoring(train, "factor_residual", horizon, fetch_factors())
+        scoring = build_scoring(train, "factor_residual", horizon, load_factors(snapshot))
     except MissingLabelsError:
         raise
     except Exception as exc:
@@ -562,7 +568,7 @@ def run_loop(
     train, later = split_context(full, config.train_fraction, purge=config.horizon)
     first_unseen = later.score_index[0]
 
-    scoring = campaign_scoring(train, config.horizon, config.factor_orthogonal)
+    scoring = campaign_scoring(train, config.horizon, config.factor_orthogonal, snapshot)
     if verbose and scoring.factors is not None:
         log.info(f"scoring residual of {scoring.factors.shape[1]} risk factors")
 
@@ -573,7 +579,7 @@ def run_loop(
         conn = connect(dsn) if dsn else connect()
         require_current_schema(conn)
 
-    metadata = checkpoint_metadata(config, snapshot, scoring)
+    metadata = checkpoint_metadata(config, snapshot, scoring, train)
     state, population = load_checkpoint(name, checkpoint_dir, expected_metadata=metadata)
     restored_cache = load_checkpoint_cache(name, checkpoint_dir)
     if verbose:
@@ -651,7 +657,8 @@ def run_loop(
                 else (
                     []
                     if explore
-                    else population or library_seed(conn, first_unseen, config.seed_from_library)
+                    else population
+                    or library_seed(conn, train, first_unseen, config.seed_from_library)
                 )
             )
             # A cycle with nothing to seed from starts on the hand-written catalogue
@@ -910,6 +917,7 @@ def run_loop(
                     snapshot,
                     full,
                     cycle_seed=config.seed + state.cycle - 1,
+                    offered_before=first_unseen,
                     scoring=scoring,
                     wall_seconds=cycle_seconds,
                 )
@@ -965,6 +973,7 @@ def _persist(
     ctx: Context,
     *,
     cycle_seed: int,
+    offered_before: pd.Timestamp,
     scoring: Scoring,
     wall_seconds: float | None = None,
 ) -> None:
@@ -995,6 +1004,7 @@ def _persist(
             seed=cycle_seed,
             generations=result.generations_run,
             population=config.population_size,
+            offered_before=offered_before,
             config=asdict(config),
             factor_data_hash=scoring.factor_hash,
             code_version=_code_version(),

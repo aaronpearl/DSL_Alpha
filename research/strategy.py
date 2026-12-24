@@ -20,19 +20,20 @@ from __future__ import annotations
 import argparse
 import functools
 import operator
+from collections.abc import Iterable
 from typing import Any
 
 import pandas as pd
 
-from backtesting import BacktestResult, run_backtest
+from backtesting import EXECUTION_GAP, BacktestResult, run_backtest
 from backtesting.metrics import TRADING_DAYS
 from data.panels import UNIVERSE_PROVENANCE
 from dsl import Context, evaluate_alpha, parse
 from ensemble import default_model, walk_forward_forecast
 from library.store import (
     Connection,
-    accepted_alphas,
     connect,
+    recorded_verdicts,
     require_current_schema,
     require_unexposed,
 )
@@ -44,42 +45,79 @@ from validation.strategy import StrategyVerdict, Tier2Thresholds, assess_strateg
 MIN_POOL = 3
 
 
-def build_signals(
-    conn: Connection, ctx: Context, limit: int, first_judged: pd.Timestamp
-) -> dict[str, pd.DataFrame]:
-    """Every accepted alpha on `ctx` in the direction it was accepted in, keyed by hash.
+def _not_for_this_study(row: dict[str, Any], horizon: int, first_judged: pd.Timestamp) -> str:
+    """Why this judgement may not speak for a study judged from `first_judged`, or ""."""
+    if row["judgement_id"] is None:
+        return "accepted before judgements were recorded"
+    if row["horizon"] != horizon:
+        return f"not judged at the {horizon}-session horizon"
+    if row["last_session"] is None or pd.Timestamp(row["last_session"]) >= first_judged:
+        return "judged on days about to be judged, or on days nobody recorded"
+    return ""
 
-    An alpha that was let in on a session from `first_judged` on is left out by name. So is
-    one whose verdict does not say which sessions it read.
+
+def _unsupported(row: dict[str, Any]) -> str:
+    """Why this acceptance cannot support a claim, or ""."""
+    if row["segment"] != "validation":
+        return "accepted on the wrong segment"
+    if row["judged_through"] != row["last_session"]:
+        return "its dates are not those of its judgement"
+    if row["offered_before"] is None:
+        return "found by no recorded search, or by one whose starting formulas nobody recorded"
+    if row["offered_before"] > row["first_session"]:
+        return "found by a search that read the days that admitted it, or started from them"
+    return ""
+
+
+def admitted(
+    verdicts: Iterable[dict[str, Any]], horizon: int, first_judged: pd.Timestamp
+) -> list[dict[str, Any]]:
+    """The alphas whose newest judgement this study may use let them in.
+
+    `verdicts` come newest first. The newest usable one is taken before asking what it said,
+    so a rejection is not passed over for an older acceptance. Any other alpha that was once
+    accepted is left out by name.
     """
+    decided: set[str] = set()
+    chosen: list[dict[str, Any]] = []
+    left_out: dict[str, str] = {}
+    for row in verdicts:
+        name = str(row["alpha_hash"])
+        if name in decided:
+            continue
+        reason = _not_for_this_study(row, horizon, first_judged)
+        if not reason:
+            decided.add(name)
+            left_out.pop(name, None)
+            reason = _unsupported(row)
+            if row["accepted"] and not reason:
+                chosen.append(row)
+        if reason and row["accepted"]:
+            left_out.setdefault(name, reason)
+    for reason in sorted(set(left_out.values())):
+        names = sorted(name[:12] for name, why in left_out.items() if why == reason)
+        print(f"  leaving out {len(names)}, {reason}: {', '.join(names)}")
+    return chosen
+
+
+def build_signals(
+    conn: Connection, ctx: Context, limit: int, first_judged: pd.Timestamp, horizon: int
+) -> dict[str, pd.DataFrame]:
+    """Every admitted alpha on `ctx` in the direction it was accepted in, keyed by hash."""
     signals: dict[str, pd.DataFrame] = {}
-    rows = accepted_alphas(conn)
-    if rows.empty:
-        return signals
-    before = pd.to_datetime(rows["judged_through"]) < first_judged
-    names = sorted(
-        {str(name)[:12] for name in set(rows["alpha_hash"]) - set(rows["alpha_hash"][before])}
-    )
-    if names:
-        print(
-            f"  leaving out {len(names)} accepted on days about to be judged, or on days "
-            f"nobody recorded: {', '.join(names)}. `python -m library validate` judges them "
-            "again, except any that pruning has marked"
-        )
-    for row in rows[before].itertuples():
+    for row in admitted(recorded_verdicts(conn), horizon, first_judged):
         if len(signals) == limit:
             break
-        name = str(row.alpha_hash)[:12]
-        if name in signals:
-            continue  # judged more than once: the newest verdict comes first
-        if row.orientation not in (1.0, -1.0):
+        name = str(row["alpha_hash"])[:12]
+        if row["orientation"] not in (1.0, -1.0):
             raise ValueError(f"{name} has no stored direction; validate it again")
         try:
-            signal = evaluate_alpha(parse(str(row.expression)), ctx)
-        except Exception as exc:  # noqa: BLE001 - one broken row must not stop the run
-            print(f"  skipping {name}: {type(exc).__name__}: {exc}")
-            continue
-        signals[name] = signal if row.orientation == 1.0 else -signal
+            signal = evaluate_alpha(parse(str(row["expression"])), ctx)
+        except Exception as exc:
+            raise ValueError(
+                f"{name} was admitted and cannot be evaluated: {type(exc).__name__}: {exc}"
+            ) from exc
+        signals[name] = signal if row["orientation"] == 1.0 else -signal
     return signals
 
 
@@ -97,16 +135,21 @@ def trade_configurations(
         "equal_weight": equal / len(signals),
         **{f"single:{name}": signal for name, signal in signals.items()},
     }
-    return {
-        name: run_backtest(
-            panel.loc[forecast.index].where(forecast.notna()),
+    books: dict[str, BacktestResult] = {}
+    for name, panel in panels.items():
+        signal = panel.loc[forecast.index].where(forecast.notna())
+        book = run_backtest(
+            signal,
             ctx.panels["close"],
             ctx.panels["volume"],
             sectors=ctx.sectors,
             universe_provenance=UNIVERSE_PROVENANCE,
         )
-        for name, panel in panels.items()
-    }
+        # With no signal at all the book holds nothing and earns exactly zero. That is a
+        # missing day, not a result.
+        book.returns = book.returns.where(signal.notna().any(axis=1))
+        books[name] = book
+    return books
 
 
 def assess(
@@ -122,7 +165,7 @@ def assess(
     _, admission, judgement = split_context(full, purge=horizon)
     # From the first admission day on, because the model needs earlier days to learn from.
     ctx = slice_context(full, admission.warmup, len(full.index))
-    signals = build_signals(conn, ctx, limit, judgement.score_index[0])
+    signals = build_signals(conn, ctx, limit, judgement.score_index[0], horizon)
     if len(signals) < MIN_POOL:
         raise ValueError(
             f"only {len(signals)} accepted alpha(s) available; Tier 2 judges a pool, and "
@@ -143,15 +186,14 @@ def assess(
     )
     books = trade_configurations(signals, forecast.loc[fits["first_prediction"].iloc[0] :], ctx)
     net_returns = pd.DataFrame({name: book.returns for name, book in books.items()})
-    # Per session, not annualised: the unit the deflated Sharpe is computed in.
-    spread = float((net_returns.mean() / net_returns.std()).std())
     verdict = assess_strategy(
-        net_returns=books["ensemble"].returns,
+        net_returns,
+        judged="ensemble",
+        declared=["ensemble", "equal_weight", *(f"single:{name}" for name in signals)],
+        # The last signals are paid after the segment.
+        sessions=judgement.score_index[: -(EXECUTION_GAP + 1)],
         gross_returns=books["ensemble"].gross_returns,
-        configuration_returns=net_returns,
-        n_configurations=len(books),
         thresholds=Tier2Thresholds(require_hlz=require_hlz),
-        trial_sr_std=spread,
     )
     evidence = {
         "n_alphas": len(signals),
@@ -206,7 +248,7 @@ def main() -> None:
         print(f"    {name:<22} {value:+.2f}")
     print("\n" + evidence["backtest"].report())
     print(f"\nTier 2: {verdict.summary()}")
-    print(f"  configurations charged: {evidence['n_configurations']}")
+    print(f"  {verdict.explain_hurdle()}")
     if not verdict.accepted and verdict.notes:
         print(f"  {verdict.notes}")
 

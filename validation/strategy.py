@@ -28,15 +28,23 @@ keeps 2.0 for pool admission; this is a different claim about a different object
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import brentq
 from scipy.stats import rankdata
 
-from backtesting.metrics import deflated_sharpe_ratio, newey_west_tstat, sharpe
+from backtesting.metrics import (
+    TRADING_DAYS,
+    deflated_sharpe_ratio,
+    newey_west_tstat,
+    sharpe,
+)
 
 #: Blocks the history is cut into for the combinatorial partition. Sixteen gives 12,870
 #: train/test splits at a test size of eight, which is ample; more blocks explode the
@@ -66,7 +74,12 @@ class StrategyVerdict:
     deflated_sharpe: float = float("nan")
     pbo: float = float("nan")
     tstat: float = float("nan")
+    #: What sets the hurdle, as yearly Sharpe ratios: how far luck alone spreads worthless
+    #: books over these days, how far these books spread, and the net Sharpe that passes.
+    noise_spread: float = float("nan")
+    measured_spread: float = float("nan")
     n_configurations: int = 0
+    hurdle: float = float("nan")
     n_paths: int = 0
     notes: str = ""
 
@@ -75,6 +88,15 @@ class StrategyVerdict:
         return (
             f"{verdict}  net Sharpe {self.net_sharpe:+.2f}  "
             f"DSR {self.deflated_sharpe:.3f}  PBO {self.pbo:.3f}  t {self.tstat:+.2f}"
+        )
+
+    def explain_hurdle(self) -> str:
+        if not np.isfinite(self.hurdle):
+            return "no hurdle was worked out"
+        return (
+            f"net Sharpe needed {self.hurdle:+.2f}: {self.n_configurations} comparisons whose "
+            f"Sharpe ratios spread by {self.measured_spread:.2f}, where luck alone gives "
+            f"{self.noise_spread:.2f}"
         )
 
 
@@ -196,40 +218,106 @@ def _purged_partition_rows(
     return np.flatnonzero(allowed)
 
 
-def assess_strategy(
-    net_returns: pd.Series,
-    gross_returns: pd.Series | None = None,
-    configuration_returns: pd.DataFrame | None = None,
-    n_configurations: int = 1,
-    thresholds: Tier2Thresholds | None = None,
-    trial_sr_std: float | None = None,
-) -> StrategyVerdict:
-    """Tier 2 on the net-of-cost return stream of the combined forecast.
+def _has_a_sharpe(book: pd.Series) -> bool:
+    """Returns can be finite and change, and still square to zero or to infinity."""
+    mean, deviation = float(book.mean()), float(book.std())
+    return bool(
+        np.isfinite([mean, deviation]).all() and deviation > 0 and np.isfinite(mean / deviation)
+    )
 
-    `net_returns` is after costs. Computing any of this on gross returns answers a
-    question about a strategy nobody can trade. A statistic that cannot be computed
-    rejects: a test that was not taken was not passed.
+
+def missing_comparisons(
+    returns: pd.DataFrame, declared: Sequence[str], sessions: pd.DatetimeIndex
+) -> list[str]:
+    """What is wrong with the set of books, by name. Empty when it is the declared set.
+
+    The hurdle rests on how many books there are and how far their Sharpe ratios spread. A
+    book that is not there, or was paid on other days, would drop out of the spread and the
+    overfitting statistic without a trace.
+    """
+    problems = [f"{name} was not declared" for name in returns if name not in set(declared)]
+    there, wanted = Counter(returns.columns), Counter(declared)
+    problems += [f"{name} is declared {n} times" for name, n in wanted.items() if n > 1]
+    for name in wanted:
+        if there[name] != 1:
+            many = f"there {there[name]} times" if there[name] else "missing"
+            problems.append(f"{name} is {many}")
+            continue
+        book = returns[name].replace([np.inf, -np.inf], np.nan).dropna()
+        inside = book.index.isin(sessions).sum()
+        if not book.index.equals(sessions):
+            others = f" and {len(book) - inside} other days" if len(book) > inside else ""
+            problems.append(f"{name} covers {inside} of {len(sessions)} judged sessions{others}")
+        elif book.nunique() < 2:
+            problems.append(f"{name} never changes")
+        elif not _has_a_sharpe(book):
+            problems.append(f"{name} has no finite Sharpe ratio")
+    return problems
+
+
+def sharpe_hurdle(net: pd.Series, n_books: int, spread: float, required: float) -> float:
+    """The net Sharpe, per session, at which the deflated Sharpe reaches `required`."""
+
+    def short_of_it(ratio: float) -> float:
+        return _deflated(net, ratio, n_books, spread) - required
+
+    highest = 1.0
+    while short_of_it(highest) < 0:
+        highest *= 2
+        if highest > 1e3:
+            return float("inf")  # returns with such fat tails prove nothing at any Sharpe
+    return float(brentq(short_of_it, -highest, highest))
+
+
+def _deflated(net: pd.Series, ratio: float, n_books: int, spread: float) -> float:
+    return deflated_sharpe_ratio(
+        observed_sr=ratio,
+        n_trials=n_books,
+        n_obs=len(net),
+        skew=float(cast(Any, net.skew())),
+        kurtosis=float(cast(Any, net.kurtosis())) + 3.0,
+        trial_sr_std=spread,
+    )
+
+
+def assess_strategy(
+    returns: pd.DataFrame,
+    judged: str,
+    declared: Sequence[str],
+    sessions: pd.DatetimeIndex,
+    gross_returns: pd.Series | None = None,
+    thresholds: Tier2Thresholds | None = None,
+) -> StrategyVerdict:
+    """Tier 2 on the book `judged`, among every book it was compared with.
+
+    `returns` holds one column per book, after costs. Computing any of this on gross returns
+    answers a question about a strategy nobody can trade. `declared` names the books that were
+    planned and `sessions` the days all of them are judged on. A statistic that cannot be
+    computed rejects, and so does a comparison that is not there: a test that was not taken
+    was not passed.
     """
     t = thresholds or Tier2Thresholds()
-    verdict = StrategyVerdict(n_configurations=n_configurations)
+    verdict = StrategyVerdict(n_configurations=len(declared))
 
-    net = net_returns.dropna()
-    if len(net) < t.min_observations:
+    if len(sessions) < t.min_observations:
         verdict.rejected_by = "insufficient history"
         return verdict
+    if problems := missing_comparisons(returns, declared, sessions):
+        verdict.rejected_by = "missing comparison"
+        verdict.notes = "; ".join(problems)
+        return verdict
 
+    net = returns[judged].dropna()
+    year = np.sqrt(TRADING_DAYS)
     verdict.net_sharpe = sharpe(net)
     if gross_returns is not None:
         verdict.gross_sharpe = sharpe(gross_returns.dropna())
 
-    verdict.deflated_sharpe = deflated_sharpe_ratio(
-        observed_sr=verdict.net_sharpe / np.sqrt(252),
-        n_trials=max(n_configurations, 1),
-        n_obs=len(net),
-        skew=float(cast(Any, net.skew())),
-        kurtosis=float(cast(Any, net.kurtosis())) + 3.0,
-        trial_sr_std=trial_sr_std,
-    )
+    # Per session, not annualised: the unit the deflated Sharpe is computed in.
+    spread = float((returns.mean() / returns.std()).std())
+    verdict.noise_spread = float(year / np.sqrt(len(net) - 1))
+    verdict.measured_spread = spread * year
+    verdict.deflated_sharpe = _deflated(net, verdict.net_sharpe / year, len(declared), spread)
     verdict.tstat = newey_west_tstat(net, lags=5)
     for name, value in (
         ("net Sharpe", verdict.net_sharpe),
@@ -239,13 +327,14 @@ def assess_strategy(
         if not np.isfinite(value):
             verdict.rejected_by = f"missing statistic: {name}"
             return verdict
+    needed = sharpe_hurdle(net, len(declared), spread, t.min_deflated_sharpe)
+    verdict.hurdle = needed * year
 
     if verdict.deflated_sharpe < t.min_deflated_sharpe:
         verdict.rejected_by = "fails multiple-testing correction"
         return verdict
 
-    if configuration_returns is not None:
-        verdict.pbo, verdict.n_paths = probability_of_backtest_overfitting(configuration_returns)
+    verdict.pbo, verdict.n_paths = probability_of_backtest_overfitting(returns)
     if not np.isfinite(verdict.pbo) or verdict.n_paths == 0:
         verdict.rejected_by = "missing statistic: probability of backtest overfitting"
         return verdict

@@ -28,6 +28,7 @@ from .store import Connection, LibraryError, connect
 TABLES = (
     "alpha_correlation",
     "verdict",
+    "judgement",
     "evaluation",
     "search_result",
     "search_run",

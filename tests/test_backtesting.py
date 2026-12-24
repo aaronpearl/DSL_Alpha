@@ -28,7 +28,12 @@ from backtesting import (
     signal_half_life,
     spread_series,
 )
-from backtesting.metrics import decay_profile, newey_west_tstat
+from backtesting.metrics import (
+    decay_profile,
+    newey_west_tstat,
+    rank_correlations,
+    whole_ranks,
+)
 from dsl import parse
 from validation import score, significance, walk_forward
 
@@ -288,6 +293,27 @@ def test_alpha_correlation_is_one_against_itself_and_zero_against_noise(close, n
     other = noise_signal.iloc[::-1].set_axis(noise_signal.index)
     assert alpha_correlation(noise_signal, noise_signal, 10) == pytest.approx(1.0)
     assert abs(alpha_correlation(noise_signal, other, 10)) < 0.1
+
+
+def test_many_correlations_at_once_are_the_ones_of_each_pair():
+    """With ties, a flat signal, an empty one, and gaps that differ, agree or leave few names."""
+    rng = np.random.default_rng(5)
+    values = rng.normal(size=(9, 70, 40))
+    values[0] = values[0].round()
+    values[1] = -values[0]
+    values[2][:, 12:] = np.nan
+    values[3][:, :25] = np.nan
+    values[4][rng.random((70, 40)) < 0.3] = np.nan
+    values[5][::2] = np.nan
+    values[6] = 1.0
+    values[7] = np.nan
+    signals = [pd.DataFrame(rows) for rows in values]
+    ranks = [whole_ranks(signal) for signal in signals]
+    one_by_one = [[alpha_correlation(a, b, 10) for b in signals] for a in signals]
+    together = rank_correlations(ranks, ranks, 10)
+    np.testing.assert_allclose(together, one_by_one, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(rank_correlations(ranks[:2], ranks[3:], 10), together[:2, 3:])
+    assert np.isnan(together[2, 3]) and np.isfinite(together[0, 5])
 
 
 def test_deflated_sharpe_is_on_the_right_scale():

@@ -1,0 +1,1725 @@
+tests/evidence/test_admission.py::test_a_gain_the_factors_leave_must_be_as_sure_as_the_ic
+tests/evidence/test_admission.py::test_a_missing_factor_result_is_a_rejection
+tests/evidence/test_admission.py::test_a_restatement_is_measured_but_not_turned_away
+tests/evidence/test_admission.py::test_a_verdict_says_what_it_was_held_to
+tests/evidence/test_admission.py::test_at_most_a_tenth_of_the_signals_let_in_are_worthless
+tests/evidence/test_admission.py::test_candidates_judged_in_earlier_runs_still_count_as_tried
+tests/evidence/test_admission.py::test_candidates_that_failed_early_still_count_as_tried
+tests/evidence/test_admission.py::test_copies_of_a_known_factor_do_not_let_worthless_signals_in
+tests/evidence/test_admission.py::test_copies_of_a_real_signal_do_not_help_worthless_ones_in
+tests/evidence/test_admission.py::test_noisy_copies_of_a_real_signal_do_not_help_worthless_ones_in
+tests/evidence/test_admission.py::test_real_signals_get_in_and_worthless_ones_stay_out
+tests/evidence/test_admission.py::test_signals_the_factors_explain_do_not_make_the_rest_easier_to_believe
+tests/evidence/test_admission.py::test_the_same_signal_is_harder_to_believe_when_more_were_tried
+tests/evidence/test_admission.py::test_the_stricter_rule_is_reported_and_does_not_decide
+tests/evidence/test_admission.py::test_weaker_blends_do_not_join_two_distinct_predictors[chain]
+tests/evidence/test_admission.py::test_weaker_blends_do_not_join_two_distinct_predictors[one-blend]
+tests/evidence/test_evidence_chain.py::test_a_sector_first_seen_after_training_is_missing_not_a_wrong_code
+tests/evidence/test_evidence_chain.py::test_an_alpha_with_no_training_values_yet_is_left_out_of_that_fit
+tests/evidence/test_evidence_chain.py::test_an_input_with_no_data_stops_the_forecast
+tests/evidence/test_evidence_chain.py::test_dsr_matches_the_published_example
+tests/evidence/test_evidence_chain.py::test_factor_clone_is_fully_explained
+tests/evidence/test_evidence_chain.py::test_future_cannot_change_the_past
+tests/evidence/test_evidence_chain.py::test_latest_date_has_a_forecast_and_labels_were_known
+tests/evidence/test_evidence_chain.py::test_noise_pool_shows_no_edge[SmallRidge-0]
+tests/evidence/test_evidence_chain.py::test_noise_pool_shows_no_edge[SmallRidge-1]
+tests/evidence/test_evidence_chain.py::test_noise_pool_shows_no_edge[SmallRidge-2]
+tests/evidence/test_evidence_chain.py::test_noise_pool_shows_no_edge[SmallRidge-3]
+tests/evidence/test_evidence_chain.py::test_noise_pool_shows_no_edge[SmallRidge-4]
+tests/evidence/test_evidence_chain.py::test_noise_pool_shows_no_edge[gbt-1]
+tests/evidence/test_evidence_chain.py::test_noise_pool_shows_no_edge[gbt-2]
+tests/evidence/test_evidence_chain.py::test_noise_pool_shows_no_edge[gbt-3]
+tests/evidence/test_evidence_chain.py::test_noise_pool_shows_no_edge[gbt-4]
+tests/evidence/test_evidence_chain.py::test_planted_edge_is_found[SmallRidge]
+tests/evidence/test_evidence_chain.py::test_planted_edge_is_found[gbt]
+tests/evidence/test_evidence_chain.py::test_the_forecast_is_no_worse_than_the_best_signal_in_it[SmallRidge]
+tests/evidence/test_evidence_chain.py::test_the_forecast_is_no_worse_than_the_best_signal_in_it[gbt]
+tests/evidence/test_evidence_chain.py::test_the_warm_up_prefix_is_never_trained_on_or_predicted
+tests/evidence/test_evidence_chain.py::test_too_little_history_is_an_error_not_an_empty_forecast
+tests/evidence/test_factor_timing.py::test_a_factor_clone_is_significant_and_rejected_because_of_the_factors
+tests/evidence/test_factor_timing.py::test_a_factor_file_that_misses_the_segment_is_an_error_not_a_verdict
+tests/evidence/test_factor_timing.py::test_a_formula_that_is_rarely_live_gets_a_named_rejection_not_a_crash
+tests/evidence/test_factor_timing.py::test_a_missing_factor_column_stops_the_search_and_the_gate
+tests/evidence/test_factor_timing.py::test_a_significantly_negative_intercept_does_not_pass
+tests/evidence/test_factor_timing.py::test_days_without_factor_data_are_counted
+tests/evidence/test_factor_timing.py::test_the_gate_explains_a_factor_clone
+tests/evidence/test_factor_timing.py::test_the_intercept_t_statistic_matches_statsmodels
+tests/evidence/test_factor_timing.py::test_the_search_explains_a_factor_clone
+tests/evidence/test_factor_timing.py::test_the_search_pays_nothing_for_a_factor_clone
+tests/evidence/test_false_alarms.py::test_a_real_edge_is_found[0.98]
+tests/evidence/test_false_alarms.py::test_a_real_edge_is_found[0.998]
+tests/evidence/test_false_alarms.py::test_a_real_edge_is_found[0.9998]
+tests/evidence/test_false_alarms.py::test_a_real_edge_is_found[0.9]
+tests/evidence/test_false_alarms.py::test_a_set_with_a_missing_p_value_is_an_error
+tests/evidence/test_false_alarms.py::test_a_short_history_does_not_pass_more_often
+tests/evidence/test_false_alarms.py::test_a_slow_worthless_signal_is_seldom_called_real
+tests/evidence/test_false_alarms.py::test_false_alarms_are_near_five_percent[0.0]
+tests/evidence/test_false_alarms.py::test_false_alarms_are_near_five_percent[0.5]
+tests/evidence/test_false_alarms.py::test_false_alarms_are_near_five_percent[0.98]
+tests/evidence/test_false_alarms.py::test_false_alarms_are_near_five_percent[0.998]
+tests/evidence/test_false_alarms.py::test_false_alarms_are_near_five_percent[0.9]
+tests/evidence/test_false_alarms.py::test_the_bootstrap_interval_is_as_wide_as_the_t_statistic_says[10]
+tests/evidence/test_false_alarms.py::test_the_bootstrap_interval_is_as_wide_as_the_t_statistic_says[20]
+tests/evidence/test_false_alarms.py::test_the_bootstrap_interval_is_as_wide_as_the_t_statistic_says[60]
+tests/evidence/test_false_alarms.py::test_the_bootstrap_keeps_dependence_that_shuffling_would_destroy
+tests/evidence/test_false_alarms.py::test_the_false_discovery_rate_holds_across_a_set
+tests/evidence/test_false_alarms.py::test_the_t_statistic_looks_twenty_days_back[1-20]
+tests/evidence/test_false_alarms.py::test_the_t_statistic_looks_twenty_days_back[30-30]
+tests/evidence/test_false_alarms.py::test_the_t_statistic_looks_twenty_days_back[5-20]
+tests/evidence/test_final_strategy.py::test_a_planted_edge_is_accepted[100-ridge]
+tests/evidence/test_final_strategy.py::test_a_planted_edge_is_accepted[100-trees]
+tests/evidence/test_final_strategy.py::test_a_planted_edge_is_accepted[101-ridge]
+tests/evidence/test_final_strategy.py::test_a_planted_edge_is_accepted[101-trees]
+tests/evidence/test_final_strategy.py::test_half_that_edge_is_measured_but_not_proven[100]
+tests/evidence/test_final_strategy.py::test_half_that_edge_is_measured_but_not_proven[101]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[0-ridge]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[0-trees]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[1-ridge]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[1-trees]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[2-ridge]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[2-trees]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[3-ridge]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[3-trees]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[4-ridge]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[4-trees]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[5-ridge]
+tests/evidence/test_final_strategy.py::test_the_luckiest_of_many_noise_alphas_are_rejected[5-trees]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[0-ridge]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[0-trees]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[1-ridge]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[1-trees]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[2-ridge]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[2-trees]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[3-ridge]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[3-trees]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[4-ridge]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[4-trees]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[5-ridge]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[5-trees]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[6-ridge]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[6-trees]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[7-ridge]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[7-trees]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[8-ridge]
+tests/evidence/test_final_strategy.py::test_twenty_noise_alphas_are_rejected[8-trees]
+tests/evidence/test_ideas_not_copies.py::test_a_copy_let_in_earlier_is_one_find_with_the_idea_that_leads_now
+tests/evidence/test_ideas_not_copies.py::test_a_copy_of_the_judged_idea_does_not_take_back_a_find_of_another[answered-find]
+tests/evidence/test_ideas_not_copies.py::test_a_copy_of_the_judged_idea_does_not_take_back_a_find_of_another[weaker-copy]
+tests/evidence/test_ideas_not_copies.py::test_a_copy_that_covers_few_names_is_still_a_copy
+tests/evidence/test_ideas_not_copies.py::test_a_find_that_cannot_be_compared_does_not_hide_another_wording[0-full]
+tests/evidence/test_ideas_not_copies.py::test_a_find_that_cannot_be_compared_does_not_hide_another_wording[0-thin]
+tests/evidence/test_ideas_not_copies.py::test_a_find_that_cannot_be_compared_does_not_hide_another_wording[1-full]
+tests/evidence/test_ideas_not_copies.py::test_a_find_that_cannot_be_compared_does_not_hide_another_wording[1-thin]
+tests/evidence/test_ideas_not_copies.py::test_a_find_that_cannot_be_compared_does_not_hide_another_wording[2-full]
+tests/evidence/test_ideas_not_copies.py::test_a_find_that_cannot_be_compared_does_not_hide_another_wording[2-thin]
+tests/evidence/test_ideas_not_copies.py::test_a_find_that_cannot_be_compared_still_holds_its_idea_together[full]
+tests/evidence/test_ideas_not_copies.py::test_a_find_that_cannot_be_compared_still_holds_its_idea_together[thin]
+tests/evidence/test_ideas_not_copies.py::test_a_find_that_leads_others_and_is_a_miss_does_not_make_two_of_them
+tests/evidence/test_ideas_not_copies.py::test_a_find_this_study_may_not_offer_is_still_the_same_idea
+tests/evidence/test_ideas_not_copies.py::test_a_formula_nobody_judged_does_not_make_two_finds_of_one_signal[alone]
+tests/evidence/test_ideas_not_copies.py::test_a_formula_nobody_judged_does_not_make_two_finds_of_one_signal[beside-a-stronger-wording]
+tests/evidence/test_ideas_not_copies.py::test_a_formula_nobody_judged_does_not_split_an_earlier_find
+tests/evidence/test_ideas_not_copies.py::test_a_leader_nobody_judged_does_not_make_two_finds_of_one_signal[not-offered]
+tests/evidence/test_ideas_not_copies.py::test_a_leader_nobody_judged_does_not_make_two_finds_of_one_signal[outside-the-limit]
+tests/evidence/test_ideas_not_copies.py::test_a_rejection_on_this_download_does_not_hide_a_newer_accepted_copy
+tests/evidence/test_ideas_not_copies.py::test_a_signal_without_values_on_the_search_days_stops_no_other
+tests/evidence/test_ideas_not_copies.py::test_an_earlier_find_is_compared_with_every_wording_of_an_idea[False]
+tests/evidence/test_ideas_not_copies.py::test_an_earlier_find_is_compared_with_every_wording_of_an_idea[True]
+tests/evidence/test_ideas_not_copies.py::test_an_earlier_find_of_another_idea_is_not_withdrawn
+tests/evidence/test_ideas_not_copies.py::test_an_earlier_find_that_cannot_be_compared_with_a_judged_idea_is_a_miss[not-offered]
+tests/evidence/test_ideas_not_copies.py::test_an_earlier_find_that_cannot_be_compared_with_a_judged_idea_is_a_miss[outside-the-limit]
+tests/evidence/test_ideas_not_copies.py::test_an_unreadable_previous_find_outside_the_limit_counts_as_a_miss
+tests/evidence/test_ideas_not_copies.py::test_copies_are_judged_once_and_change_no_other_verdict
+tests/evidence/test_ideas_not_copies.py::test_earlier_finds_of_one_idea_stay_together_when_one_of_them_states_another
+tests/evidence/test_ideas_not_copies.py::test_every_search_day_decides_whether_two_formulas_are_one_idea[1500-4-alike-0.937]
+tests/evidence/test_ideas_not_copies.py::test_every_search_day_decides_whether_two_formulas_are_one_idea[1500-4-apart-0.25]
+tests/evidence/test_ideas_not_copies.py::test_every_search_day_decides_whether_two_formulas_are_one_idea[2700-8-alike-0.875]
+tests/evidence/test_ideas_not_copies.py::test_noisy_restatements_count_once_even_when_the_original_ranks_last[2]
+tests/evidence/test_ideas_not_copies.py::test_noisy_restatements_count_once_even_when_the_original_ranks_last[5]
+tests/evidence/test_ideas_not_copies.py::test_nor_does_it_take_back_an_earlier_find
+tests/evidence/test_ideas_not_copies.py::test_of_two_earlier_finds_that_cannot_be_compared_the_stronger_counts[not-offered]
+tests/evidence/test_ideas_not_copies.py::test_of_two_earlier_finds_that_cannot_be_compared_the_stronger_counts[outside-the-limit]
+tests/evidence/test_ideas_not_copies.py::test_of_two_signals_that_cannot_be_compared_the_weaker_one_is_a_failed_try
+tests/evidence/test_ideas_not_copies.py::test_one_formula_at_two_horizons_is_one_find
+tests/evidence/test_ideas_not_copies.py::test_replacing_prices_from_admission_does_not_change_groups
+tests/evidence/test_ideas_not_copies.py::test_the_copy_that_was_best_in_training_speaks_for_the_idea
+tests/evidence/test_ideas_not_copies.py::test_the_limit_counts_ideas
+tests/evidence/test_ideas_not_copies.py::test_the_limit_does_not_hide_the_common_match_of_earlier_finds[10]
+tests/evidence/test_ideas_not_copies.py::test_the_limit_does_not_hide_the_common_match_of_earlier_finds[5]
+tests/evidence/test_ideas_not_copies.py::test_which_formulas_are_copies_is_asked_of_the_search_days_only
+tests/evidence/test_judgements.py::test_a_formula_whose_origin_nobody_recorded_is_exploratory
+tests/evidence/test_judgements.py::test_a_judgement_says_what_it_was_made_from
+tests/evidence/test_judgements.py::test_a_later_judgement_does_not_speak_for_an_earlier_study
+tests/evidence/test_judgements.py::test_a_later_rejection_is_not_passed_over_for_an_older_acceptance
+tests/evidence/test_judgements.py::test_a_made_up_verdict_is_refused_by_name[UPDATE search_run SET offered_before = (SELECT first_session + 1 FROM judgement)-found by a search that read the days that admitted it, or started from them]
+tests/evidence/test_judgements.py::test_a_made_up_verdict_is_refused_by_name[UPDATE search_run SET offered_before = NULL-starting formulas nobody recorded]
+tests/evidence/test_judgements.py::test_a_made_up_verdict_is_refused_by_name[UPDATE verdict SET judgement_id = NULL, judged_through = NULL-accepted before judgements were recorded]
+tests/evidence/test_judgements.py::test_a_made_up_verdict_is_refused_by_name[UPDATE verdict SET judgement_id = NULL-accepted before judgements were recorded]
+tests/evidence/test_judgements.py::test_a_made_up_verdict_is_refused_by_name[UPDATE verdict SET run_id = NULL-found by no recorded search]
+tests/evidence/test_judgements.py::test_a_made_up_verdict_is_refused_by_name[UPDATE verdict SET segment = 'holdout'-accepted on the wrong segment]
+tests/evidence/test_judgements.py::test_a_refused_verdict_is_not_passed_over_for_an_older_one
+tests/evidence/test_judgements.py::test_a_replay_uses_the_rate_that_was_decided_with
+tests/evidence/test_judgements.py::test_a_test_repeated_on_a_newer_download_is_another_try
+tests/evidence/test_judgements.py::test_a_verdict_from_before_judgements_is_superseded_and_counted_once
+tests/evidence/test_judgements.py::test_a_verdict_that_disagrees_with_its_judgement_is_refused[judgement-last_session]
+tests/evidence/test_judgements.py::test_a_verdict_that_disagrees_with_its_judgement_is_refused[verdict-judged_through]
+tests/evidence/test_judgements.py::test_a_verdict_without_an_end_date_or_a_direction_does_not_count
+tests/evidence/test_judgements.py::test_judging_again_adds_and_another_horizon_is_another_question
+tests/evidence/test_judgements.py::test_later_tries_change_a_new_judgement_and_never_an_old_one[1800-bar1]
+tests/evidence/test_judgements.py::test_later_tries_change_a_new_judgement_and_never_an_old_one[950-bar0]
+tests/evidence/test_judgements.py::test_the_database_refuses_a_verdict_with_other_dates_than_its_judgement[a copy]
+tests/evidence/test_judgements.py::test_the_database_refuses_a_verdict_with_other_dates_than_its_judgement[a verdict]
+tests/evidence/test_judgements.py::test_the_database_refuses_to_change_a_judgement
+tests/evidence/test_judgements.py::test_the_dates_of_the_judgement_decide_who_may_use_it[False]
+tests/evidence/test_judgements.py::test_the_dates_of_the_judgement_decide_who_may_use_it[True]
+tests/evidence/test_judgements.py::test_the_p_value_of_a_formula_counts_once[a judgement]
+tests/evidence/test_judgements.py::test_the_p_value_of_a_formula_counts_once[before judgements]
+tests/evidence/test_judgements.py::test_two_validations_cannot_run_at_once
+tests/evidence/test_migrating_an_old_library.py::test_a_library_that_lost_its_record_is_not_migrated
+tests/evidence/test_migrating_an_old_library.py::test_a_normal_version_7_library_loses_nothing
+tests/evidence/test_migrating_an_old_library.py::test_an_empty_database_gets_the_whole_schema
+tests/evidence/test_migrating_an_old_library.py::test_an_old_use_keeps_its_own_dates_and_its_record
+tests/evidence/test_migrating_an_old_library.py::test_an_old_use_that_cannot_be_carried_over_stops_the_migration[use0-snapshot 1: read from 2019-06-03 to 2022-01-12, which overlaps the development period]
+tests/evidence/test_migrating_an_old_library.py::test_an_old_use_that_cannot_be_carried_over_stops_the_migration[use1-snapshot 2: opened, but nothing says on which dates]
+tests/evidence/test_migrating_an_old_library.py::test_an_old_use_that_cannot_be_carried_over_stops_the_migration[use2-snapshot 2: read from 2020-03-02 to 2021-11-01, which overlaps]
+tests/evidence/test_migrating_an_old_library.py::test_an_old_use_that_cannot_be_carried_over_stops_the_migration[use3-snapshot 1: read from 2023-05-01 to 2022-05-01, which is not a period]
+tests/evidence/test_migrating_an_old_library.py::test_an_old_use_that_cannot_be_carried_over_stops_the_migration[use4-snapshot 2: read from 2023-01-01 to 2024-01-01, and its own dates are 2004-01-02 to 2021-11-01]
+tests/evidence/test_migrating_an_old_library.py::test_an_old_use_that_cannot_be_carried_over_stops_the_migration[use5-snapshot 1: read from 2022-01-26 to 2026-08-08, and its own dates are 2004-01-02 to 2026-08-07]
+tests/evidence/test_migrating_an_old_library.py::test_an_old_use_that_cannot_be_carried_over_stops_the_migration[use6-snapshot 1: opened.*snapshot 2: read from 2021-01-04]
+tests/evidence/test_migrating_an_old_library.py::test_migration_11_clears_the_old_pruning_marks
+tests/evidence/test_migrating_an_old_library.py::test_no_command_works_on_a_library_that_lost_its_record
+tests/evidence/test_migrating_an_old_library.py::test_the_check_names_a_library_it_cannot_judge
+tests/evidence/test_migrating_an_old_library.py::test_the_check_runs_in_a_transaction_that_refuses_to_write
+tests/evidence/test_migrating_an_old_library.py::test_the_check_says_what_would_happen_and_cannot_write
+tests/evidence/test_one_score.py::test_a_campaign_cannot_resume_after_its_prices_changed
+tests/evidence/test_one_score.py::test_a_missing_factor_column_stops_the_run_before_the_first_trial[genetic]
+tests/evidence/test_one_score.py::test_a_missing_factor_column_stops_the_run_before_the_first_trial[random]
+tests/evidence/test_one_score.py::test_a_resumed_campaign_scores_like_a_direct_call[10]
+tests/evidence/test_one_score.py::test_a_resumed_campaign_scores_like_a_direct_call[1]
+tests/evidence/test_one_score.py::test_a_resumed_campaign_scores_like_a_direct_call[5]
+tests/evidence/test_one_score.py::test_every_route_gives_the_same_score[10]
+tests/evidence/test_one_score.py::test_every_route_gives_the_same_score[1]
+tests/evidence/test_one_score.py::test_every_route_gives_the_same_score[5]
+tests/evidence/test_one_score.py::test_missing_labels_stop_the_run_before_the_first_trial[raw]
+tests/evidence/test_one_score.py::test_missing_labels_stop_the_run_before_the_first_trial[residual]
+tests/evidence/test_reserve_closed.py::test_a_loaded_panel_ends_with_the_development_period
+tests/evidence/test_reserve_closed.py::test_a_refreshed_snapshot_of_the_same_dates_is_refused
+tests/evidence/test_reserve_closed.py::test_a_reset_leaves_the_record_alone
+tests/evidence/test_reserve_closed.py::test_every_command_refuses_the_segment[benchmarks.bakeoff]
+tests/evidence/test_reserve_closed.py::test_every_command_refuses_the_segment[library.reset]
+tests/evidence/test_reserve_closed.py::test_every_command_refuses_the_segment[library.show]
+tests/evidence/test_reserve_closed.py::test_every_command_refuses_the_segment[library.validate]
+tests/evidence/test_reserve_closed.py::test_every_command_refuses_the_segment[research.__main__]
+tests/evidence/test_reserve_closed.py::test_every_command_refuses_the_segment[research.search_space]
+tests/evidence/test_reserve_closed.py::test_every_command_refuses_the_segment[research.strategy]
+tests/evidence/test_reserve_closed.py::test_every_day_after_the_development_period_is_closed_with_no_end[2022-01-03]
+tests/evidence/test_reserve_closed.py::test_every_day_after_the_development_period_is_closed_with_no_end[2026-08-17]
+tests/evidence/test_reserve_closed.py::test_every_day_after_the_development_period_is_closed_with_no_end[2026-08-18]
+tests/evidence/test_reserve_closed.py::test_every_day_after_the_development_period_is_closed_with_no_end[2041-05-01]
+tests/evidence/test_reserve_closed.py::test_no_production_code_names_the_segment
+tests/evidence/test_reserve_closed.py::test_nothing_that_is_loaded_depends_on_a_later_row
+tests/evidence/test_reserve_closed.py::test_only_a_test_database_can_be_reset[dsl_alpha]
+tests/evidence/test_reserve_closed.py::test_only_a_test_database_can_be_reset[dsl_alpha_test_copy]
+tests/evidence/test_reserve_closed.py::test_the_old_reserve_is_on_record_in_every_database
+tests/evidence/test_reserve_closed.py::test_validation_and_the_strategy_test_refuse_a_panel_that_reaches_them
+tests/evidence/test_reserve_unread.py::test_a_file_is_checked_by_the_name_it_is_opened_by[market]
+tests/evidence/test_reserve_unread.py::test_a_file_is_checked_by_the_name_it_is_opened_by[open]
+tests/evidence/test_reserve_unread.py::test_a_file_that_does_not_say_its_dates_is_refused
+tests/evidence/test_reserve_unread.py::test_a_file_that_hides_its_later_dates_is_refused_unread[a second date]
+tests/evidence/test_reserve_unread.py::test_a_file_that_hides_its_later_dates_is_refused_unread[dates as text beside an early date]
+tests/evidence/test_reserve_unread.py::test_a_file_that_hides_its_later_dates_is_refused_unread[dates as text]
+tests/evidence/test_reserve_unread.py::test_a_file_that_hides_its_later_dates_is_refused_unread[dates in a column]
+tests/evidence/test_reserve_unread.py::test_a_file_that_hides_its_later_dates_is_refused_unread[dates without a time]
+tests/evidence/test_reserve_unread.py::test_a_file_that_hides_its_later_dates_is_refused_unread[later dates left blank]
+tests/evidence/test_reserve_unread.py::test_a_full_release_cannot_be_named_as_the_snapshot
+tests/evidence/test_reserve_unread.py::test_a_release_that_is_not_whole_is_not_published[a changed release]
+tests/evidence/test_reserve_unread.py::test_a_release_that_is_not_whole_is_not_published[a factor is missing]
+tests/evidence/test_reserve_unread.py::test_a_release_that_is_not_whole_is_not_published[no manifest]
+tests/evidence/test_reserve_unread.py::test_a_snapshot_with_a_file_research_does_not_know_is_refused_unread
+tests/evidence/test_reserve_unread.py::test_no_command_reads_a_closed_row[ask_the_doctor]
+tests/evidence/test_reserve_unread.py::test_no_command_reads_a_closed_row[benchmark_it]
+tests/evidence/test_reserve_unread.py::test_no_command_reads_a_closed_row[compare_engines]
+tests/evidence/test_reserve_unread.py::test_no_command_reads_a_closed_row[draw_at_random]
+tests/evidence/test_reserve_unread.py::test_no_command_reads_a_closed_row[judge_it]
+tests/evidence/test_reserve_unread.py::test_no_command_reads_a_closed_row[measure_survivorship]
+tests/evidence/test_reserve_unread.py::test_no_command_reads_a_closed_row[search_it]
+tests/evidence/test_reserve_unread.py::test_no_command_reads_a_closed_row[validate_it]
+tests/evidence/test_reserve_unread.py::test_one_later_row_is_refused_before_anything_is_read[kept-close]
+tests/evidence/test_reserve_unread.py::test_one_later_row_is_refused_before_anything_is_read[kept-factors]
+tests/evidence/test_reserve_unread.py::test_one_later_row_is_refused_before_anything_is_read[kept-market]
+tests/evidence/test_reserve_unread.py::test_one_later_row_is_refused_before_anything_is_read[kept-sectors]
+tests/evidence/test_reserve_unread.py::test_one_later_row_is_refused_before_anything_is_read[without-close]
+tests/evidence/test_reserve_unread.py::test_one_later_row_is_refused_before_anything_is_read[without-factors]
+tests/evidence/test_reserve_unread.py::test_one_later_row_is_refused_before_anything_is_read[without-market]
+tests/evidence/test_reserve_unread.py::test_one_later_row_is_refused_before_anything_is_read[without-sectors]
+tests/evidence/test_reserve_unread.py::test_only_the_code_that_makes_the_data_names_the_full_files
+tests/evidence/test_reserve_unread.py::test_what_is_published_is_the_start_of_the_release_and_nothing_else
+tests/evidence/test_resume_inputs.py::test_a_checkpoint_from_before_the_inputs_were_kept_is_refused[--no-library]
+tests/evidence/test_resume_inputs.py::test_a_checkpoint_from_before_the_inputs_were_kept_is_refused[library]
+tests/evidence/test_resume_inputs.py::test_any_changed_input_refuses_to_resume[--no-library]
+tests/evidence/test_resume_inputs.py::test_any_changed_input_refuses_to_resume[library]
+tests/evidence/test_resume_inputs.py::test_scores_left_over_from_an_older_format_are_refused[--no-library-cache]
+tests/evidence/test_resume_inputs.py::test_scores_left_over_from_an_older_format_are_refused[--no-library-state]
+tests/evidence/test_resume_inputs.py::test_scores_left_over_from_an_older_format_are_refused[library-cache]
+tests/evidence/test_resume_inputs.py::test_scores_left_over_from_an_older_format_are_refused[library-state]
+tests/evidence/test_resume_inputs.py::test_the_volume_alone_moves_scores_that_were_kept[--no-library]
+tests/evidence/test_resume_inputs.py::test_the_volume_alone_moves_scores_that_were_kept[library]
+tests/evidence/test_study_isolation.py::test_a_campaign_tells_copies_apart_on_the_search_days_only
+tests/evidence/test_study_isolation.py::test_a_large_family_does_not_crowd_out_the_other_ideas
+tests/evidence/test_study_isolation.py::test_a_later_study_changes_nothing_for_an_earlier_one
+tests/evidence/test_study_isolation.py::test_a_score_from_later_days_does_not_come_back_through_another_search
+tests/evidence/test_study_isolation.py::test_an_idea_keeps_every_day_in_a_quarter_of_the_memory
+tests/evidence/test_study_isolation.py::test_only_a_formula_that_cannot_be_read_is_passed_over
+tests/test_backtesting.py::test_a_persistent_signal_has_high_rank_autocorrelation
+tests/test_backtesting.py::test_a_random_signal_has_no_rank_autocorrelation
+tests/test_backtesting.py::test_a_real_signal_is_significant
+tests/test_backtesting.py::test_alpha_correlation_is_one_against_itself_and_zero_against_noise
+tests/test_backtesting.py::test_decay_profile_falls_away_from_the_signal_horizon
+tests/test_backtesting.py::test_deflated_sharpe_accepts_an_explicit_trial_dispersion
+tests/test_backtesting.py::test_deflated_sharpe_falls_as_more_candidates_are_tried
+tests/test_backtesting.py::test_deflated_sharpe_is_on_the_right_scale
+tests/test_backtesting.py::test_forward_return_matches_the_timing_contract
+tests/test_backtesting.py::test_forward_returns_never_overlap_the_signal_date
+tests/test_backtesting.py::test_fundamental_law_scales_with_breadth
+tests/test_backtesting.py::test_horizon_and_gap_are_validated
+tests/test_backtesting.py::test_ic_half_life_interpolates
+tests/test_backtesting.py::test_ic_half_life_is_nan_when_never_halving
+tests/test_backtesting.py::test_ic_is_nan_when_the_cross_section_is_too_thin
+tests/test_backtesting.py::test_ic_summary_reports_the_expected_fields
+tests/test_backtesting.py::test_intervals_are_missing_when_the_series_is_too_short
+tests/test_backtesting.py::test_inverted_alpha_scores_near_minus_one
+tests/test_backtesting.py::test_many_correlations_at_once_are_the_ones_of_each_pair
+tests/test_backtesting.py::test_newey_west_widens_the_error_on_autocorrelated_data
+tests/test_backtesting.py::test_noise_alpha_scores_near_zero
+tests/test_backtesting.py::test_null_alpha_is_not_significant
+tests/test_backtesting.py::test_oracle_alpha_scores_near_perfect_ic
+tests/test_backtesting.py::test_oracle_quantiles_are_monotonic
+tests/test_backtesting.py::test_quantile_labels_split_the_cross_section_evenly
+tests/test_backtesting.py::test_score_reports_every_section
+tests/test_backtesting.py::test_score_respects_the_execution_gap
+tests/test_backtesting.py::test_sharpe_and_drawdown
+tests/test_backtesting.py::test_signal_half_life_is_short_for_noise_and_long_when_persistent
+tests/test_backtesting.py::test_spread_is_positive_for_a_real_signal_and_flat_for_noise
+tests/test_backtesting.py::test_the_earlier_part_of_a_fold_knows_nothing_of_the_later_one[10]
+tests/test_backtesting.py::test_the_earlier_part_of_a_fold_knows_nothing_of_the_later_one[1]
+tests/test_backtesting.py::test_the_earlier_part_of_a_fold_knows_nothing_of_the_later_one[5]
+tests/test_backtesting.py::test_turnover_is_near_total_for_a_random_signal
+tests/test_backtesting.py::test_walk_forward_does_not_retain_noise
+tests/test_backtesting.py::test_walk_forward_folds_are_ordered_and_disjoint
+tests/test_backtesting.py::test_walk_forward_needs_enough_history
+tests/test_backtesting.py::test_walk_forward_retains_a_real_signal_out_of_sample
+tests/test_bakeoff.py::test_an_empty_bakeoff_says_so_rather_than_dividing_by_zero
+tests/test_bakeoff.py::test_an_individual_without_a_fingerprint_is_skipped
+tests/test_bakeoff.py::test_both_engines_are_truncated_to_the_same_count
+tests/test_bakeoff.py::test_both_engines_run_on_the_same_budget
+tests/test_bakeoff.py::test_distinct_threshold_matches_the_stated_gate
+tests/test_bakeoff.py::test_identical_signals_count_as_one_idea
+tests/test_bakeoff.py::test_the_comparison_unit_is_per_trial_not_per_run
+tests/test_bakeoff.py::test_the_verdict_names_random_as_the_winner_when_it_wins
+tests/test_bakeoff.py::test_truncation_keeps_the_best_not_the_first
+tests/test_bakeoff.py::test_uncorrelated_signals_count_separately
+tests/test_benchmarks.py::test_benchmark_comparison_rejects_numerical_change_and_large_regression
+tests/test_benchmarks.py::test_quick_benchmark_covers_core_pipeline_and_is_finite
+tests/test_causality_panels.py::test_no_panel_mask_depends_on_the_future
+tests/test_constraints.py::test_a_backtest_projects_in_float64[float32]
+tests/test_constraints.py::test_a_backtest_projects_in_float64[float64]
+tests/test_constraints.py::test_a_cap_that_is_not_a_number_is_refused
+tests/test_constraints.py::test_every_transform_preserves_neutrality
+tests/test_constraints.py::test_it_agrees_after_every_pass[0]
+tests/test_constraints.py::test_it_agrees_after_every_pass[1]
+tests/test_constraints.py::test_it_agrees_after_every_pass[2]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[a sector of one-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[a sector of one-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[a sector of one-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[as in a backtest-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[as in a backtest-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[as in a backtest-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[changing sectors-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[changing sectors-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[changing sectors-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[columns in another order-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[columns in another order-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[columns in another order-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates in another order-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates in another order-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates in another order-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates without a sector row-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates without a sector row-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[dates without a sector row-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[days without a sector-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[days without a sector-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[days without a sector-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[empty days-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[empty days-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[empty days-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[everything at once-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[everything at once-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[everything at once-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[infinite weights-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[infinite weights-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[infinite weights-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing sectors-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing sectors-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing sectors-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing weights-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing weights-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[missing weights-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[names without a sector column-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[names without a sector column-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[names without a sector column-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[no sector at all-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[no sector at all-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[no sector at all-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[nothing held-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[nothing held-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[nothing held-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[one infinite weight-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[one infinite weight-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[one infinite weight-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector columns without a weight-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector columns without a weight-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector columns without a weight-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector rows without a date-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector rows without a date-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sector rows without a date-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sectors that are None-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sectors that are None-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[sectors that are None-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[shuffled columns-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[shuffled columns-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[shuffled columns-None-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[zero days-0.005-1.7]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[zero days-0.02-1.0]
+tests/test_constraints.py::test_it_gives_the_numbers_of_the_reference[zero days-None-1.0]
+tests/test_constraints.py::test_missing_data_does_not_break_the_contract
+tests/test_constraints.py::test_neutrality_holds_at_every_cap_including_binding_ones[0.01]
+tests/test_constraints.py::test_neutrality_holds_at_every_cap_including_binding_ones[0.02]
+tests/test_constraints.py::test_neutrality_holds_at_every_cap_including_binding_ones[0.05]
+tests/test_constraints.py::test_target_weights_is_neutral_after_projection
+tests/test_constraints.py::test_the_gross_target_is_met
+tests/test_constraints.py::test_the_per_name_cap_holds
+tests/test_constraints.py::test_the_root_contract_starts_neutral
+tests/test_data.py::test_unknown_liquidity_fails_closed
+tests/test_data_crosscheck.py::test_a_constant_scale_factor_is_not_a_disagreement
+tests/test_data_crosscheck.py::test_a_misapplied_split_is_caught_despite_a_low_rate
+tests/test_data_crosscheck.py::test_cross_source_report_is_persisted_and_release_blocking
+tests/test_data_crosscheck.py::test_explicit_cash_action_dates_are_reported_and_excluded
+tests/test_data_crosscheck.py::test_identical_series_agree
+tests/test_data_crosscheck.py::test_independent_source_rejects_malformed_payload
+tests/test_data_crosscheck.py::test_independent_source_validates_response_schema
+tests/test_data_crosscheck.py::test_persistent_low_level_disagreement_is_caught_too
+tests/test_data_crosscheck.py::test_the_sample_skips_names_without_enough_history
+tests/test_data_crosscheck.py::test_too_little_overlap_is_reported_not_guessed
+tests/test_data_derived.py::test_a_derived_feature_never_moves_when_the_future_changes[amihud_illiq]
+tests/test_data_derived.py::test_a_derived_feature_never_moves_when_the_future_changes[dollar_volume]
+tests/test_data_derived.py::test_a_derived_feature_never_moves_when_the_future_changes[gk_var]
+tests/test_data_derived.py::test_a_derived_feature_never_moves_when_the_future_changes[intraday_ret]
+tests/test_data_derived.py::test_a_derived_feature_never_moves_when_the_future_changes[overnight_ret]
+tests/test_data_derived.py::test_a_derived_feature_never_moves_when_the_future_changes[pk_var]
+tests/test_data_derived.py::test_a_derived_feature_never_moves_when_the_future_changes[rs_var]
+tests/test_data_derived.py::test_a_derived_feature_never_moves_when_the_future_changes[typical_price]
+tests/test_data_derived.py::test_a_derived_feature_never_moves_when_the_future_changes[yz_var]
+tests/test_data_derived.py::test_amihud_is_impact_per_unit_of_turnover
+tests/test_data_derived.py::test_dollar_volume_is_turnover_in_currency
+tests/test_data_derived.py::test_every_declared_feature_is_produced
+tests/test_data_derived.py::test_garman_klass_matches_its_published_formula
+tests/test_data_derived.py::test_missing_inputs_produce_nothing_rather_than_an_error
+tests/test_data_derived.py::test_no_derived_feature_carries_an_infinity[amihud_illiq]
+tests/test_data_derived.py::test_no_derived_feature_carries_an_infinity[dollar_volume]
+tests/test_data_derived.py::test_no_derived_feature_carries_an_infinity[gk_var]
+tests/test_data_derived.py::test_no_derived_feature_carries_an_infinity[intraday_ret]
+tests/test_data_derived.py::test_no_derived_feature_carries_an_infinity[overnight_ret]
+tests/test_data_derived.py::test_no_derived_feature_carries_an_infinity[pk_var]
+tests/test_data_derived.py::test_no_derived_feature_carries_an_infinity[rs_var]
+tests/test_data_derived.py::test_no_derived_feature_carries_an_infinity[typical_price]
+tests/test_data_derived.py::test_no_derived_feature_carries_an_infinity[yz_var]
+tests/test_data_derived.py::test_overnight_return_reaches_back_exactly_one_bar
+tests/test_data_derived.py::test_parkinson_matches_its_published_formula
+tests/test_data_derived.py::test_rogers_satchell_is_drift_independent
+tests/test_data_derived.py::test_the_two_session_returns_compose_to_the_daily_return
+tests/test_data_derived.py::test_typical_price_is_the_vwap_proxy
+tests/test_data_derived.py::test_with_derived_leaves_the_input_alone
+tests/test_data_derived.py::test_yang_zhang_sees_an_overnight_gap_that_the_range_estimators_miss
+tests/test_data_derived.py::test_yang_zhang_weights_its_two_intraday_terms
+tests/test_data_indicators.py::test_a_bounded_oscillator_stays_in_its_range[adx-bounds0]
+tests/test_data_indicators.py::test_a_bounded_oscillator_stays_in_its_range[aroon_osc-bounds1]
+tests/test_data_indicators.py::test_a_bounded_oscillator_stays_in_its_range[cmf-bounds2]
+tests/test_data_indicators.py::test_a_bounded_oscillator_stays_in_its_range[donchian_pos-bounds3]
+tests/test_data_indicators.py::test_a_bounded_oscillator_stays_in_its_range[mfi-bounds4]
+tests/test_data_indicators.py::test_a_bounded_oscillator_stays_in_its_range[rsi-bounds5]
+tests/test_data_indicators.py::test_a_bounded_oscillator_stays_in_its_range[stochastic_k-bounds6]
+tests/test_data_indicators.py::test_a_bounded_oscillator_stays_in_its_range[ultimate_osc-bounds7]
+tests/test_data_indicators.py::test_a_bounded_oscillator_stays_in_its_range[williams_r-bounds8]
+tests/test_data_indicators.py::test_adx_measures_strength_not_direction
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[adx]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[aroon_osc]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[atr_norm]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[bollinger_pct_b]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[bollinger_width]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[cci]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[cmf]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[donchian_pos]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[macd_norm]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[mfi]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[obv_norm]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[rsi]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[stochastic_k]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[trix]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[ultimate_osc]
+tests/test_data_indicators.py::test_an_indicator_blanks_its_warm_up[williams_r]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[adx]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[aroon_osc]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[atr_norm]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[bollinger_pct_b]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[bollinger_width]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[cci]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[cmf]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[donchian_pos]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[macd_norm]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[mfi]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[obv_norm]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[rsi]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[stochastic_k]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[trix]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[ultimate_osc]
+tests/test_data_indicators.py::test_an_indicator_carries_no_infinity[williams_r]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[adx]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[aroon_osc]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[atr_norm]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[bollinger_pct_b]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[bollinger_width]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[cci]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[cmf]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[donchian_pos]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[macd_norm]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[mfi]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[obv_norm]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[rsi]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[stochastic_k]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[trix]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[ultimate_osc]
+tests/test_data_indicators.py::test_an_indicator_never_moves_when_the_future_changes[williams_r]
+tests/test_data_indicators.py::test_bollinger_pct_b_places_price_in_its_bands
+tests/test_data_indicators.py::test_every_declared_indicator_is_produced
+tests/test_data_indicators.py::test_every_indicator_is_reachable_from_the_dsl
+tests/test_data_indicators.py::test_missing_inputs_produce_nothing
+tests/test_data_indicators.py::test_obv_is_normalised_so_it_does_not_rank_size
+tests/test_data_indicators.py::test_rsi_is_bounded_and_saturates_on_an_unbroken_rally
+tests/test_data_indicators.py::test_trix_is_scale_free
+tests/test_data_indicators.py::test_wilder_smoothing_matches_its_recursion
+tests/test_data_indicators.py::test_williams_r_is_the_stochastic_shifted
+tests/test_data_layer.py::test_a_brief_unchanged_close_is_not_stale
+tests/test_data_layer.py::test_a_close_outside_its_own_bar_is_dropped_on_the_day
+tests/test_data_layer.py::test_a_dividend_is_added_back
+tests/test_data_layer.py::test_a_frozen_price_is_stale_even_with_trickle_volume
+tests/test_data_layer.py::test_a_genuine_repricing_is_kept
+tests/test_data_layer.py::test_a_name_that_never_moved_keeps_one_sector
+tests/test_data_layer.py::test_a_reversing_spike_is_recorded_as_evidence_rather_than_silently_dropped
+tests/test_data_layer.py::test_a_two_for_one_split_does_not_move_the_index
+tests/test_data_layer.py::test_acquisitions_are_not_mapped
+tests/test_data_layer.py::test_adjustment_is_point_in_time_not_back_adjusted
+tests/test_data_layer.py::test_build_panels_masks_non_members_and_zombies
+tests/test_data_layer.py::test_build_panels_requires_a_stored_symbol
+tests/test_data_layer.py::test_class_share_separator_is_normalised
+tests/test_data_layer.py::test_committed_map_contains_the_verified_renames
+tests/test_data_layer.py::test_communication_services_appears_only_after_the_restructure
+tests/test_data_layer.py::test_corporate_action_detection
+tests/test_data_layer.py::test_empty_history_adjusts_to_an_empty_frame
+tests/test_data_layer.py::test_intraday_ratios_survive_adjustment
+tests/test_data_layer.py::test_membership_mask_is_point_in_time
+tests/test_data_layer.py::test_panels_feed_the_dsl_directly
+tests/test_data_layer.py::test_plain_days_reduce_to_close_to_close_returns
+tests/test_data_layer.py::test_quarantine_is_dated_and_preserves_verified_successor_history
+tests/test_data_layer.py::test_recycled_exclusion_removes_the_foreign_history
+tests/test_data_layer.py::test_recycled_ticker_intervals_are_detected
+tests/test_data_layer.py::test_refresh_appends_when_nothing_happened
+tests/test_data_layer.py::test_refresh_refetches_everything_after_a_corporate_action
+tests/test_data_layer.py::test_renames_resolve_to_the_successor_symbol
+tests/test_data_layer.py::test_resolve_all_covers_every_ticker
+tests/test_data_layer.py::test_store_round_trip
+tests/test_data_layer.py::test_the_2018_gics_restructure_is_honoured
+tests/test_data_layer.py::test_the_restructure_table_covers_the_names_that_actually_moved
+tests/test_data_layer.py::test_the_thinnest_names_leave_the_tradeable_universe
+tests/test_data_layer.py::test_the_vix_is_read_from_cache_by_default
+tests/test_data_layer.py::test_two_tickers_cannot_use_the_same_vendor_history_at_once
+tests/test_data_layer.py::test_unmapped_tickers_pass_through
+tests/test_data_layer.py::test_vendor_symbols_cannot_escape_the_cache[../secret]
+tests/test_data_layer.py::test_vendor_symbols_cannot_escape_the_cache[/absolute]
+tests/test_data_layer.py::test_vendor_symbols_cannot_escape_the_cache[A/B]
+tests/test_data_layer.py::test_vendor_symbols_cannot_escape_the_cache[two words]
+tests/test_data_layer.py::test_volume_is_expressed_in_a_single_share_basis
+tests/test_data_layer.py::test_zero_volume_days_are_stale
+tests/test_database_credentials.py::test_a_missing_secret_file_is_named_not_guessed
+tests/test_database_credentials.py::test_an_empty_secret_file_is_refused
+tests/test_database_credentials.py::test_authentication_is_real_against_a_password_enforcing_server
+tests/test_database_credentials.py::test_connect_passes_the_secret_to_libpq
+tests/test_database_credentials.py::test_no_password_file_means_no_password
+tests/test_database_credentials.py::test_the_dsn_falls_back_to_the_local_socket
+tests/test_database_credentials.py::test_the_dsn_is_resolved_when_asked_not_when_imported
+tests/test_database_credentials.py::test_the_environment_is_not_polluted_by_this_test_module
+tests/test_database_credentials.py::test_the_password_comes_from_the_file
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[abs]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[add]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[and]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[cs_demean]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[cs_rank]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[cs_scale]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[cs_winsorize]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[cs_zscore]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[div]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ge]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[gt]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[hump]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[inverse]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[le]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[log]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[lt]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[maximum]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[minimum]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[mul]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[neg]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[not]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[or]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[sign]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[signed_power]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[sqrt]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[sub]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[tanh]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[trade_when]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_argmax]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_argmin]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_corr]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_cov]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_decay_linear]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_delay]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_delta]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_dema]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_entropy]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_ewma]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_hull]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_kurt]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_max]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_mean]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_median]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_min]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_product]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_rank]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_resid]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_returns]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_skew]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_slope]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_std]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_sum]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_tema]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[ts_zscore]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[vector_neut]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[where]
+tests/test_dsl_causality.py::test_every_operator_is_exercised_causally[xor]
+tests/test_dsl_causality.py::test_market_series_expression_is_causal
+tests/test_dsl_causality.py::test_random_expressions_are_causal[0]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[10]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[11]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[12]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[13]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[14]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[15]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[16]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[17]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[18]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[19]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[1]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[20]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[21]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[22]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[23]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[24]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[25]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[26]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[27]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[28]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[29]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[2]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[30]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[31]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[32]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[33]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[34]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[35]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[36]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[37]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[38]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[39]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[3]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[4]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[5]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[6]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[7]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[8]
+tests/test_dsl_causality.py::test_random_expressions_are_causal[9]
+tests/test_dsl_causality.py::test_short_history_yields_all_nan
+tests/test_dsl_causality.py::test_the_test_can_actually_detect_a_leak
+tests/test_dsl_causality.py::test_warmup_region_is_never_reported
+tests/test_dsl_evaluate.py::test_alpha_root_is_sector_neutral_on_every_date
+tests/test_dsl_evaluate.py::test_alpha_warmup_is_blanked
+tests/test_dsl_evaluate.py::test_comparison_against_missing_data_is_unknown_not_false
+tests/test_dsl_evaluate.py::test_cs_demean_sums_to_zero_within_each_sector
+tests/test_dsl_evaluate.py::test_cs_rank_ranks_within_sector_not_across_the_market
+tests/test_dsl_evaluate.py::test_division_by_zero_is_nan_not_infinity
+tests/test_dsl_evaluate.py::test_entropy_is_lowest_when_a_window_is_constant
+tests/test_dsl_evaluate.py::test_even_degenerate_alphas_come_out_neutral[close]
+tests/test_dsl_evaluate.py::test_even_degenerate_alphas_come_out_neutral[cs_rank(close)]
+tests/test_dsl_evaluate.py::test_even_degenerate_alphas_come_out_neutral[mul(ts_returns(close, 5), ts_rank(volume, 10))]
+tests/test_dsl_evaluate.py::test_even_degenerate_alphas_come_out_neutral[ts_mean(volume, 5)]
+tests/test_dsl_evaluate.py::test_even_degenerate_alphas_come_out_neutral[where(lt(vix, 20), ts_returns(close, 5), neg(ts_returns(close, 5)))]
+tests/test_dsl_evaluate.py::test_ewma_blanks_its_warm_up
+tests/test_dsl_evaluate.py::test_ewma_is_not_a_rolling_mean
+tests/test_dsl_evaluate.py::test_ewma_weights_recent_data_more_heavily
+tests/test_dsl_evaluate.py::test_features_outside_the_whitelist_are_rejected
+tests/test_dsl_evaluate.py::test_hump_reduces_how_much_the_signal_churns
+tests/test_dsl_evaluate.py::test_log_and_sqrt_of_invalid_input_are_nan
+tests/test_dsl_evaluate.py::test_log_of_zero_is_nan_but_sqrt_of_zero_is_zero
+tests/test_dsl_evaluate.py::test_logical_operators_compose
+tests/test_dsl_evaluate.py::test_market_feature_supplied_as_a_panel_is_rejected
+tests/test_dsl_evaluate.py::test_market_series_cannot_be_an_alpha
+tests/test_dsl_evaluate.py::test_min_periods_equals_window_strictly
+tests/test_dsl_evaluate.py::test_misaligned_panels_are_rejected
+tests/test_dsl_evaluate.py::test_the_low_lag_smoothers_track_a_trend_more_closely_than_the_ema[ts_dema]
+tests/test_dsl_evaluate.py::test_the_low_lag_smoothers_track_a_trend_more_closely_than_the_ema[ts_hull]
+tests/test_dsl_evaluate.py::test_the_low_lag_smoothers_track_a_trend_more_closely_than_the_ema[ts_tema]
+tests/test_dsl_evaluate.py::test_thin_sectors_yield_nan
+tests/test_dsl_evaluate.py::test_trade_when_flattens_on_the_exit
+tests/test_dsl_evaluate.py::test_trade_when_holds_through_a_flicker_in_the_condition
+tests/test_dsl_evaluate.py::test_ts_argmax_counts_bars_since_the_extreme
+tests/test_dsl_evaluate.py::test_ts_decay_linear_weights_recent_observations_more
+tests/test_dsl_evaluate.py::test_ts_delta_and_delay_and_returns
+tests/test_dsl_evaluate.py::test_ts_mean_known_answer
+tests/test_dsl_evaluate.py::test_ts_rank_is_normalised_to_unit_interval
+tests/test_dsl_evaluate.py::test_ts_resid_keeps_what_the_regression_cannot_explain
+tests/test_dsl_evaluate.py::test_ts_resid_removes_what_the_regression_explains
+tests/test_dsl_evaluate.py::test_ts_slope_recovers_a_linear_trend
+tests/test_dsl_evaluate.py::test_unsorted_dates_are_rejected
+tests/test_dsl_evaluate.py::test_vector_neut_differs_from_categorical_demeaning
+tests/test_dsl_evaluate.py::test_vector_neut_leaves_no_exposure_to_the_vector
+tests/test_dsl_evaluate.py::test_where_selects_elementwise_and_accepts_scalar_branches
+tests/test_dsl_evaluate.py::test_xor_is_exclusive
+tests/test_dsl_expr.py::test_a_linear_self_nest_admits_exactly_one_ordering[ts_decay_linear]
+tests/test_dsl_expr.py::test_a_linear_self_nest_admits_exactly_one_ordering[ts_delta]
+tests/test_dsl_expr.py::test_a_linear_self_nest_admits_exactly_one_ordering[ts_ewma]
+tests/test_dsl_expr.py::test_a_linear_self_nest_admits_exactly_one_ordering[ts_mean]
+tests/test_dsl_expr.py::test_a_linear_self_nest_admits_exactly_one_ordering[ts_slope]
+tests/test_dsl_expr.py::test_a_linear_self_nest_admits_exactly_one_ordering[ts_sum]
+tests/test_dsl_expr.py::test_a_normaliser_may_not_wrap_another_normaliser[ts_rank-ts_rank]
+tests/test_dsl_expr.py::test_a_normaliser_may_not_wrap_another_normaliser[ts_rank-ts_zscore]
+tests/test_dsl_expr.py::test_a_normaliser_may_not_wrap_another_normaliser[ts_zscore-ts_rank]
+tests/test_dsl_expr.py::test_a_normaliser_may_not_wrap_another_normaliser[ts_zscore-ts_zscore]
+tests/test_dsl_expr.py::test_a_normaliser_may_still_wrap_anything_else
+tests/test_dsl_expr.py::test_a_single_application_is_always_fine
+tests/test_dsl_expr.py::test_added_comparisons_yield_bools[ge]
+tests/test_dsl_expr.py::test_added_comparisons_yield_bools[le]
+tests/test_dsl_expr.py::test_all_scalar_arithmetic_rejected
+tests/test_dsl_expr.py::test_an_idempotent_operator_cannot_nest_directly_in_itself[abs]
+tests/test_dsl_expr.py::test_an_idempotent_operator_cannot_nest_directly_in_itself[cs_demean]
+tests/test_dsl_expr.py::test_an_idempotent_operator_cannot_nest_directly_in_itself[cs_rank]
+tests/test_dsl_expr.py::test_an_idempotent_operator_cannot_nest_directly_in_itself[cs_scale]
+tests/test_dsl_expr.py::test_an_idempotent_operator_cannot_nest_directly_in_itself[cs_zscore]
+tests/test_dsl_expr.py::test_an_idempotent_operator_cannot_nest_directly_in_itself[sign]
+tests/test_dsl_expr.py::test_an_involution_cannot_nest_directly_in_itself
+tests/test_dsl_expr.py::test_arithmetic_broadcasts_market_against_panel
+tests/test_dsl_expr.py::test_arithmetic_rejects_boolean_operand
+tests/test_dsl_expr.py::test_bivariate_lookback_counts_the_window_once
+tests/test_dsl_expr.py::test_canonical_form
+tests/test_dsl_expr.py::test_canonical_renders_integral_constants_without_decimal
+tests/test_dsl_expr.py::test_comparison_yields_bool_of_matching_shape
+tests/test_dsl_expr.py::test_const_rejects_non_numbers
+tests/test_dsl_expr.py::test_cross_sectional_ops_are_panel_only[cs_demean]
+tests/test_dsl_expr.py::test_cross_sectional_ops_are_panel_only[cs_rank]
+tests/test_dsl_expr.py::test_cross_sectional_ops_are_panel_only[cs_scale]
+tests/test_dsl_expr.py::test_cross_sectional_ops_are_panel_only[cs_zscore]
+tests/test_dsl_expr.py::test_cs_rank_rejects_market_series
+tests/test_dsl_expr.py::test_delay_consumes_full_window
+tests/test_dsl_expr.py::test_deliberately_excluded_operators_stay_out[eq]
+tests/test_dsl_expr.py::test_deliberately_excluded_operators_stay_out[exp]
+tests/test_dsl_expr.py::test_deliberately_excluded_operators_stay_out[indneutralize]
+tests/test_dsl_expr.py::test_deliberately_excluded_operators_stay_out[scale]
+tests/test_dsl_expr.py::test_different_idempotent_operators_may_still_compose
+tests/test_dsl_expr.py::test_different_linear_operators_may_nest
+tests/test_dsl_expr.py::test_elementwise_binary_min_max[maximum]
+tests/test_dsl_expr.py::test_elementwise_binary_min_max[minimum]
+tests/test_dsl_expr.py::test_elementwise_unary_preserves_shape_and_rejects_scalars[abs]
+tests/test_dsl_expr.py::test_elementwise_unary_preserves_shape_and_rejects_scalars[inverse]
+tests/test_dsl_expr.py::test_elementwise_unary_preserves_shape_and_rejects_scalars[log]
+tests/test_dsl_expr.py::test_elementwise_unary_preserves_shape_and_rejects_scalars[neg]
+tests/test_dsl_expr.py::test_elementwise_unary_preserves_shape_and_rejects_scalars[sign]
+tests/test_dsl_expr.py::test_elementwise_unary_preserves_shape_and_rejects_scalars[sqrt]
+tests/test_dsl_expr.py::test_elementwise_unary_preserves_shape_and_rejects_scalars[tanh]
+tests/test_dsl_expr.py::test_equal_windows_nest_because_there_is_only_one_spelling
+tests/test_dsl_expr.py::test_feature_types_carry_shape
+tests/test_dsl_expr.py::test_forward_returns_are_not_addressable
+tests/test_dsl_expr.py::test_hash_does_not_claim_semantic_equivalence
+tests/test_dsl_expr.py::test_hash_is_stable_and_discriminating
+tests/test_dsl_expr.py::test_indirect_self_nesting_is_still_reachable
+tests/test_dsl_expr.py::test_inverse_is_not_treated_as_an_involution
+tests/test_dsl_expr.py::test_leaves_have_no_lookback
+tests/test_dsl_expr.py::test_linear_operators_may_nest_through_something_else
+tests/test_dsl_expr.py::test_logical_ops_combine_conditions
+tests/test_dsl_expr.py::test_logical_ops_reject_non_bool
+tests/test_dsl_expr.py::test_lookback_accumulates_through_nesting
+tests/test_dsl_expr.py::test_lookback_takes_the_deepest_branch
+tests/test_dsl_expr.py::test_missing_param_rejected
+tests/test_dsl_expr.py::test_non_window_params_do_not_consume_history
+tests/test_dsl_expr.py::test_registry_covers_the_reference_operator_families
+tests/test_dsl_expr.py::test_rolling_bivariate_ops_broadcast[ts_corr]
+tests/test_dsl_expr.py::test_rolling_bivariate_ops_broadcast[ts_cov]
+tests/test_dsl_expr.py::test_rolling_op_rejects_scalar_input
+tests/test_dsl_expr.py::test_rolling_window_consumes_w_minus_one_bars
+tests/test_dsl_expr.py::test_size_counts_every_node
+tests/test_dsl_expr.py::test_structural_equality_and_hashability
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_argmax]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_argmin]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_decay_linear]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_delta]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_kurt]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_max]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_median]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_min]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_product]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_skew]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_slope]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_sum]
+tests/test_dsl_expr.py::test_time_series_ops_accept_panel_and_market[ts_zscore]
+tests/test_dsl_expr.py::test_time_series_ops_preserve_shape
+tests/test_dsl_expr.py::test_ts_delay_still_folds_and_is_rejected_outright
+tests/test_dsl_expr.py::test_ts_delta_consumes_full_window_like_delay
+tests/test_dsl_expr.py::test_unknown_operator_and_feature_rejected
+tests/test_dsl_expr.py::test_where_conditioned_on_market_regime_yields_panel
+tests/test_dsl_expr.py::test_where_rejects_non_boolean_condition
+tests/test_dsl_expr.py::test_window_is_a_param_not_a_child
+tests/test_dsl_expr.py::test_window_must_be_an_int[2.5]
+tests/test_dsl_expr.py::test_window_must_be_an_int[20]
+tests/test_dsl_expr.py::test_window_must_be_an_int[True]
+tests/test_dsl_expr.py::test_window_must_be_positive[-5]
+tests/test_dsl_expr.py::test_window_must_be_positive[0]
+tests/test_dsl_parser.py::test_malformed_input_rejected[-empty expression]
+tests/test_dsl_parser.py::test_malformed_input_rejected[cs_rank(close) extra-trailing input]
+tests/test_dsl_parser.py::test_malformed_input_rejected[market_cap-unknown feature]
+tests/test_dsl_parser.py::test_malformed_input_rejected[sma close, 20)-unknown feature]
+tests/test_dsl_parser.py::test_malformed_input_rejected[ts_hurst(close, 20)-unknown operator]
+tests/test_dsl_parser.py::test_malformed_input_rejected[ts_mean(close, 20) @-unexpected character]
+tests/test_dsl_parser.py::test_malformed_input_rejected[ts_mean(close, 20-expected]
+tests/test_dsl_parser.py::test_malformed_input_rejected[ts_mean(close, close)-window params must be integer]
+tests/test_dsl_parser.py::test_negative_and_float_constants
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[-3]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[0.5]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[20]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[close]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[cs_rank(close)]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[cs_rank(div(sub(close, ts_mean(close, 20)), ts_std(ts_returns(close, 1), 20)))]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[cs_rank(ts_mean(ts_returns(close, 1), 20))]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[div(close, ts_mean(close, 50))]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[gt(close, 0)]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[ts_mean(close, 20)]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[ts_rank(ts_delay(volume, 5), 60)]
+tests/test_dsl_parser.py::test_parse_canonical_round_trip[where(lt(vix, 20), ts_returns(close, 20), mul(ts_returns(close, 20), -1))]
+tests/test_dsl_parser.py::test_parsed_tree_matches_hand_built
+tests/test_dsl_parser.py::test_parser_enforces_the_type_system
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[-3]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[0.5]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[20]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[close]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[cs_rank(close)]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[cs_rank(div(sub(close, ts_mean(close, 20)), ts_std(ts_returns(close, 1), 20)))]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[cs_rank(ts_mean(ts_returns(close, 1), 20))]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[div(close, ts_mean(close, 50))]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[gt(close, 0)]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[ts_mean(close, 20)]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[ts_rank(ts_delay(volume, 5), 60)]
+tests/test_dsl_parser.py::test_round_trip_preserves_identity[where(lt(vix, 20), ts_returns(close, 20), mul(ts_returns(close, 20), -1))]
+tests/test_dsl_parser.py::test_whitespace_is_insignificant
+tests/test_ensemble.py::test_context_columns_are_present_and_causal
+tests/test_ensemble.py::test_model_defaults_are_regularised
+tests/test_ensemble.py::test_target_is_a_within_sector_rank
+tests/test_ensemble.py::test_the_lightgbm_backend_is_optional
+tests/test_entry_points.py::test_an_unknown_command_runs_nothing
+tests/test_entry_points.py::test_configure_attaches_handlers_and_returns_the_path
+tests/test_entry_points.py::test_configure_can_stay_off_disk
+tests/test_entry_points.py::test_configure_is_idempotent
+tests/test_entry_points.py::test_each_command_reaches_its_own_module[migrate]
+tests/test_entry_points.py::test_each_command_reaches_its_own_module[reset]
+tests/test_entry_points.py::test_each_command_reaches_its_own_module[show]
+tests/test_entry_points.py::test_each_command_reaches_its_own_module[validate]
+tests/test_entry_points.py::test_every_locked_requirement_carries_a_hash[requirements-lock.txt]
+tests/test_entry_points.py::test_every_locked_requirement_carries_a_hash[requirements-runtime.lock]
+tests/test_entry_points.py::test_help_runs_nothing[argv0]
+tests/test_entry_points.py::test_help_runs_nothing[argv1]
+tests/test_entry_points.py::test_help_runs_nothing[argv2]
+tests/test_entry_points.py::test_migrate_applies_the_schema_and_reports_the_version
+tests/test_entry_points.py::test_migrate_closes_the_connection_even_when_it_fails
+tests/test_entry_points.py::test_migrate_uses_the_supplied_owner_dsn
+tests/test_entry_points.py::test_the_subcommand_keeps_its_own_arguments
+tests/test_gate_a.py::test_a_case_taken_out_of_a_test_is_missing
+tests/test_gate_a.py::test_a_line_whose_test_was_deleted_fails
+tests/test_gate_a.py::test_a_module_that_skipped_itself_is_not_passed_over
+tests/test_gate_a.py::test_all_of_it_passed
+tests/test_gate_a.py::test_it_refuses_uncommitted_work
+tests/test_gate_a.py::test_one_that_did_not_pass_fails_its_line[error]
+tests/test_gate_a.py::test_one_that_did_not_pass_fails_its_line[failure]
+tests/test_gate_a.py::test_one_that_did_not_pass_fails_its_line[missing]
+tests/test_gate_a.py::test_one_that_did_not_pass_fails_its_line[skipped]
+tests/test_gate_a.py::test_the_gate_does_not_start_without_a_list
+tests/test_gate_a.py::test_the_gate_starts_only_with_exactly_the_tests_in_the_committed_list[change0-listed, and gone: tests/test_y.py::test_x[2]]
+tests/test_gate_a.py::test_the_gate_starts_only_with_exactly_the_tests_in_the_committed_list[change1-listed, and gone: tests/test_y.py::test_slow]
+tests/test_gate_a.py::test_the_gate_starts_only_with_exactly_the_tests_in_the_committed_list[change2-not listed: tests/test_y.py::test_x[3]]
+tests/test_gate_a.py::test_the_gate_starts_only_with_exactly_the_tests_in_the_committed_list[change3-not listed: tests/test_y.py::test_real]
+tests/test_gate_a.py::test_the_gate_starts_only_with_exactly_the_tests_in_the_committed_list[change4-test_x[1]]
+tests/test_gate_a.py::test_the_names_are_the_ones_pytest_reports
+tests/test_gate_a.py::test_the_noise_line_requires_both_models
+tests/test_gate_ledger.py::test_a_candidate_is_accepted_only_when_every_gate_admits
+tests/test_gate_ledger.py::test_a_gate_that_never_ran_has_no_value
+tests/test_gate_ledger.py::test_a_measured_status_must_carry_a_value[GateStatus.FAIL]
+tests/test_gate_ledger.py::test_a_measured_status_must_carry_a_value[GateStatus.PASS]
+tests/test_gate_ledger.py::test_an_absent_gate_reports_not_reached_rather_than_passing
+tests/test_gate_ledger.py::test_an_empty_ledger_is_not_accepted
+tests/test_gate_ledger.py::test_an_unmeasured_status_cannot_carry_a_value[GateStatus.DEGENERATE_BUCKETS]
+tests/test_gate_ledger.py::test_an_unmeasured_status_cannot_carry_a_value[GateStatus.INSUFFICIENT_DATA]
+tests/test_gate_ledger.py::test_an_unmeasured_status_cannot_carry_a_value[GateStatus.NOT_APPLICABLE]
+tests/test_gate_ledger.py::test_an_unmeasured_status_cannot_carry_a_value[GateStatus.NOT_REACHED]
+tests/test_gate_ledger.py::test_completing_a_ledger_is_idempotent
+tests/test_gate_ledger.py::test_insufficient_data_fails_closed
+tests/test_gate_ledger.py::test_no_candidate_is_accepted_in_that_campaign
+tests/test_gate_ledger.py::test_only_pass_and_fail_count_as_measured
+tests/test_gate_ledger.py::test_stopped_at_names_the_first_non_admitting_gate
+tests/test_gate_ledger.py::test_the_frame_carries_every_outcome
+tests/test_gate_ledger.py::test_the_funnel_reproduces_the_reported_campaign
+tests/test_grammar.py::test_a_requested_type_is_the_type_returned
+tests/test_grammar.py::test_an_unknown_grammar_is_refused
+tests/test_grammar.py::test_boolean_connectives_are_actually_reachable
+tests/test_grammar.py::test_both_grammars_are_selectable_and_run
+tests/test_grammar.py::test_every_generated_alpha_is_a_panel
+tests/test_grammar.py::test_every_type_is_producible_and_booleans_need_a_level
+tests/test_grammar.py::test_generation_is_deterministic_under_a_seed
+tests/test_grammar.py::test_generation_respects_the_depth_budget
+tests/test_grammar.py::test_no_operator_is_unreachable
+tests/test_grammar.py::test_no_production_exists_below_depth_one
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[abs]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[add]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[and]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[cs_demean]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[cs_rank]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[cs_scale]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[cs_winsorize]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[cs_zscore]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[div]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ge]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[gt]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[hump]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[inverse]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[le]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[log]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[lt]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[maximum]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[minimum]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[mul]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[neg]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[not]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[or]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[sign]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[signed_power]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[sqrt]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[sub]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[tanh]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[trade_when]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_argmax]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_argmin]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_corr]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_cov]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_decay_linear]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_delay]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_delta]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_dema]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_entropy]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_ewma]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_hull]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_kurt]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_max]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_mean]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_median]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_min]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_product]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_rank]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_resid]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_returns]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_skew]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_slope]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_std]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_sum]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_tema]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[ts_zscore]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[vector_neut]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[where]
+tests/test_grammar.py::test_return_type_agrees_with_the_constructor[xor]
+tests/test_grammar.py::test_stored_combinations_really_yield_the_target
+tests/test_grammar.py::test_the_realised_distribution_is_closer_to_uniform_than_retry_sampling
+tests/test_guard.py::test_files_it_protects[Edit-backtesting/engine.py-0]
+tests/test_guard.py::test_files_it_protects[Edit-data/reference/quarantined_intervals.csv-2]
+tests/test_guard.py::test_files_it_protects[Edit-data/reference/thresholds.json-2]
+tests/test_guard.py::test_files_it_protects[Edit-docs/RESULTS.md-2]
+tests/test_guard.py::test_files_it_protects[Write-/private/tmp/outside.md-0]
+tests/test_guard.py::test_files_it_protects[Write-docs/NEW_REVIEW.md-2]
+tests/test_guard.py::test_files_it_protects[Write-docs/RESULTS.md-2]
+tests/test_guard.py::test_files_it_protects[Write-docs/STATE.md-0]
+tests/test_guard.py::test_files_it_protects[Write-results/GATE-A.json-0]
+tests/test_guard.py::test_it_leaves_alone[createdb dsl_alpha_x_test; echo "$(date)"; dropdb dsl_alpha_x_test]
+tests/test_guard.py::test_it_leaves_alone[createdb dsl_alpha_x_test]
+tests/test_guard.py::test_it_leaves_alone[detect-secrets scan --baseline .secrets.baseline --no-verify]
+tests/test_guard.py::test_it_leaves_alone[dropdb --if-exists 'dsl_alpha_x_test' 2>/dev/null; git status]
+tests/test_guard.py::test_it_leaves_alone[dropdb dsl_alpha_x_test]
+tests/test_guard.py::test_it_leaves_alone[echo 'never run dropdb']
+tests/test_guard.py::test_it_leaves_alone[gh pr create --title 'Block dropdb' --body 'No more git push --force']
+tests/test_guard.py::test_it_leaves_alone[gh pr create --title 'Follow #37: block dropdb' --body-file body.txt]
+tests/test_guard.py::test_it_leaves_alone[git -C $(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)$(a)]
+tests/test_guard.py::test_it_leaves_alone[git add ./library/store.py]
+tests/test_guard.py::test_it_leaves_alone[git add .gitignore CLAUDE.md]
+tests/test_guard.py::test_it_leaves_alone[git add a.py && git commit -q -F - <<'EOF' && git push -u origin task/x\nBlock dropdb\nEOF]
+tests/test_guard.py::test_it_leaves_alone[git commit -m "$(cat <<'EOF'\nBlock drop table\nEOF\n)"]
+tests/test_guard.py::test_it_leaves_alone[git commit -m 'Block dropdb (see #37)']
+tests/test_guard.py::test_it_leaves_alone[git commit -m 'Explain why nobody may delete from verdict']
+tests/test_guard.py::test_it_leaves_alone[git commit -m 'a message']
+tests/test_guard.py::test_it_leaves_alone[git commit -q -F - <<'EOF'\nBlock dropdb and git push origin main\nEOF]
+tests/test_guard.py::test_it_leaves_alone[git grep -n 'git push origin main']
+tests/test_guard.py::test_it_leaves_alone[git log --grep 'library reset']
+tests/test_guard.py::test_it_leaves_alone[git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline --no-verify]
+tests/test_guard.py::test_it_leaves_alone[git push -u origin task/P0-02]
+tests/test_guard.py::test_it_leaves_alone[git push -u origin task/main-loop]
+tests/test_guard.py::test_it_leaves_alone[git push -u origin task/x && git checkout main]
+tests/test_guard.py::test_it_leaves_alone[grep -rn 'delete from' library]
+tests/test_guard.py::test_it_leaves_alone[grep -rn 'drop table' library 2>&1 | head]
+tests/test_guard.py::test_it_leaves_alone[python -m research strategy --segment validation]
+tests/test_guard.py::test_it_leaves_alone[rg 'drop table' library | head -5]
+tests/test_guard.py::test_it_stops[/opt/homebrew/bin/dropdb --if-exists dsl_alpha]
+tests/test_guard.py::test_it_stops[bash -c "git -C . push origin main"]
+tests/test_guard.py::test_it_stops[cat <<'EOF' | psql dsl_alpha\nDELETE FROM verdict;\nEOF]
+tests/test_guard.py::test_it_stops[dropdb "${NAME}_test"]
+tests/test_guard.py::test_it_stops[dropdb --if-exists $DB dsl_alpha_x_test]
+tests/test_guard.py::test_it_stops[dropdb dsl_alpha  # not dsl_alpha_x_test]
+tests/test_guard.py::test_it_stops[dropdb dsl_alpha]
+tests/test_guard.py::test_it_stops[dropdb dsl_alpha_test_copy]
+tests/test_guard.py::test_it_stops[dropdb dsl_alpha_x_test && dropdb dsl_alpha]
+tests/test_guard.py::test_it_stops[echo "$(date)"; git push origin main>log]
+tests/test_guard.py::test_it_stops[echo "$(psql -c 'delete from verdict')"]
+tests/test_guard.py::test_it_stops[echo 'delete from verdict' > wipe.sql]
+tests/test_guard.py::test_it_stops[echo 'delete from verdict' >& wipe.sql]
+tests/test_guard.py::test_it_stops[echo 'delete from verdict' | psql dsl_alpha]
+tests/test_guard.py::test_it_stops[echo `git push origin main`]
+tests/test_guard.py::test_it_stops[echo dsl_alpha_x_test dsl_alpha | xargs dropdb]
+tests/test_guard.py::test_it_stops[gh pr create --body-file - <<'EOF' && dropdb dsl_alpha\nText\nEOF]
+tests/test_guard.py::test_it_stops[git --git-dir=.git push -f origin task/x]
+tests/test_guard.py::test_it_stops[git -C $(git rev-parse --show-toplevel) push origin main]
+tests/test_guard.py::test_it_stops[git -C '/a folder' push origin main]
+tests/test_guard.py::test_it_stops[git -C . add -A]
+tests/test_guard.py::test_it_stops[git -C . push origin main]
+tests/test_guard.py::test_it_stops[git -C /x;dropdb dsl_alpha]
+tests/test_guard.py::test_it_stops[git -C a\\ b push origin main]
+tests/test_guard.py::test_it_stops[git -c credential.helper='!gh auth git-credential' push origin main]
+tests/test_guard.py::test_it_stops[git add -A]
+tests/test_guard.py::test_it_stops[git add ./]
+tests/test_guard.py::test_it_stops[git add .]
+tests/test_guard.py::test_it_stops[git clean -fd]
+tests/test_guard.py::test_it_stops[git commit --no-verify -m x]
+tests/test_guard.py::test_it_stops[git commit -am x]
+tests/test_guard.py::test_it_stops[git commit -m "$(cat <<'EOF'\nFix the cut\nEOF\n)" --no-verify]
+tests/test_guard.py::test_it_stops[git commit -m "Fix A & B $(date)" --no-verify]
+tests/test_guard.py::test_it_stops[git commit -m 'unclosed && git push origin main]
+tests/test_guard.py::test_it_stops[git commit -q -F - <<'EOF' && git push origin main\nFix the cut\nEOF]
+tests/test_guard.py::test_it_stops[git commit -q -F - <<'EOF' && git reset --hard HEAD~1\nFix the cut\nEOF]
+tests/test_guard.py::test_it_stops[git commit -q -F - <<'EOF'; git push -f origin task/x\nFix the cut\nEOF]
+tests/test_guard.py::test_it_stops[git commit -q -F - <<'EOF'\nFix the cut\nEOF\ngit push origin main]
+tests/test_guard.py::test_it_stops[git pull --no-verify origin task/x]
+tests/test_guard.py::test_it_stops[git push --force origin task/x]
+tests/test_guard.py::test_it_stops[git push --force-with-lease origin task/x]
+tests/test_guard.py::test_it_stops[git push --no-verify origin task/x]
+tests/test_guard.py::test_it_stops[git push -f origin task/x]
+tests/test_guard.py::test_it_stops[git push origin "main" && echo "$(date)"]
+tests/test_guard.py::test_it_stops[git push origin HEAD:main]
+tests/test_guard.py::test_it_stops[git push origin HEAD:refs/heads/main]
+tests/test_guard.py::test_it_stops[git push origin main]
+tests/test_guard.py::test_it_stops[git reset --hard HEAD~1]
+tests/test_guard.py::test_it_stops[git status && git -C . push origin main]
+tests/test_guard.py::test_it_stops[git status\ngit push origin main]
+tests/test_guard.py::test_it_stops[ls  # what's here\ngit push origin main\necho done  # that's all]
+tests/test_guard.py::test_it_stops[ls; dropdb dsl_alpha]
+tests/test_guard.py::test_it_stops[psql -c 'DELETE FROM verdict']
+tests/test_guard.py::test_it_stops[psql -c 'DROP DATABASE dsl_alpha']
+tests/test_guard.py::test_it_stops[psql -c 'drop database dsl_alpha_x_test']
+tests/test_guard.py::test_it_stops[psql -c 'drop table alpha']
+tests/test_guard.py::test_it_stops[psql -c 'truncate alpha']
+tests/test_guard.py::test_it_stops[psql dsl_alpha <<'EOF'\nDELETE FROM verdict;\nEOF]
+tests/test_guard.py::test_it_stops[psql dsl_alpha <<'EOF'\nDELETE\nFROM verdict;\nEOF]
+tests/test_guard.py::test_it_stops[python -c "conn.execute('DELETE FROM verdict')"]
+tests/test_guard.py::test_it_stops[python -m library reset --yes]
+tests/test_guard.py::test_it_stops[python -m research strategy --segment holdout]
+tests/test_guard.py::test_it_stops[python -m research strategy --segment='holdout']
+tests/test_guard.py::test_the_settings_and_the_hooks_folder_agree
+tests/test_identity_and_random.py::test_a_different_formula_breaks_compatibility
+tests/test_identity_and_random.py::test_a_different_seed_explores_differently
+tests/test_identity_and_random.py::test_a_rejected_formula_is_never_among_the_best
+tests/test_identity_and_random.py::test_an_unknown_grammar_is_refused
+tests/test_identity_and_random.py::test_both_grammars_are_usable
+tests/test_identity_and_random.py::test_budget_counts_distinct_expressions_not_proposals
+tests/test_identity_and_random.py::test_different_formulas_have_different_expression_identity
+tests/test_identity_and_random.py::test_every_component_breaks_compatibility[factors-none]
+tests/test_identity_and_random.py::test_every_component_breaks_compatibility[fitness_version-3]
+tests/test_identity_and_random.py::test_every_component_breaks_compatibility[grammar_version-2]
+tests/test_identity_and_random.py::test_every_component_breaks_compatibility[horizon-10]
+tests/test_identity_and_random.py::test_every_component_breaks_compatibility[scored_on-icir]
+tests/test_identity_and_random.py::test_every_component_breaks_compatibility[segment-validation]
+tests/test_identity_and_random.py::test_every_component_breaks_compatibility[snapshot-different]
+tests/test_identity_and_random.py::test_identical_context_is_compatible
+tests/test_identity_and_random.py::test_it_finds_something_viable
+tests/test_identity_and_random.py::test_keep_best_bounds_what_is_retained
+tests/test_identity_and_random.py::test_no_expression_is_scored_twice
+tests/test_identity_and_random.py::test_no_field_has_a_default_that_could_be_inherited
+tests/test_identity_and_random.py::test_random_search_is_deterministic_under_a_seed
+tests/test_identity_and_random.py::test_rejections_are_counted_separately_from_trials
+tests/test_identity_and_random.py::test_the_digest_is_order_independent_and_stable
+tests/test_identity_and_random.py::test_the_same_formula_has_the_same_expression_identity
+tests/test_integration.py::test_forward_returns_line_up_with_the_signal
+tests/test_integration.py::test_simulation_does_not_depend_on_validation
+tests/test_integration.py::test_the_ensemble_forecast_obeys_the_root_contract
+tests/test_integration.py::test_the_import_graph_has_no_cycles
+tests/test_integration.py::test_the_import_graph_matches_the_declared_contract
+tests/test_integration.py::test_the_language_layer_depends_on_nothing
+tests/test_integration.py::test_the_pipeline_runs_end_to_end
+tests/test_library.py::test_a_campaign_reads_only_what_earlier_searches_found
+tests/test_library.py::test_a_database_that_was_never_set_up_says_what_to_run
+tests/test_library.py::test_a_formula_that_cannot_be_evaluated_is_nobodys_copy
+tests/test_library.py::test_a_new_search_starts_from_the_best_in_training
+tests/test_library.py::test_a_restated_panel_gets_a_new_snapshot
+tests/test_library.py::test_a_search_run_records_its_trial_count
+tests/test_library.py::test_a_stored_alpha_with_no_direction_stops_the_run_by_name['NaN']
+tests/test_library.py::test_a_stored_alpha_with_no_direction_stops_the_run_by_name[0]
+tests/test_library.py::test_a_stored_alpha_with_no_direction_stops_the_run_by_name[NULL]
+tests/test_library.py::test_a_stored_formula_that_cannot_be_read_is_named_and_counted
+tests/test_library.py::test_a_stored_verdict_keeps_every_number_it_was_decided_on
+tests/test_library.py::test_a_stored_verdict_reaches_the_strategy_test_with_its_last_day
+tests/test_library.py::test_a_verdict_counts_only_if_it_was_reached_before_the_judged_days[-1]
+tests/test_library.py::test_a_verdict_counts_only_if_it_was_reached_before_the_judged_days[0]
+tests/test_library.py::test_a_verdict_counts_only_if_it_was_reached_before_the_judged_days[None]
+tests/test_library.py::test_accepted_and_rejected_alphas_are_retrievable
+tests/test_library.py::test_an_alpha_whose_search_read_later_days_is_left_out_by_name
+tests/test_library.py::test_an_empty_library_holds_no_ideas
+tests/test_library.py::test_an_idea_is_led_by_the_formula_that_was_best_in_training[a score]
+tests/test_library.py::test_an_idea_is_led_by_the_formula_that_was_best_in_training[an acceptance]
+tests/test_library.py::test_an_interrupted_run_stores_nothing
+tests/test_library.py::test_an_unknown_segment_is_refused
+tests/test_library.py::test_bad_factor_data_stops_validation_before_the_first_verdict
+tests/test_library.py::test_candidates_come_strongest_first
+tests/test_library.py::test_clearing_absent_checkpoints_is_harmless
+tests/test_library.py::test_counts_survive_a_missing_table
+tests/test_library.py::test_database_credentials_are_redacted
+tests/test_library.py::test_evaluations_are_scoped_to_a_segment
+tests/test_library.py::test_failed_search_persistence_rolls_back_candidates_and_records_failure
+tests/test_library.py::test_fingerprint_is_stable_and_content_sensitive
+tests/test_library.py::test_fingerprint_notices_a_renamed_column
+tests/test_library.py::test_judging_again_adds_a_verdict_and_refreshes_the_dates_of_the_scores
+tests/test_library.py::test_judging_fewer_alphas_does_not_change_their_verdicts
+tests/test_library.py::test_latest_schema_includes_validation_monotonicity
+tests/test_library.py::test_nan_and_infinity_become_null
+tests/test_library.py::test_nan_metrics_are_stored_as_null
+tests/test_library.py::test_nothing_after_the_admission_days_reaches_a_verdict
+tests/test_library.py::test_orientation_and_selection_come_from_the_same_run
+tests/test_library.py::test_rejections_are_kept_and_summarised
+tests/test_library.py::test_reset_clears_checkpoints_too
+tests/test_library.py::test_reset_empties_every_table
+tests/test_library.py::test_restatements_are_one_idea_led_by_the_strongest
+tests/test_library.py::test_schema_has_every_table
+tests/test_library.py::test_schema_migrations_are_ordered_and_idempotent
+tests/test_library.py::test_search_results_persist_their_scoring_semantics
+tests/test_library.py::test_tests_never_point_at_the_working_library
+tests/test_library.py::test_the_others_count_as_they_did_on_the_same_snapshot
+tests/test_library.py::test_the_same_expression_is_one_alpha
+tests/test_library.py::test_the_two_validation_paths_cannot_diverge
+tests/test_library.py::test_top_alpha_report_reads_monotonicity_from_validation
+tests/test_library.py::test_trials_charged_are_search_trials_not_stored_alphas
+tests/test_library.py::test_unversioned_fitness_run_is_rejected_before_sql
+tests/test_library.py::test_validation_checks_the_schema_and_never_changes_it
+tests/test_library.py::test_validation_monotonicity_is_persisted
+tests/test_library.py::test_validation_records_a_verdict_for_every_candidate
+tests/test_library.py::test_validation_records_both_segments_so_decay_is_visible
+tests/test_library.py::test_verdicts_from_before_the_p_value_was_stored_count_as_tried
+tests/test_monotonicity.py::test_a_constant_signal_cannot_decide
+tests/test_monotonicity.py::test_a_leaking_oracle_is_strongly_monotone
+tests/test_monotonicity.py::test_a_noisy_alpha_does_not_pass_on_a_point_estimate
+tests/test_monotonicity.py::test_an_unevaluated_report_is_not_reached_and_has_no_value
+tests/test_monotonicity.py::test_bucket_counts_are_reported
+tests/test_monotonicity.py::test_buckets_are_formed_within_sector
+tests/test_monotonicity.py::test_degenerate_buckets_are_their_own_state
+tests/test_monotonicity.py::test_orientation_is_respected
+tests/test_monotonicity.py::test_the_interval_is_wider_than_an_iid_one_would_be
+tests/test_monotonicity.py::test_the_summary_never_shows_a_bare_none
+tests/test_monotonicity.py::test_too_few_dates_is_insufficient_data_not_failure
+tests/test_perturbation.py::test_a_bigger_shock_moves_the_signal_more
+tests/test_perturbation.py::test_a_distribution_is_reported_not_a_single_number
+tests/test_perturbation.py::test_every_perturbed_bar_is_a_possible_bar[0.25-gaussian]
+tests/test_perturbation.py::test_every_perturbed_bar_is_a_possible_bar[0.25-heavy]
+tests/test_perturbation.py::test_every_perturbed_bar_is_a_possible_bar[1.0-gaussian]
+tests/test_perturbation.py::test_every_perturbed_bar_is_a_possible_bar[1.0-heavy]
+tests/test_perturbation.py::test_every_perturbed_bar_is_a_possible_bar[3.0-gaussian]
+tests/test_perturbation.py::test_every_perturbed_bar_is_a_possible_bar[3.0-heavy]
+tests/test_perturbation.py::test_heavy_tails_are_at_least_as_damaging_as_gaussian
+tests/test_perturbation.py::test_missingness_is_preserved_exactly
+tests/test_perturbation.py::test_perturbation_is_deterministic_under_a_seed
+tests/test_perturbation.py::test_prices_stay_positive_and_volume_non_negative[0.5]
+tests/test_perturbation.py::test_prices_stay_positive_and_volume_non_negative[3.0]
+tests/test_perturbation.py::test_the_input_panels_are_not_mutated
+tests/test_perturbation.py::test_zero_shock_leaves_the_signal_alone
+tests/test_portfolio.py::test_a_capped_book_trades_less_and_pays_less
+tests/test_portfolio.py::test_a_long_only_book_pays_no_borrow
+tests/test_portfolio.py::test_a_perfect_forecast_makes_money_before_costs
+tests/test_portfolio.py::test_a_static_signal_costs_almost_nothing_after_the_first_trade
+tests/test_portfolio.py::test_adv_uses_only_past_sessions
+tests/test_portfolio.py::test_beta_is_measured_against_the_universe
+tests/test_portfolio.py::test_capacity_falls_as_positions_concentrate
+tests/test_portfolio.py::test_capacity_is_enforced_not_merely_reported
+tests/test_portfolio.py::test_capping_does_not_secretly_shrink_the_book
+tests/test_portfolio.py::test_concentration_counts_effective_names
+tests/test_portfolio.py::test_costs_can_erase_a_profitable_gross_signal
+tests/test_portfolio.py::test_delisting_returns_are_never_assumed_silently
+tests/test_portfolio.py::test_engine_cannot_see_the_return_it_trades_into
+tests/test_portfolio.py::test_explicit_delisting_adjustment_is_reported
+tests/test_portfolio.py::test_explicit_delisting_returns_require_provenance
+tests/test_portfolio.py::test_impact_grows_sublinearly_with_size
+tests/test_portfolio.py::test_impact_scales_with_the_names_volatility
+tests/test_portfolio.py::test_inverse_vol_scaling_shrinks_the_volatile_name
+tests/test_portfolio.py::test_net_is_gross_minus_costs
+tests/test_portfolio.py::test_no_volatility_leaves_the_impact_charge_unchanged
+tests/test_portfolio.py::test_position_cap_is_respected
+tests/test_portfolio.py::test_sector_risk_parity_moves_gross_toward_the_calmer_sector
+tests/test_portfolio.py::test_sector_risk_parity_preserves_total_gross
+tests/test_portfolio.py::test_spread_is_linear_in_traded_notional
+tests/test_portfolio.py::test_summary_and_report_are_populated
+tests/test_portfolio.py::test_targets_respect_the_cap_exactly
+tests/test_portfolio.py::test_the_backtest_reports_beta_and_concentration
+tests/test_portfolio.py::test_the_short_book_is_financed
+tests/test_portfolio.py::test_the_volatility_floor_stops_a_halted_name_exploding
+tests/test_portfolio.py::test_turnover_cap_binds
+tests/test_portfolio.py::test_weights_are_recorded_for_every_date
+tests/test_portfolio.py::test_weights_hit_the_requested_gross_exposure
+tests/test_portfolio.py::test_weights_stay_dollar_neutral
+tests/test_progress.py::test_a_pipe_prints_periodic_lines_instead
+tests/test_progress.py::test_a_terminal_redraws_one_line
+tests/test_progress.py::test_context_manager_closes_the_line
+tests/test_progress.py::test_counts_and_suffix_are_shown
+tests/test_progress.py::test_durations_are_human_readable[3700-1h01m]
+tests/test_progress.py::test_durations_are_human_readable[5-5s]
+tests/test_progress.py::test_durations_are_human_readable[59.9-59s]
+tests/test_progress.py::test_durations_are_human_readable[65-1m05s]
+tests/test_progress.py::test_no_eta_until_there_is_something_to_extrapolate_from
+tests/test_progress.py::test_progress_never_exceeds_the_total
+tests/test_progress.py::test_the_bar_fills_as_work_completes
+tests/test_progress.py::test_zero_total_is_harmless
+tests/test_reachability.py::test_a_capped_operator_would_be_caught
+tests/test_reachability.py::test_every_operator_can_be_generated
+tests/test_reachability.py::test_every_operator_survives_scoring
+tests/test_reachability.py::test_the_conditional_operators_are_not_merely_rare
+tests/test_reference_alphas.py::test_a_misaligned_alpha_is_flat
+tests/test_reference_alphas.py::test_a_random_signal_is_flat
+tests/test_reference_alphas.py::test_every_control_is_scored
+tests/test_reference_alphas.py::test_every_reference_alpha_builds
+tests/test_reference_alphas.py::test_the_canary_cannot_be_written_in_the_dsl
+tests/test_reference_alphas.py::test_the_gate_subset_is_the_robust_one
+tests/test_reference_alphas.py::test_the_leaking_canary_is_caught
+tests/test_registry.py::test_a_blank_required_field_is_refused[acceptance_criteria]
+tests/test_registry.py::test_a_blank_required_field_is_refused[code_commit]
+tests/test_registry.py::test_a_blank_required_field_is_refused[hypothesis]
+tests/test_registry.py::test_a_blank_required_field_is_refused[model_selection_rule]
+tests/test_registry.py::test_a_blank_required_field_is_refused[primary_metric]
+tests/test_registry.py::test_a_blank_required_field_is_refused[snapshot]
+tests/test_registry.py::test_a_blank_required_field_is_refused[target_definition]
+tests/test_registry.py::test_a_complete_definition_registers
+tests/test_registry.py::test_a_definition_round_trips
+tests/test_registry.py::test_a_matching_run_is_accepted
+tests/test_registry.py::test_a_revision_records_its_ancestor
+tests/test_registry.py::test_an_unregistered_run_cannot_be_reported_as_confirmatory
+tests/test_registry.py::test_changing_any_declared_choice_changes_the_digest[budget_per_seed-50000]
+tests/test_registry.py::test_changing_any_declared_choice_changes_the_digest[gates-value5]
+tests/test_registry.py::test_changing_any_declared_choice_changes_the_digest[horizon-21]
+tests/test_registry.py::test_changing_any_declared_choice_changes_the_digest[model_selection_rule-whatever looked best]
+tests/test_registry.py::test_changing_any_declared_choice_changes_the_digest[primary_metric-something_else]
+tests/test_registry.py::test_changing_any_declared_choice_changes_the_digest[seeds-value2]
+tests/test_registry.py::test_changing_any_declared_choice_changes_the_digest[snapshot-sha256:different]
+tests/test_registry.py::test_editing_the_definition_after_the_run_is_refused
+tests/test_registry.py::test_exploratory_runs_are_labelled_at_the_start_not_the_end
+tests/test_registry.py::test_seeds_and_budget_must_be_declared
+tests/test_registry.py::test_the_digest_ignores_registration_time_only
+tests/test_reproduction.py::test_a_run_with_immigrants_enabled_still_converges
+tests/test_reproduction.py::test_an_explicit_elite_count_still_overrides
+tests/test_reproduction.py::test_elite_count_scales_with_population[100-2]
+tests/test_reproduction.py::test_elite_count_scales_with_population[400-8]
+tests/test_reproduction.py::test_elite_count_scales_with_population[800-16]
+tests/test_reproduction.py::test_elite_fraction_outside_its_range_is_refused
+tests/test_reproduction.py::test_overlapping_rates_are_refused
+tests/test_reproduction.py::test_rates_outside_the_unit_interval_are_refused[-0.1]
+tests/test_reproduction.py::test_rates_outside_the_unit_interval_are_refused[1.5]
+tests/test_reproduction.py::test_the_old_rates_made_immigrants_unreachable
+tests/test_reproduction.py::test_the_runner_forwards_them_to_evolve
+tests/test_reproduction.py::test_the_six_uncalled_parameters_now_reach_the_cli
+tests/test_reproduction.py::test_the_three_branches_are_a_distribution[0.0]
+tests/test_reproduction.py::test_the_three_branches_are_a_distribution[0.100000001]
+tests/test_reproduction.py::test_the_three_branches_are_a_distribution[1.0]
+tests/test_research_loop.py::test_a_fresh_run_starts_clean
+tests/test_research_loop.py::test_a_killed_worker_raises_rather_than_hanging
+tests/test_research_loop.py::test_a_measured_worker_peak_overrides_the_projection
+tests/test_research_loop.py::test_a_published_snapshot_is_manifested_immutable_and_verified
+tests/test_research_loop.py::test_a_saved_snapshot_is_readable_by_the_user_that_will_read_it
+tests/test_research_loop.py::test_a_second_signal_is_left_to_the_default_handler
+tests/test_research_loop.py::test_a_stop_request_is_a_flag_not_an_immediate_death
+tests/test_research_loop.py::test_a_stopped_campaign_says_so_in_its_telemetry
+tests/test_research_loop.py::test_a_tighter_limit_gives_a_smaller_pool
+tests/test_research_loop.py::test_a_worker_rejects_a_broken_formula_but_not_a_broken_run
+tests/test_research_loop.py::test_an_alpha_scores_the_same_from_a_snapshot
+tests/test_research_loop.py::test_an_unknowable_memory_limit_is_none_not_zero
+tests/test_research_loop.py::test_an_unlimited_cgroup_falls_back_to_host_memory
+tests/test_research_loop.py::test_an_unparseable_saved_expression_does_not_block_resume
+tests/test_research_loop.py::test_an_unset_measurement_falls_back_to_the_constant
+tests/test_research_loop.py::test_an_unusable_measurement_is_ignored_rather_than_fatal[   ]
+tests/test_research_loop.py::test_an_unusable_measurement_is_ignored_rather_than_fatal[-3]
+tests/test_research_loop.py::test_an_unusable_measurement_is_ignored_rather_than_fatal[0]
+tests/test_research_loop.py::test_an_unusable_measurement_is_ignored_rather_than_fatal[]
+tests/test_research_loop.py::test_an_unusable_measurement_is_ignored_rather_than_fatal[not-a-number]
+tests/test_research_loop.py::test_cgroup_reader_returns_none_off_a_container
+tests/test_research_loop.py::test_checkpoint_metadata_prevents_an_incompatible_resume
+tests/test_research_loop.py::test_checkpoint_name_cannot_escape_its_directory[../escape]
+tests/test_research_loop.py::test_checkpoint_name_cannot_escape_its_directory[/absolute]
+tests/test_research_loop.py::test_checkpoint_name_cannot_escape_its_directory[]
+tests/test_research_loop.py::test_checkpoint_name_cannot_escape_its_directory[two words]
+tests/test_research_loop.py::test_checkpoint_survives_a_round_trip_through_json
+tests/test_research_loop.py::test_doctor_distinguishes_degraded_and_unsafe_states
+tests/test_research_loop.py::test_doctor_exit_code_uses_worst_check
+tests/test_research_loop.py::test_doctor_says_when_no_factor_row_covers_the_prices
+tests/test_research_loop.py::test_evaluator_scores_nothing_for_an_empty_batch
+tests/test_research_loop.py::test_every_config_field_that_changes_a_run_is_reachable_from_the_cli
+tests/test_research_loop.py::test_factor_orthogonal_run_fails_closed_when_factors_are_missing
+tests/test_research_loop.py::test_factor_scoring_is_the_default_and_has_a_row_per_training_date
+tests/test_research_loop.py::test_interrupted_generation_resume_is_seed_identical
+tests/test_research_loop.py::test_latest_snapshot_picks_the_most_recent
+tests/test_research_loop.py::test_legacy_snapshot_is_readable_but_not_admissible_evidence
+tests/test_research_loop.py::test_library_seed_is_empty_without_a_connection
+tests/test_research_loop.py::test_loop_config_defaults_are_sane
+tests/test_research_loop.py::test_loop_config_rejects_invalid_values[cycles-0]
+tests/test_research_loop.py::test_loop_config_rejects_invalid_values[generations_per_cycle-0]
+tests/test_research_loop.py::test_loop_config_rejects_invalid_values[horizon-0]
+tests/test_research_loop.py::test_loop_config_rejects_invalid_values[population_size-1]
+tests/test_research_loop.py::test_loop_config_rejects_invalid_values[processes-0]
+tests/test_research_loop.py::test_loop_config_rejects_invalid_values[random_cycle_fraction-1.1]
+tests/test_research_loop.py::test_loop_config_rejects_invalid_values[train_fraction-0.0]
+tests/test_research_loop.py::test_loop_config_rejects_invalid_values[train_fraction-0.77]
+tests/test_research_loop.py::test_missing_snapshot_says_how_to_build_one
+tests/test_research_loop.py::test_narrowing_does_not_move_the_values
+tests/test_research_loop.py::test_no_logging_call_carries_a_print_only_keyword
+tests/test_research_loop.py::test_non_default_horizon_reaches_the_research_split
+tests/test_research_loop.py::test_one_definition_of_the_projection
+tests/test_research_loop.py::test_panels_are_narrowed_to_float32_except_close
+tests/test_research_loop.py::test_parent_and_workers_agree_on_precision
+tests/test_research_loop.py::test_pool_sizing_reads_the_cgroup_limit_when_one_is_set
+tests/test_research_loop.py::test_random_search_returns_the_cache_a_campaign_needs
+tests/test_research_loop.py::test_resuming_restores_the_complete_fitness_cache
+tests/test_research_loop.py::test_resuming_restores_the_population
+tests/test_research_loop.py::test_scoring_without_the_pool_running_is_refused
+tests/test_research_loop.py::test_seeding_carries_prior_work_into_the_next_cycle
+tests/test_research_loop.py::test_seeding_is_optional
+tests/test_research_loop.py::test_snapshot_round_trips
+tests/test_research_loop.py::test_the_cli_does_not_shadow_the_config_defaults
+tests/test_research_loop.py::test_the_cli_exposes_the_engine_choice
+tests/test_research_loop.py::test_the_core_cap_still_binds_when_it_is_the_smaller
+tests/test_research_loop.py::test_the_loop_runs_end_to_end
+tests/test_research_loop.py::test_the_loop_stops_after_the_checkpoint_and_returns_normally
+tests/test_research_loop.py::test_the_plan_reports_the_figure_it_sized_from
+tests/test_research_loop.py::test_the_previous_handler_is_restored_on_exit
+tests/test_research_loop.py::test_the_random_engine_checkpoints_like_the_genetic_one
+tests/test_research_loop.py::test_the_random_engine_runs_a_campaign_end_to_end
+tests/test_research_loop.py::test_the_run_warns_when_even_one_worker_will_not_fit
+tests/test_research_loop.py::test_the_two_pool_limits_share_one_formula
+tests/test_results.py::test_a_field_given_twice_is_refused
+tests/test_results.py::test_a_file_that_would_be_left_out_is_an_error[.one.json]
+tests/test_results.py::test_a_file_that_would_be_left_out_is_an_error[a | b.json]
+tests/test_results.py::test_a_file_that_would_be_left_out_is_an_error[more/one.json]
+tests/test_results.py::test_a_file_that_would_be_left_out_is_an_error[one.JSON]
+tests/test_results.py::test_a_file_that_would_be_left_out_is_an_error[one.txt]
+tests/test_results.py::test_a_page_that_outgrows_its_limit_is_refused
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes0-command]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes1-commit]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes10-pre-overhaul]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes11-date]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes12-date]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes13-date must be]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes14-task]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes15-commit]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes16-tested]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes17-tested]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes18-numbers]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes2-numbers]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes3-numbers]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes4-numbers]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes5-numbers]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes6-note]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes7-data]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes8-result]
+tests/test_results.py::test_a_run_with_a_gap_is_refused[changes9-date]
+tests/test_results.py::test_every_run_is_on_the_page_failures_included
+tests/test_results.py::test_gate_a_is_shown_as_not_run_until_it_has_a_file
+tests/test_results.py::test_real_and_synthetic_runs_stand_apart_newest_first
+tests/test_results.py::test_the_brief_holds_the_three_documents_and_the_task_list_only
+tests/test_results.py::test_the_page_matches_the_files
+tests/test_search.py::test_a_condition_built_from_too_many_connectives_is_rejected
+tests/test_search.py::test_a_formula_defined_on_every_live_name_has_full_coverage
+tests/test_search.py::test_a_macro_is_charged_its_full_expanded_depth
+tests/test_search.py::test_a_macro_never_survives_as_an_operator_name
+tests/test_search.py::test_a_no_op_root_is_rejected_without_being_evaluated
+tests/test_search.py::test_a_normal_run_is_not_stopped_by_the_guard
+tests/test_search.py::test_a_panel_with_no_known_sector_is_an_error_not_a_thin_formula
+tests/test_search.py::test_a_perfectly_explained_alpha_does_not_produce_an_infinite_score
+tests/test_search.py::test_a_population_with_no_variety_yields_fewer_elites_not_more_copies
+tests/test_search.py::test_a_run_stops_rather_than_swapping_the_machine
+tests/test_search.py::test_a_score_equivalent_root_is_stripped
+tests/test_search.py::test_a_short_elite_list_still_produces_a_full_generation
+tests/test_search.py::test_a_sign_flip_costs_most_of_the_edge_rather_than_all_of_it
+tests/test_search.py::test_a_single_regime_condition_is_still_allowed
+tests/test_search.py::test_a_small_population_keeps_the_fixed_floor
+tests/test_search.py::test_a_three_way_split_is_ordered
+tests/test_search.py::test_a_tree_that_branches_too_often_is_rejected
+tests/test_search.py::test_an_alpha_that_is_a_known_factor_scores_nothing_once_orthogonalised
+tests/test_search.py::test_an_impossible_purge_is_refused
+tests/test_search.py::test_an_inverted_alpha_counts_as_the_same_idea
+tests/test_search.py::test_arithmetic_depth_is_not_charged_as_conditional
+tests/test_search.py::test_both_cuts_leave_out_the_label_and_an_embargo[20]
+tests/test_search.py::test_both_cuts_leave_out_the_label_and_an_embargo[5]
+tests/test_search.py::test_commutative_arguments_reach_the_same_form
+tests/test_search.py::test_comparisons_are_not_charged_against_the_branching_budget
+tests/test_search.py::test_cost_is_charged_as_a_share_of_the_edge
+tests/test_search.py::test_crossover_stays_within_the_type_system
+tests/test_search.py::test_crowding_can_be_disabled
+tests/test_search.py::test_crowding_can_be_given_a_prior
+tests/test_search.py::test_crowding_penalises_a_duplicate_of_something_better
+tests/test_search.py::test_cs_rank_at_the_root_does_change_the_signal
+tests/test_search.py::test_cs_rank_is_not_treated_as_a_no_op
+tests/test_search.py::test_diverse_elites_do_not_all_come_from_one_family
+tests/test_search.py::test_diverse_top_keeps_the_best_first
+tests/test_search.py::test_elites_never_consume_the_whole_population
+tests/test_search.py::test_every_seed_builds_and_is_explained
+tests/test_search.py::test_evolution_improves_and_stays_reproducible
+tests/test_search.py::test_evolution_reuses_the_cache
+tests/test_search.py::test_fingerprint_tracks_signal_similarity
+tests/test_search.py::test_fitness_cache_counts_distinct_candidates
+tests/test_search.py::test_fitness_is_sign_agnostic
+tests/test_search.py::test_fitness_penalises_complexity
+tests/test_search.py::test_fitness_penalises_turnover
+tests/test_search.py::test_fitness_records_the_arithmetic_that_produced_it
+tests/test_search.py::test_fitness_rejects_oversized_trees
+tests/test_search.py::test_generated_alphas_are_always_valid_panels
+tests/test_search.py::test_generation_is_reproducible_from_a_seed
+tests/test_search.py::test_generation_respects_the_depth_budget
+tests/test_search.py::test_history_before_a_segment_is_not_part_of_its_coverage
+tests/test_search.py::test_hoisting_extracts_a_buried_subtree
+tests/test_search.py::test_in_sample_success_on_noise_does_not_survive_the_holdout
+tests/test_search.py::test_initial_population_is_deduplicated
+tests/test_search.py::test_monotonicity_is_no_longer_a_search_term
+tests/test_search.py::test_mutations_stay_within_the_type_system[mutate]
+tests/test_search.py::test_mutations_stay_within_the_type_system[mutate_leaf]
+tests/test_search.py::test_mutations_stay_within_the_type_system[mutate_subtree]
+tests/test_search.py::test_mutations_stay_within_the_type_system[mutate_window]
+tests/test_search.py::test_names_outside_the_index_do_not_make_a_formula_thin
+tests/test_search.py::test_non_commutative_operators_keep_their_argument_order
+tests/test_search.py::test_normalisation_stacks_never_reach_the_search
+tests/test_search.py::test_normalising_the_seed_catalogue_does_not_collapse_it
+tests/test_search.py::test_one_shape_cannot_hold_every_elite_slot
+tests/test_search.py::test_operators_leave_the_parent_untouched
+tests/test_search.py::test_purging_drops_dates_from_every_segment_but_the_last
+tests/test_search.py::test_replace_at_rebuilds_only_the_targeted_node
+tests/test_search.py::test_result_table_is_reportable
+tests/test_search.py::test_roots_that_carry_information_are_not_stripped[abs({})]
+tests/test_search.py::test_roots_that_carry_information_are_not_stripped[inverse({})]
+tests/test_search.py::test_roots_that_carry_information_are_not_stripped[log({})]
+tests/test_search.py::test_roots_that_carry_information_are_not_stripped[sqrt({})]
+tests/test_search.py::test_roots_that_carry_information_are_not_stripped[tanh({})]
+tests/test_search.py::test_search_recovers_a_planted_signal
+tests/test_search.py::test_similar_behaviour_is_crowded_out_even_with_different_shapes
+tests/test_search.py::test_similarity_is_safe_on_degenerate_input
+tests/test_search.py::test_skeleton_diversity_reports_a_monoculture
+tests/test_search.py::test_skeleton_erases_leaves_and_windows
+tests/test_search.py::test_split_context_gives_the_search_no_access_to_the_holdout
+tests/test_search.py::test_split_rejects_degenerate_fractions[-0.5]
+tests/test_search.py::test_split_rejects_degenerate_fractions[0.0]
+tests/test_search.py::test_split_rejects_degenerate_fractions[1.0]
+tests/test_search.py::test_split_rejects_degenerate_fractions[1.5]
+tests/test_search.py::test_stability_is_computed_on_the_scored_object
+tests/test_search.py::test_stability_punishes_an_edge_confined_to_one_regime
+tests/test_search.py::test_the_adaptive_threshold_does_not_collapse_the_elite_set
+tests/test_search.py::test_the_adaptive_threshold_tightens_but_never_loosens
+tests/test_search.py::test_the_catalogue_reaches_the_runner
+tests/test_search.py::test_the_cost_penalties_do_not_swamp_a_small_edge
+tests/test_search.py::test_the_default_purge_matches_the_default_horizon
+tests/test_search.py::test_the_default_split_is_search_then_admission_then_judgement
+tests/test_search.py::test_the_elite_similarity_screen_engages_at_a_useful_threshold
+tests/test_search.py::test_the_floor_leaves_the_machine_usable
+tests/test_search.py::test_the_generator_only_emits_normalised_forms
+tests/test_search.py::test_the_hall_keeps_a_weaker_duplicate_out
+tests/test_search.py::test_the_hall_keeps_genuinely_distinct_signals
+tests/test_search.py::test_the_hall_keeps_only_the_better_of_a_duplicate_signal
+tests/test_search.py::test_the_hall_upgrades_an_entry_seen_again_with_a_better_score
+tests/test_search.py::test_the_no_op_roots_really_are_no_ops
+tests/test_search.py::test_the_prior_reaches_evolve
+tests/test_search.py::test_the_reference_alphas_all_appear_in_the_catalogue
+tests/test_search.py::test_the_residual_is_not_forced_to_zero
+tests/test_search.py::test_the_residual_series_is_returned_not_its_moments
+tests/test_search.py::test_the_scored_quantity_is_recorded_on_the_result
+tests/test_search.py::test_the_seam_is_purged_by_the_label_horizon
+tests/test_search.py::test_the_search_is_sized_for_the_space_it_now_covers
+tests/test_search.py::test_the_search_never_builds_a_pointless_self_nest
+tests/test_search.py::test_the_search_only_builds_the_canonical_linear_self_nest
+tests/test_search.py::test_the_seeds_are_alphas_not_fragments
+tests/test_search.py::test_the_similarity_threshold_follows_the_population
+tests/test_search.py::test_the_volatility_idiom_becomes_reachable
+tests/test_search.py::test_thin_data_does_not_earn_full_credit
+tests/test_search.py::test_tournament_prefers_higher_fitness
+tests/test_search.py::test_uncovered_dates_do_not_enter_as_real_zero_returns
+tests/test_search.py::test_window_mutation_preserves_structure
+tests/test_search_simplify.py::test_a_negation_that_cannot_be_hoisted_is_left_alone[abs(neg(close))]
+tests/test_search_simplify.py::test_a_negation_that_cannot_be_hoisted_is_left_alone[add(neg(close), open)]
+tests/test_search_simplify.py::test_a_negation_that_cannot_be_hoisted_is_left_alone[ts_corr(neg(close), volume, 20)]
+tests/test_search_simplify.py::test_a_negation_that_cannot_be_hoisted_is_left_alone[ts_rank(neg(close), 10)]
+tests/test_search_simplify.py::test_an_expression_without_negations_is_untouched
+tests/test_search_simplify.py::test_negations_hoist_out_of_linear_operators[neg(ts_slope(close, 20))-ts_slope(close, 20)]
+tests/test_search_simplify.py::test_negations_hoist_out_of_linear_operators[ts_delta(neg(volume), 5)-ts_delta(volume, 5)]
+tests/test_search_simplify.py::test_negations_hoist_out_of_linear_operators[ts_mean(neg(close), 10)-ts_mean(close, 10)]
+tests/test_search_simplify.py::test_negations_hoist_out_of_linear_operators[ts_mean(neg(ts_slope(neg(close), 5)), 10)-ts_mean(ts_slope(close, 5), 10)]
+tests/test_search_simplify.py::test_negations_hoist_out_of_linear_operators[ts_mean(ts_slope(neg(close), 5), 10)-ts_mean(ts_slope(close, 5), 10)]
+tests/test_search_simplify.py::test_negations_hoist_out_of_linear_operators[ts_slope(neg(close), 20)-ts_slope(close, 20)]
+tests/test_search_simplify.py::test_the_folded_form_really_is_the_same_alpha_up_to_sign
+tests/test_search_simplify.py::test_the_search_rejects_a_sign_duplicate
+tests/test_search_space.py::test_a_draw_scores_what_the_search_would_give_it
+tests/test_search_space.py::test_a_draw_that_cannot_be_evaluated_has_no_score
+tests/test_search_space.py::test_no_production_code_reads_the_old_thresholds
+tests/test_search_space.py::test_nonsense_iteration_counts_are_refused
+tests/test_search_space.py::test_the_command_prints_and_leaves_the_old_thresholds_alone
+tests/test_self_financing.py::test_a_book_may_start_after_its_prices_do
+tests/test_self_financing.py::test_a_zero_cost_zero_return_book_holds_nav_flat
+tests/test_self_financing.py::test_costs_are_charged_against_nav_not_a_fixed_capital
+tests/test_self_financing.py::test_gross_exposure_does_not_wander
+tests/test_self_financing.py::test_nav_reconciles_with_the_return_stream
+tests/test_self_financing.py::test_signal_dates_the_prices_do_not_end_on_are_an_error
+tests/test_strategy_command.py::test_a_thin_pool_is_refused_rather_than_answered
+tests/test_strategy_command.py::test_an_admitted_alpha_that_cannot_be_read_stops_the_run_by_name
+tests/test_strategy_command.py::test_an_alpha_is_traded_in_its_stored_direction
+tests/test_strategy_command.py::test_an_alpha_judged_twice_takes_one_place_in_the_limit
+tests/test_strategy_command.py::test_an_alpha_let_in_on_a_judged_day_is_left_out_by_name
+tests/test_strategy_command.py::test_an_alpha_without_a_signal_on_judged_days_rejects
+tests/test_strategy_command.py::test_an_alpha_without_a_stored_direction_is_an_error[0.0]
+tests/test_strategy_command.py::test_an_alpha_without_a_stored_direction_is_an_error[None]
+tests/test_strategy_command.py::test_an_alpha_without_a_stored_direction_is_an_error[nan]
+tests/test_strategy_command.py::test_an_empty_library_says_what_to_run
+tests/test_strategy_command.py::test_every_configuration_is_judged_on_the_same_out_of_sample_days
+tests/test_strategy_command.py::test_signals_cover_every_scored_session
+tests/test_strategy_command.py::test_the_chain_reaches_a_tier_two_verdict
+tests/test_strategy_command.py::test_the_command_is_registered
+tests/test_strategy_command.py::test_the_latest_verdict_decides_the_direction
+tests/test_strategy_command.py::test_the_signals_are_evaluated_not_fabricated
+tests/test_strategy_tier.py::test_a_book_compared_with_nothing_is_rejected
+tests/test_strategy_tier.py::test_a_comparison_without_a_sharpe_ratio_of_its_own_rejects[declared twice]
+tests/test_strategy_tier.py::test_a_comparison_without_a_sharpe_ratio_of_its_own_rejects[infinite deviation]
+tests/test_strategy_tier.py::test_a_comparison_without_a_sharpe_ratio_of_its_own_rejects[infinite mean]
+tests/test_strategy_tier.py::test_a_comparison_without_a_sharpe_ratio_of_its_own_rejects[no deviation]
+tests/test_strategy_tier.py::test_a_comparison_without_a_sharpe_ratio_of_its_own_rejects[there twice]
+tests/test_strategy_tier.py::test_a_configuration_without_a_score_does_not_change_the_ranking
+tests/test_strategy_tier.py::test_a_copy_of_the_winner_does_not_count_against_it
+tests/test_strategy_tier.py::test_a_field_whose_winners_do_not_last_fails_a_realistic_overfitting_limit
+tests/test_strategy_tier.py::test_a_genuinely_better_configuration_keeps_winning
+tests/test_strategy_tier.py::test_a_missing_overfitting_statistic_rejects
+tests/test_strategy_tier.py::test_a_reliable_loss_does_not_clear_the_hurdle
+tests/test_strategy_tier.py::test_a_short_history_is_refused_rather_than_estimated
+tests/test_strategy_tier.py::test_a_strategy_with_no_edge_is_rejected
+tests/test_strategy_tier.py::test_a_strong_book_among_noise_passes_a_realistic_overfitting_limit
+tests/test_strategy_tier.py::test_a_stronger_stream_scores_higher_than_a_weaker_one
+tests/test_strategy_tier.py::test_a_winner_that_ties_with_the_field_has_not_beaten_it
+tests/test_strategy_tier.py::test_any_other_missing_statistic_rejects[deflated_sharpe_ratio]
+tests/test_strategy_tier.py::test_any_other_missing_statistic_rejects[newey_west_tstat]
+tests/test_strategy_tier.py::test_any_other_missing_statistic_rejects[sharpe]
+tests/test_strategy_tier.py::test_cpcv_purges_before_and_embargoes_after_every_test_block
+tests/test_strategy_tier.py::test_every_judged_day_has_to_be_there_even_if_all_miss_the_same_one
+tests/test_strategy_tier.py::test_every_partition_splits_the_blocks_cleanly
+tests/test_strategy_tier.py::test_one_damaged_comparison_rejects_by_name[<lambda>-537 of 538]
+tests/test_strategy_tier.py::test_one_damaged_comparison_rejects_by_name[<lambda>-and 62 other days]
+tests/test_strategy_tier.py::test_one_damaged_comparison_rejects_by_name[<lambda>-book is missing; rival 7 is missing]
+tests/test_strategy_tier.py::test_one_damaged_comparison_rejects_by_name[<lambda>-extra was not declared]
+tests/test_strategy_tier.py::test_one_damaged_comparison_rejects_by_name[<lambda>-rival 7 covers 0 of 538]
+tests/test_strategy_tier.py::test_one_damaged_comparison_rejects_by_name[<lambda>-rival 7 covers 38 of 538]
+tests/test_strategy_tier.py::test_one_damaged_comparison_rejects_by_name[<lambda>-rival 7 covers 537 of 538]
+tests/test_strategy_tier.py::test_one_damaged_comparison_rejects_by_name[<lambda>-rival 7 is missing]
+tests/test_strategy_tier.py::test_one_damaged_comparison_rejects_by_name[<lambda>-rival 7 never changes]
+tests/test_strategy_tier.py::test_overfit_selection_is_rejected_even_when_the_sharpe_looks_good
+tests/test_strategy_tier.py::test_paths_are_sampled_when_the_full_set_is_too_large
+tests/test_strategy_tier.py::test_pbo_needs_more_than_one_configuration
+tests/test_strategy_tier.py::test_pbo_rejects_negative_boundary_controls
+tests/test_strategy_tier.py::test_selecting_among_noise_carries_no_information
+tests/test_strategy_tier.py::test_the_complete_set_is_accepted
+tests/test_strategy_tier.py::test_the_correction_tightens_with_the_number_of_configurations
+tests/test_strategy_tier.py::test_the_four_numbers_behind_the_hurdle_are_reported_apart
+tests/test_strategy_tier.py::test_the_harvey_liu_zhu_hurdle_is_opt_in_and_stricter
+tests/test_strategy_tier.py::test_the_hurdle_is_the_sharpe_where_the_decision_turns[-0.001]
+tests/test_strategy_tier.py::test_the_hurdle_is_the_sharpe_where_the_decision_turns[0.001]
+tests/test_strategy_tier.py::test_the_verdict_carries_every_number_it_concluded_from
+tests/test_strategy_tier.py::test_walk_forward_gives_one_path_and_this_gives_many
+tests/test_survivorship.py::test_a_name_that_stops_trading_at_removal_is_a_hard_delisting
+tests/test_survivorship.py::test_a_removal_after_the_last_session_has_not_happened_yet
+tests/test_survivorship.py::test_an_unthreaded_caller_shows_unspecified_rather_than_nothing
+tests/test_survivorship.py::test_planted_leavers_are_recovered_exactly
+tests/test_survivorship.py::test_the_backtest_report_states_both_limitations
+tests/test_survivorship.py::test_the_bias_bound_is_finite_and_the_report_is_complete
+tests/test_survivorship.py::test_the_provenance_string_names_what_matters[2004-01-01]
+tests/test_survivorship.py::test_the_provenance_string_names_what_matters[Wikipedia]
+tests/test_survivorship.py::test_the_provenance_string_names_what_matters[delisting returns]
+tests/test_survivorship.py::test_trimming_actually_removes_data
+tests/test_survivorship.py::test_yearly_turnover_separates_floored_entries_from_real_ones
+tests/test_telemetry.py::test_a_dsn_inside_a_string_is_redacted
+tests/test_telemetry.py::test_a_new_sink_continues_the_id_sequence
+tests/test_telemetry.py::test_a_partial_final_line_does_not_break_the_reader
+tests/test_telemetry.py::test_a_secret_named_field_is_redacted_whole[Authorization]
+tests/test_telemetry.py::test_a_secret_named_field_is_redacted_whole[TOKEN]
+tests/test_telemetry.py::test_a_secret_named_field_is_redacted_whole[api-key]
+tests/test_telemetry.py::test_a_secret_named_field_is_redacted_whole[api_key]
+tests/test_telemetry.py::test_a_secret_named_field_is_redacted_whole[credential]
+tests/test_telemetry.py::test_a_secret_named_field_is_redacted_whole[dsn]
+tests/test_telemetry.py::test_a_secret_named_field_is_redacted_whole[password]
+tests/test_telemetry.py::test_a_secret_named_field_is_redacted_whole[secret]
+tests/test_telemetry.py::test_a_write_failure_does_not_raise
+tests/test_telemetry.py::test_an_enormous_payload_is_truncated_not_written
+tests/test_telemetry.py::test_benign_values_survive
+tests/test_telemetry.py::test_event_ids_increase
+tests/test_telemetry.py::test_events_carry_their_coordinates_and_schema
+tests/test_telemetry.py::test_nested_structures_are_redacted
+tests/test_telemetry.py::test_secrets_never_reach_the_file
+tests/test_telemetry.py::test_the_sink_is_bounded
+tests/test_timing.py::test_a_batch_can_reach_every_worker[128]
+tests/test_timing.py::test_a_batch_can_reach_every_worker[16]
+tests/test_timing.py::test_a_batch_can_reach_every_worker[1]
+tests/test_timing.py::test_a_batch_can_reach_every_worker[32]
+tests/test_timing.py::test_a_batch_can_reach_every_worker[4]
+tests/test_timing.py::test_a_batch_can_reach_every_worker[64]
+tests/test_timing.py::test_a_batch_can_reach_every_worker[8]
+tests/test_timing.py::test_a_campaign_emits_generation_timings
+tests/test_timing.py::test_a_gate_that_never_ran_is_absent_not_zero
+tests/test_timing.py::test_a_generation_that_stopped_early_has_no_timing_rather_than_zero
+tests/test_timing.py::test_a_rejected_candidate_is_still_timed
+tests/test_timing.py::test_a_sink_that_cannot_write_does_not_stop_the_campaign
+tests/test_timing.py::test_cache_hits_are_counted_apart_from_fresh_scoring
+tests/test_timing.py::test_chunksize_is_never_zero_or_larger_than_the_batch
+tests/test_timing.py::test_efficiency_is_the_share_of_the_pool_that_was_busy
+tests/test_timing.py::test_efficiency_is_unmeasured_rather_than_zero_without_a_batch
+tests/test_timing.py::test_every_completed_generation_reports_what_it_cost
+tests/test_timing.py::test_every_gate_that_ran_reports_its_seconds
+tests/test_timing.py::test_incomplete_generations_are_dropped_from_the_pace_not_counted_as_instant
+tests/test_timing.py::test_the_clock_is_monotonic_not_wall
+tests/test_timing.py::test_the_cycle_history_records_its_own_duration
+tests/test_timing.py::test_the_evaluator_reports_what_each_candidate_cost
+tests/test_timing.py::test_the_phases_add_up_to_no_more_than_the_generation
+tests/test_timing.py::test_the_report_prices_a_campaign
+tests/test_timing.py::test_the_report_says_so_when_there_is_nothing_to_report
+tests/test_timing.py::test_the_starting_population_is_timed_apart_from_generation_zero
+tests/test_timing.py::test_the_timing_table_finds_a_deliberately_slow_gate
+tests/test_timing.py::test_the_timing_table_is_empty_rather_than_wrong_without_data
+tests/test_timing.py::test_timing_does_not_change_the_search
+tests/test_timing.py::test_timing_is_not_a_config_field
+tests/test_timing.py::test_timing_overhead_is_negligible_against_a_scored_candidate
+tests/test_timing.py::test_timings_survive_a_checkpoint
+tests/test_trade_when.py::test_a_later_entry_recovers_after_a_missing_one
+tests/test_trade_when.py::test_a_missing_alpha_cannot_establish_a_position
+tests/test_trade_when.py::test_a_position_does_not_come_back_the_day_after_an_exit
+tests/test_trade_when.py::test_an_exit_with_no_position_is_harmless
+tests/test_trade_when.py::test_entry_holds_its_value_rather_than_tracking_the_alpha
+tests/test_trade_when.py::test_every_exit_is_permanent_until_a_new_entry[1]
+tests/test_trade_when.py::test_every_exit_is_permanent_until_a_new_entry[3]
+tests/test_trade_when.py::test_exit_wins_when_entry_and_exit_coincide
+tests/test_trade_when.py::test_nothing_is_held_before_the_first_entry
+tests/test_trade_when.py::test_re_entry_after_an_exit_establishes_a_new_position
+tests/test_universe.py::test_added_member_starts_at_addition_not_history_start
+tests/test_universe.py::test_check_membership_flags_unremoved_tickers
+tests/test_universe.py::test_committed_membership_has_no_vendor_identity_collisions
+tests/test_universe.py::test_company_names_prefers_current_listing
+tests/test_universe.py::test_departed_members_have_closed_intervals
+tests/test_universe.py::test_every_mapped_sic_yields_a_real_gics_sector
+tests/test_universe.py::test_gaps_carry_company_names_for_manual_review
+tests/test_universe.py::test_manual_rejects_non_gics_sector
+tests/test_universe.py::test_manual_rows_keep_declared_provenance
+tests/test_universe.py::test_names_match_accepts_same_issuer[Alcoa-Alcoa Corp]
+tests/test_universe.py::test_names_match_accepts_same_issuer[American Airlines Group-American Airlines Group Inc.]
+tests/test_universe.py::test_names_match_accepts_same_issuer[Bio-Rad Laboratories-BIO-RAD LABORATORIES INC]
+tests/test_universe.py::test_names_match_rejects_recycled_tickers[ADC Telecommunications-ADC Therapeutics SA]
+tests/test_universe.py::test_names_match_rejects_recycled_tickers[Acuity Brands-ACUITY INC. (DE)]
+tests/test_universe.py::test_names_match_rejects_recycled_tickers[Anadarko Petroleum-ARKO Petroleum Corp.]
+tests/test_universe.py::test_names_match_rejects_recycled_tickers[Beam Inc.-Beam Therapeutics Inc.]
+tests/test_universe.py::test_reconstruct_membership_recovers_departed_names
+tests/test_universe.py::test_sector_table_is_authoritative_sources_only
+tests/test_universe.py::test_sic_to_sector_overrides[1311-Energy]
+tests/test_universe.py::test_sic_to_sector_overrides[2834-Health Care]
+tests/test_universe.py::test_sic_to_sector_overrides[3826-Health Care]
+tests/test_universe.py::test_sic_to_sector_overrides[4911-Utilities]
+tests/test_universe.py::test_sic_to_sector_overrides[6798-Real Estate]
+tests/test_universe.py::test_sic_to_sector_overrides[7372-Information Technology]
+tests/test_universe.py::test_sic_to_sector_overrides[7382-Industrials]
+tests/test_universe.py::test_sic_to_sector_returns_none_when_unmappable[9999]
+tests/test_universe.py::test_sic_to_sector_returns_none_when_unmappable[None]
+tests/test_universe.py::test_sic_to_sector_returns_none_when_unmappable[]
+tests/test_universe.py::test_sic_to_sector_returns_none_when_unmappable[abc]
+tests/test_validation.py::test_a_measured_dispersion_changes_the_verdict
+tests/test_validation.py::test_a_missing_factor_column_is_an_error
+tests/test_validation.py::test_a_near_duplicate_names_the_one_it_restates
+tests/test_validation.py::test_a_signal_date_off_the_calendar_is_an_error
+tests/test_validation.py::test_a_signal_gets_the_factor_row_of_the_session_it_is_paid_on
+tests/test_validation.py::test_a_signal_whose_ic_never_changes_is_rejected_by_name[0.01]
+tests/test_validation.py::test_a_signal_whose_ic_never_changes_is_rejected_by_name[0.3]
+tests/test_validation.py::test_a_smooth_alpha_sits_on_a_plateau
+tests/test_validation.py::test_alpha_returns_are_the_weighted_sum_of_forward_returns
+tests/test_validation.py::test_an_alpha_that_reverses_out_of_sample_is_rejected_not_flipped
+tests/test_validation.py::test_an_alpha_with_no_stored_direction_is_an_error[0.0]
+tests/test_validation.py::test_an_alpha_with_no_stored_direction_is_an_error[None]
+tests/test_validation.py::test_an_alpha_with_no_stored_direction_is_an_error[nan]
+tests/test_validation.py::test_an_expression_with_no_windows_has_no_opinion
+tests/test_validation.py::test_an_independent_alpha_is_far_from_the_others
+tests/test_validation.py::test_attribution_is_empty_when_nothing_is_redundant
+tests/test_validation.py::test_attribution_needs_a_year_of_sessions[10-False]
+tests/test_validation.py::test_attribution_needs_a_year_of_sessions[249-False]
+tests/test_validation.py::test_attribution_needs_a_year_of_sessions[250-True]
+tests/test_validation.py::test_build_library_reports_rejection_reasons
+tests/test_validation.py::test_correlation_matrix_is_symmetric_with_unit_diagonal
+tests/test_validation.py::test_discounting_trials_makes_a_borderline_alpha_reachable
+tests/test_validation.py::test_effective_trials_discounts_a_correlated_population
+tests/test_validation.py::test_effective_trials_never_falls_below_the_independent_directions
+tests/test_validation.py::test_effective_trials_passes_through_without_a_population
+tests/test_validation.py::test_genuine_alpha_survives_the_factors
+tests/test_validation.py::test_kalman_converges_towards_ols_without_drift
+tests/test_validation.py::test_kalman_handles_an_empty_series
+tests/test_validation.py::test_kalman_tracks_a_beta_that_changes
+tests/test_validation.py::test_multiple_testing_gate_tightens_with_trial_count
+tests/test_validation.py::test_neighbours_perturb_one_window_at_a_time
+tests/test_validation.py::test_one_candidate_is_never_accepted_on_its_own
+tests/test_validation.py::test_orientation_comes_from_the_in_sample_sign
+tests/test_validation.py::test_parse_extracts_only_daily_rows
+tests/test_validation.py::test_parse_rejects_a_file_with_no_daily_rows
+tests/test_validation.py::test_pca_recognises_genuinely_independent_alphas
+tests/test_validation.py::test_pca_sees_through_a_population_of_one_idea
+tests/test_validation.py::test_pipeline_records_why_it_rejected
+tests/test_validation.py::test_pipeline_rejects_a_weak_alpha
+tests/test_validation.py::test_pure_factor_exposure_leaves_no_alpha
+tests/test_validation.py::test_redundancy_is_attributed_to_shared_structure
+tests/test_validation.py::test_scaling_never_produces_a_degenerate_window
+tests/test_validation.py::test_sharpe_dispersion_is_measured_not_assumed
+tests/test_validation.py::test_shrinkage_is_a_no_op_when_observations_are_plentiful
+tests/test_validation.py::test_shrinkage_pulls_a_noisy_correlation_matrix_toward_the_identity
+tests/test_validation.py::test_the_deflated_sharpe_is_asked_only_of_an_alpha_traded_alone
+tests/test_validation.py::test_the_first_alpha_has_nothing_to_be_compared_with
+tests/test_validation.py::test_trials_are_charged_on_the_segment_actually_tested
+tests/test_warmstart.py::test_a_lookback_longer_than_the_segment_is_still_measurable
+tests/test_warmstart.py::test_segment_evaluation_equals_continuous_evaluation[ts_ewma(close, 60)]
+tests/test_warmstart.py::test_segment_evaluation_equals_continuous_evaluation[ts_mean(close, 200)]
+tests/test_warmstart.py::test_segment_evaluation_equals_continuous_evaluation[ts_rank(close, 120)]
+tests/test_warmstart.py::test_the_warmup_prefix_is_never_scored
+tests/test_warmstart.py::test_warmup_history_cannot_reach_forward

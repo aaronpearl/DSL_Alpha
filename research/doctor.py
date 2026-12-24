@@ -10,15 +10,13 @@ from pathlib import Path
 import pandas as pd
 import psycopg
 
-from data.factors import FACTOR_CACHE, FACTOR_COLUMNS
+from data.factors import FACTOR_COLUMNS
 from data.panels_io import (
-    DEVELOPMENT_END,
     SnapshotIntegrityError,
     latest_snapshot,
-    snapshot_manifest,
+    load_factors,
     verify_snapshot,
 )
-from data.paths import PANEL_DIR
 from library import LibraryError, connect, require_current_schema
 
 
@@ -47,15 +45,13 @@ def _available_memory_bytes() -> int | None:
 
 def run_checks(
     *,
-    panel_directory: Path = PANEL_DIR,
-    factor_path: Path = FACTOR_CACHE,
+    panel_directory: Path | None = None,
     dsn: str | None = None,
     require_database: bool = True,
     minimum_memory_bytes: int = 2 * 1024**3,
 ) -> list[DoctorCheck]:
     """Inspect prerequisites without modifying snapshots, factors, or the database."""
     checks: list[DoctorCheck] = []
-    snapshot: Path | None = None
     try:
         snapshot = latest_snapshot(panel_directory)
         manifest = verify_snapshot(snapshot, require_manifest=True)
@@ -79,31 +75,15 @@ def run_checks(
                     quality.get("reason", "cross-source validation failed"),
                 )
             )
-    except (FileNotFoundError, SnapshotIntegrityError, KeyError) as exc:
+        factors = load_factors(snapshot)
+        missing = sorted(set(FACTOR_COLUMNS).difference(factors.columns))
+        start, end = pd.Timestamp(manifest["start_date"]), pd.Timestamp(manifest["end_date"])
+        overlap = factors.loc[start:end].dropna(how="all")
+        status = Readiness.READY if len(overlap) and not missing else Readiness.UNSAFE
+        detail = f"missing columns: {missing}" if missing else f"{len(overlap)} overlapping rows"
+        checks.append(DoctorCheck("factors", status, detail))
+    except (OSError, SnapshotIntegrityError, KeyError) as exc:
         checks.append(DoctorCheck("snapshot", Readiness.UNSAFE, str(exc)))
-
-    if not factor_path.is_file():
-        checks.append(DoctorCheck("factors", Readiness.UNSAFE, f"missing {factor_path}"))
-    else:
-        try:
-            factors = pd.read_parquet(factor_path)
-            missing = sorted(set(FACTOR_COLUMNS).difference(factors.columns))
-            if missing:
-                checks.append(
-                    DoctorCheck("factors", Readiness.UNSAFE, f"missing columns: {missing}")
-                )
-            elif snapshot is not None and (manifest := snapshot_manifest(snapshot)):
-                start = pd.Timestamp(manifest["start_date"])
-                end = min(pd.Timestamp(manifest["end_date"]), DEVELOPMENT_END)
-                overlap = factors.loc[start:end].dropna(how="all")
-                status = Readiness.READY if len(overlap) else Readiness.UNSAFE
-                checks.append(DoctorCheck("factors", status, f"{len(overlap)} overlapping rows"))
-            else:
-                checks.append(
-                    DoctorCheck("factors", Readiness.DEGRADED, "present; overlap unknown")
-                )
-        except (OSError, ValueError, KeyError) as exc:
-            checks.append(DoctorCheck("factors", Readiness.UNSAFE, f"unreadable: {exc}"))
 
     if require_database:
         connection = None

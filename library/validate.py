@@ -7,10 +7,18 @@ The search is deliberately permissive: it optimises in-sample fitness on the tra
 segment and writes whatever it finds. Nothing it stores has been tested.
 
 Every alpha ever judged on these days belongs to one set, because how many were tried
-decides how surprising the best of them is. A run therefore counts the alphas of earlier
-runs too, and judging a few of them again is no easier. An alpha that a later run leaves
-out keeps the verdict, and the bar, it had. So the promise about luck holds for one run,
-and weakens slowly over many searches judged on the same days.
+decides how surprising the best of them is. A run therefore counts the alphas of every
+other run on the same days, also of studies that end later, and judging a few of them again
+is no easier. An alpha that a later run leaves out keeps the verdict, and the bar, it had. So
+the promise about luck holds for one run, and weakens slowly over many searches judged on the
+same days.
+
+Each run adds a judgement with the exact set of tries it counted, and changes no earlier one.
+`python -m library show --judgement N` decides an old one again from its own set.
+
+One discovery is one independent idea. Formulas that rank the stocks alike on the search days
+are one idea: its best formula in training is judged, and the others get no verdict of their own.
+Of two that cannot be compared the weaker one is not judged and counts as a try that failed.
 
 Candidates are offered best-first, so the similarity stored with each accepted alpha is to
 the stronger ones before it.
@@ -19,7 +27,10 @@ the stronger ones before it.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
+from dataclasses import asdict
 from time import perf_counter
+from types import SimpleNamespace
 from typing import Any, cast
 
 import numpy as np
@@ -27,25 +38,32 @@ import pandas as pd
 
 from backtesting.metrics import ic_summary, rank_ic, rank_ic_within_sector, sharpe
 from backtesting.returns import alpha_returns, forward_returns
-from data.factors import fetch_factors
+from data.panels import code_version
+from data.panels_io import fingerprint_inputs
 from dsl import Context, Expr, evaluate_alpha, parse
 from search.evolve import split_context
 from validation.attribution import segment_factors
-from validation.pipeline import Thresholds, Verdict, build_library
+from validation.pipeline import Thresholds, Verdict, build_library, shared_bar
 from validation.redundancy import PCAReport, effective_trials, pca_report
+from validation.significance import FALSE_DISCOVERY_RATE
 
+from .ideas import Idea, admission_ideas, in_doubt, place_finds
 from .progress import Progress, _duration
 from .store import (
+    CANNOT_BE_COMPARED,
     CANNOT_BE_READ,
     Connection,
     best_in_training,
     connect,
-    judged_before,
+    one_at_a_time,
+    record_copy,
     record_evaluation,
+    record_judgement,
     record_snapshot,
     record_verdict,
     require_current_schema,
     require_unexposed,
+    tried_on,
 )
 
 #: How many alphas the population PCA is estimated from. The correlation matrix is
@@ -54,29 +72,159 @@ from .store import (
 PCA_SAMPLE = 80
 
 
-def candidates(conn: Connection, limit: int, first_admitted: pd.Timestamp) -> pd.DataFrame:
-    """Live alphas, strongest first by the only evidence available before validation.
+def candidates(conn: Connection, first_admitted: pd.Timestamp) -> pd.DataFrame:
+    """Stored alphas, strongest first by the only evidence available before validation.
 
-    Only searches that ended before `first_admitted` count. An alpha that no such search
-    found was fitted on the days that would admit it, and is left out by name.
+    Only searches that knew nothing from `first_admitted` on count (decision D14). An alpha
+    that no such search found is left out by name: it was fitted on the days that would admit
+    it, or may have been.
     """
-    late = conn.execute(
+    unusable = conn.execute(
         """
-        SELECT a.expression
+        SELECT a.expression, count(s.offered_before) = 0 AS unrecorded
         FROM alpha a JOIN search_result r USING (alpha_hash) JOIN search_run s USING (run_id)
-        WHERE a.superseded_by IS NULL
         GROUP BY a.alpha_hash, a.expression
-        HAVING min(s.train_end) >= %s
+        HAVING NOT coalesce(bool_or(s.offered_before <= %s), false)
         ORDER BY a.expression
         """,
         (first_admitted.date(),),
     ).fetchall()
-    if late:
+    for unrecorded, reason in (
+        (False, f"searches that read days from {first_admitted:%Y-%m-%d} on, or started from them"),
+        (True, "searches whose starting formulas nobody recorded, so they are exploratory"),
+    ):
+        names = [row["expression"] for row in unusable if row["unrecorded"] is unrecorded]
+        if names:
+            print(f"leaving out {len(names)} found only by {reason}: " + "; ".join(names))
+    return best_in_training(conn, first_admitted)
+
+
+def pick_ideas(
+    rows: pd.DataFrame, searched: Context, limit: int, show: bool
+) -> tuple[list[Idea], list[Idea]]:
+    """The strongest ideas, which are judged, and all of them.
+
+    Which formulas are copies is asked of the search days, before anything is measured on the
+    days that admit.
+    """
+    bar = Progress(len(rows), label="comparing formulas") if show else None
+
+    def ranked() -> Iterator[Any]:
+        for i, row in enumerate(rows.itertuples(), start=1):
+            yield row
+            if bar:
+                bar.update(i)
+
+    all_ideas = list(admission_ideas(ranked(), searched))
+    ideas = all_ideas[:limit]
+    if bar:
+        bar.close()
+    n = sum(1 + len(idea.copies) for idea in ideas)
+    if n == len(rows):
         print(
-            f"leaving out {len(late)} found only by searches that read days from "
-            f"{first_admitted:%Y-%m-%d} on: " + "; ".join(row["expression"] for row in late)
+            f"the first {n} stored formulas are {len(ideas)} different ideas; one of each is judged"
         )
-    return best_in_training(conn, first_admitted, limit)
+    else:
+        print(f"judging the strongest {len(ideas)} ideas, stated by {n} of {len(rows)} formulas")
+    return ideas, all_ideas
+
+
+def one_find_per_idea(
+    conn: Connection,
+    others: list[dict[str, Any]],
+    ideas: list[Idea],
+    n_judged: int,
+    searched: Context,
+) -> dict[str, str]:
+    """Turn every earlier find that states an idea again into a miss, in place.
+
+    One idea is one discovery. A second find of it, by another formula, in an earlier run or at
+    another horizon, would loosen the bar for everything judged beside it. It was still tried,
+    so it stays in the count. The first `n_judged` of `ideas` get their answer now, so nothing
+    earlier counts as a find of them; any other idea keeps one.
+
+    A find that cannot be compared with what counts is a miss too, because it may be the same
+    idea. It hides no other wording, and still shows which of the others are one idea.
+    Returns each of those that a judged idea answers for.
+    """
+    fitness = {
+        str(row.alpha_hash): float(row.fitness)
+        for idea in ideas
+        for row in [idea.row, *idea.copies]
+    }
+    low = [trial for trial in others if trial["p"] <= FALSE_DISCOVERY_RATE]
+    text = {
+        row["alpha_hash"]: row["expression"]
+        for row in conn.execute(
+            "SELECT alpha_hash, expression FROM alpha WHERE alpha_hash = ANY(%s)",
+            ([trial["alpha"] for trial in low],),
+        )
+    }
+    finds = [
+        SimpleNamespace(alpha_hash=trial["alpha"], expression=text[trial["alpha"]], trial=trial)
+        for trial in low
+    ]
+    doubted: set[int] = set()
+    while True:
+        kept, answered = _one_each(finds, doubted, ideas, n_judged, searched)
+        # Of a formula that this study may not offer it may not know the score.
+        kept.sort(key=lambda find: -fitness.get(str(find[0].alpha_hash), -np.inf))
+        doubtful = in_doubt(kept, ideas[:n_judged], searched)
+        if doubtful is None:
+            break
+        doubted.add(id(doubtful))
+    for find in finds:
+        if not any(find is one for one, _ in kept):
+            find.trial["p"] = 1.0
+    return answered
+
+
+def _one_each(
+    finds: list[Any], doubted: set[int], ideas: list[Idea], n_judged: int, searched: Context
+) -> tuple[list[tuple[Any, list[Idea]]], dict[str, str]]:
+    """(one find for each idea that has no answer now, and its leaders; what is answered now).
+
+    A find that this study may not offer is in none of `ideas`, and is placed by what it says.
+    One in `doubted` is grouped like the others, and neither counts nor leads.
+    """
+    idea_of = {
+        str(member.alpha_hash): i
+        for i, idea in enumerate(ideas)
+        for member in [idea.row, *idea.copies]
+    }
+    counted = set(range(n_judged))
+    leaders: dict[int, list[Idea]] = {id(find): [] for find in finds}
+    misses = set(doubted)
+    rows = []
+    for find in finds:
+        i = idea_of.get(str(find.alpha_hash))
+        if i is None:
+            rows.append(find)
+        elif i in counted or ideas[i].signal is None:
+            misses.add(id(find))
+        elif id(find) not in doubted:
+            counted.add(i)
+            leaders[id(find)].append(ideas[i])
+    answered: dict[str, str] = {}
+    for i, found in place_finds(rows, ideas, searched):
+        able = [find for find in found if id(find) not in doubted]
+        misses |= {id(find) for find in (able if i in counted else able[1:])}
+        if able:
+            leaders[id(able[0])].append(ideas[i])
+            counted.add(i)
+        if i < n_judged:
+            leader = str(ideas[i].row.alpha_hash)
+            answered |= {str(find.alpha_hash): leader for find in found}
+    # Finds that are one idea among themselves stay one, with and without those answered now:
+    # neither an answer nor a stored formula that nobody judged may split a find in two.
+    unanswered = [find for find in rows if str(find.alpha_hash) not in answered]
+    for group in [*admission_ideas(rows, searched), *admission_ideas(unanswered, searched)]:
+        kept = [find for find in [group.row, *group.copies] if id(find) not in misses]
+        # Of an unreadable formula nobody can say any more which idea it was.
+        misses |= {id(find) for find in (kept if group.signal is None else kept[1:])}
+        if kept and id(group.row) not in doubted:
+            leaders[id(kept[0])].append(group)
+    return [(find, leaders[id(find)]) for find in finds if id(find) not in misses], answered
 
 
 def total_trials(conn: Connection) -> int:
@@ -142,14 +290,15 @@ def _metrics(expr: Expr, ctx: Context, horizon: int) -> dict[str, Any]:
     }
 
 
+@one_at_a_time
 def validate_library(
     conn: Connection,
     full: Context,
     as_of: pd.Timestamp,
+    factors: pd.DataFrame,
     limit: int = 300,
     horizon: int = 5,
     thresholds: Thresholds | None = None,
-    factors: pd.DataFrame | None = None,
     show_progress: bool = True,
     timing: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
@@ -163,15 +312,13 @@ def validate_library(
     require_unexposed(conn, full.index)
     train, oos, judgement = split_context(full, purge=horizon)
 
-    frame = candidates(conn, limit, oos.score_index[0])
-    if frame.empty:
+    stored = candidates(conn, oos.score_index[0])
+    if stored.empty:
         return pd.DataFrame()
 
     snapshot = record_snapshot(conn, full.panels, as_of)
     # Before the first candidate, so that a bad file stops the run while it is cheap.
-    # Injectable so the suite never reaches the network.
     thresholds = thresholds or Thresholds()
-    factors = fetch_factors() if factors is None else factors
     _, lost, sessions = segment_factors(factors, oos, thresholds.min_oos_dates)
     if lost:
         print(
@@ -179,6 +326,9 @@ def validate_library(
             "they are left out of the attribution"
         )
     n_trials = total_trials(conn)
+    ideas, all_ideas = pick_ideas(stored, train, limit, show_progress)
+    frame = pd.DataFrame([idea.row for idea in ideas])
+    copies_of = {str(idea.row.alpha_hash): idea.copies for idea in ideas}
 
     # How much the candidates repeat one another and how widely their Sharpe ratios spread.
     # Only the deflated Sharpe gate reads them, and no run asks for that gate (task CL-01).
@@ -207,50 +357,59 @@ def validate_library(
     parsed: list[Expr] = []
     signs: list[float | None] = []
     keep: list[Any] = []
-    unreadable: list[Verdict] = []
-    for row in frame.itertuples():
-        try:
-            parsed.append(parse(str(row.expression)))
-        except Exception:  # noqa: BLE001 - named below, and counted as a failed try
-            unreadable.append(
-                Verdict(
-                    expression=str(row.expression),
-                    alpha_hash=str(row.alpha_hash),
-                    rejected_by=CANNOT_BE_READ,
-                    decision_p=1.0,
-                )
+    broken: list[Any] = []
+    not_judged: list[Verdict] = []
+
+    def fail(row: Any, reason: str, notes: str = "") -> None:
+        """Not judged, named below, and counted as a failed try."""
+        broken.append(row)
+        not_judged.append(
+            Verdict(
+                expression=str(row.expression),
+                alpha_hash=str(row.alpha_hash),
+                rejected_by=reason,
+                decision_p=1.0,
+                notes=notes,
             )
+        )
+
+    for row, idea in zip(frame.itertuples(), ideas, strict=True):
+        try:
+            expr = parse(str(row.expression))
+        except Exception:  # noqa: BLE001 - `fail` names it
+            fail(row, CANNOT_BE_READ)
             continue
+        if idea.not_compared:
+            fail(row, CANNOT_BE_COMPARED, idea.not_compared)
+            continue
+        parsed.append(expr)
         signs.append(cast(float | None, row.in_sample_ic))
         keep.append(row)
 
+    unreadable = [v.expression for v in not_judged if v.rejected_by == CANNOT_BE_READ]
     if unreadable:
         plural = len(unreadable) > 1
         print(
             f"{len(unreadable)} stored formula{'s' if plural else ''} cannot be read and "
-            f"count{'' if plural else 's'} as tried: " + "; ".join(v.expression for v in unreadable)
+            f"count{'' if plural else 's'} as tried: " + "; ".join(unreadable)
         )
-    offered = [str(value) for value in frame.alpha_hash]
-    earlier = judged_before(conn, snapshot, offered, judgement.score_index[0])
-    if earlier:
-        print(f"{len(earlier)} other alphas were judged on these days before and count as tried")
-    earlier += [v.decision_p for v in unreadable]
-
-    rows: list[dict[str, Any]] = []
-    bar = Progress(len(parsed), label="validating") if show_progress else None
-
-    def persist(verdict: Verdict) -> None:
-        row = keep[len(rows)]
-        record_verdict(conn, verdict, snapshot, n_trials, commit=False)
-        # Both segments, so the in-sample/out-of-sample gap is visible per alpha rather
-        # than only in aggregate.
-        for name, ctx in (("train", train), ("validation", oos)):
-            metrics = _metrics(parsed[len(rows)], ctx, horizon)
-            days = ctx.score_index
-            record_evaluation(
-                conn, row.alpha_hash, snapshot, name, horizon, days, metrics, commit=False
+    for verdict in not_judged:
+        if verdict.rejected_by == CANNOT_BE_COMPARED:
+            print(
+                f"not judged, counted as a try that failed: {verdict.expression} "
+                f"{CANNOT_BE_COMPARED} {verdict.notes}"
             )
-        rows.append({"expression": row.expression, **verdict.row()})
+    offered = [str(value) for value in frame.alpha_hash]
+    # What a verdict reads: nothing after the admission days.
+    inputs = fingerprint_inputs(oos, factors=factors.loc[: oos.index[-1]])
+    others = tried_on(
+        conn, snapshot, inputs, horizon, oos.score_index, offered, judgement.score_index[0]
+    )
+    answered = one_find_per_idea(conn, others, all_ideas, len(ideas), train)
+    if others:
+        print(f"{len(others)} other tests were made on these days before and count as tried")
+
+    bar = Progress(len(parsed), label="validating") if show_progress else None
 
     # One acceptance loop, shared with `build_library`. Reimplementing it here is how the
     # two paths drifted: this one passed the in-sample orientation and the empirical
@@ -267,14 +426,54 @@ def validate_library(
             thresholds=thresholds,
             population=None,
             in_sample_ic=signs,
-            earlier=earlier,
+            earlier=[trial["p"] for trial in others] + [v.decision_p for v in not_judged],
             trial_sr_std=trial_sr_std,
             on_measured=bar.update if bar else None,
-            on_verdict=persist,
         )
-        for verdict in unreadable:
-            record_verdict(conn, verdict, snapshot, n_trials, commit=False)
-            rows.append(verdict.row())
+        verdicts = [*result.verdicts, *not_judged]
+        judged = [{"alpha": v.alpha_hash, "horizon": horizon, "p": v.decision_p} for v in verdicts]
+        trials = [*judged, *others]
+        for verdict in not_judged:
+            verdict.p_bar = shared_bar([trial["p"] for trial in trials], FALSE_DISCOVERY_RATE)
+            verdict.judged_with = len(trials)
+            verdict.judged_through = oos.index[-1].date()
+        judgement_id = record_judgement(
+            conn,
+            snapshot,
+            horizon,
+            oos.score_index,
+            {
+                "thresholds": asdict(thresholds),
+                "false_discovery_rate": FALSE_DISCOVERY_RATE,
+                "limit": limit,
+                "code": code_version(),
+                "inputs": inputs,
+            },
+            trials,
+        )
+        rows: list[dict[str, Any]] = []
+        for row, verdict in zip([*keep, *broken], verdicts, strict=True):
+            record_verdict(conn, verdict, snapshot, n_trials, judgement_id, int(row.run_id))
+            formulas = 1 + len(copies_of[str(row.alpha_hash)])
+            rows.append({**verdict.row(), "expression": row.expression, "formulas": formulas})
+        copies = {
+            str(c.alpha_hash): leader for leader, restated in copies_of.items() for c in restated
+        }
+        # The same horizon only: at another one the earlier answer stands.
+        same = {str(t["alpha"]) for t in others if t["horizon"] in (horizon, None)}
+        copies |= {name: leader for name, leader in answered.items() if name in same}
+        for name in sorted(set(copies) - {verdict.alpha_hash for verdict in verdicts}):
+            through = oos.index[-1].date()
+            record_copy(conn, name, copies[name], snapshot, judgement_id, through)
+        # Both segments, so the in-sample/out-of-sample gap is visible per alpha rather
+        # than only in aggregate.
+        for row, expr in zip(keep, parsed, strict=True):
+            for name, ctx in (("train", train), ("validation", oos)):
+                metrics = _metrics(expr, ctx, horizon)
+                days = ctx.score_index
+                record_evaluation(
+                    conn, row.alpha_hash, snapshot, name, horizon, days, metrics, commit=False
+                )
         # The whole set at once: after half of one, the next run would count too few tries.
         conn.commit()
     except BaseException:
@@ -284,6 +483,7 @@ def validate_library(
 
     if bar:
         bar.close(f"accepted {len(result.accepted)}")
+    print(f"judgement {judgement_id}: new, so it counts all {len(trials)} tries made up to now")
     if timing is not None:
         timing.update(
             {
@@ -297,13 +497,13 @@ def validate_library(
 
 
 def main() -> None:
-    from data.panels_io import latest_snapshot, load_context
+    from data.panels_io import latest_snapshot, load_context, load_factors
 
     parser = argparse.ArgumentParser(
         prog="python -m library validate",
         description="Judge stored alphas on the admission days, as one set with earlier runs.",
     )
-    parser.add_argument("--limit", type=int, default=300, help="how many alphas to validate")
+    parser.add_argument("--limit", type=int, default=300, help="how many different ideas to judge")
     parser.add_argument("--horizon", type=int, default=5)
     parser.add_argument("--quiet", action="store_true", help="no progress bar")
     args = parser.parse_args()
@@ -317,6 +517,7 @@ def main() -> None:
         conn,
         load_context(path),
         pd.Timestamp(path.name),
+        load_factors(path),
         limit=args.limit,
         horizon=args.horizon,
         show_progress=not args.quiet,
@@ -331,9 +532,13 @@ def main() -> None:
     pd.set_option("display.max_colwidth", 46)
     pd.set_option("display.float_format", lambda v: f"{v:+.4f}")
     passed = report[report.accepted]
-    print(f"\nvalidated {len(report)} alphas on the admission days")
     print(
-        f"accepted {len(passed)}; on average at most a tenth of those let in are luck. "
+        f"\njudged {len(report)} ideas on the admission days; "
+        f"{report.formulas.sum()} stored formulas state them"
+    )
+    print(
+        f"accepted {len(passed)} ideas, stated by {passed.formulas.sum()} formulas; on average "
+        "at most a tenth of those let in are luck. "
         f"{int(passed.strict.sum())} also pass the stricter rule\n"
     )
     if not passed.empty:

@@ -30,9 +30,8 @@ CREATE TABLE IF NOT EXISTS alpha (
     complexity    INTEGER     NOT NULL,
     lookback      INTEGER     NOT NULL,
     first_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    -- Set when a better, near-identical alpha supersedes this one. Marked rather than
-    -- deleted: the deflated Sharpe ratio needs the true count of candidates examined,
-    -- and removing the losers would make every survivor look more significant than it is.
+    -- A record of old marks. Nothing reads or writes it: which formulas restate each other
+    -- depends on the study that asks (library/ideas.py).
     superseded_by TEXT        REFERENCES alpha (alpha_hash)
 );
 

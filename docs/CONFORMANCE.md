@@ -12,7 +12,7 @@ disagree, the code is wrong, unless the owner changes the rule first in `DECISIO
 | I3 | A label dated t is known at t + 1 + h. Nothing is fitted on a label before it is known. Purge 1 + h sessions, plus an embargo. | fit log: last label known < first prediction |
 | I4 | No forward return can enter the DSL or the prediction path, as a value or as a filter. | a forecast exists for the latest session and for names about to leave |
 | I5 | Direction is fixed on training data. A missing direction is an error. | a sign flip out of sample is rejected, never re-oriented |
-| I6 | The reserved segment is closed. Closure follows the dates, not the snapshot. | every command refuses it; a refreshed snapshot of the same dates is refused |
+| I6 | Everything from 2022 on is closed, with no end date. No command reads a row of it, not even to discard it. | the full files are made unreadable and every command still runs; one later row in a file is refused before it is read |
 | I7 | Prices are rebuilt from raw data, dividends and splits. Vendor-adjusted prices are never an input. | reconstruction fixtures |
 | I8 | A stored result names its inputs, code commit, factor file, policy and split, and can be recomputed. | recompute one stored row from its key |
 
@@ -57,8 +57,10 @@ impact and borrow. A held name with no price is recorded, never treated as a zer
 ## 5. Evidence
 
 Every formula evaluated is logged and counted, including failures and duplicates. Verdicts
-are added, never edited or deleted. A study's question, metric, budget and pass rule are
-committed before it runs; a change is a new study.
+are added, never edited or deleted; the database refuses both. A study uses the newest verdict
+at its horizon that ended before its judged days. Near-copies are one idea: its best formula in
+training is judged, and the idea counts as one find. A study's question, metric, budget and pass
+rule are committed before it runs; a change is a new study.
 
 Picking the best random seed is another trial, and nobody, an AI included, rewrites formulas after reading validation failures. (No test.)
 

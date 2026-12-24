@@ -41,10 +41,10 @@ Equal weight always passes there; at three quarters of that edge it gives 92, 10
 The search keeps 76% because stored alphas were fitted there. Revisit once those are gone.
 
 **D11. Later days never steer a search.** (2026-12, approved with the plan for EV-08) Seeds, the
-formulas a search is steered away from, and the twin that pruning keeps are chosen by training
-score, from searches that ended before the admission days. Pruning used to keep accepted alphas
-first; an accepted alpha that is pruned still reaches the strategy test. Formulas stored before
-this may descend from such seeds, and nothing stored shows it. The library of D3 is not affected.
+formulas a search is steered away from, and the one that stands for its near-copies are chosen
+by training score, from searches that ended before the admission days. Untrue until EV-09: a mark
+left by pruning a longer history changed earlier studies. Each study now works out copies from
+its own search days; no formula carries a mark, `library prune` is gone. D3 is not affected.
 
 **D12. The 76/12/12 split is for searched alphas.** (2026-12) It limits D10. The main test of the
 fixed 31-signal study fits and picks nothing, so that study follows section 6 of MASTER_PLAN.md:
@@ -56,6 +56,32 @@ deciding for searched alphas; for the fixed library it is only a diagnostic. It 
 sessions, up from 30. The overfitting statistic keeps rejecting when it cannot be computed;
 whether a study may declare that it does not apply waits for ST-01.
 
+**D14. Judgements are added, and a study reads the newest it may.** (2026-12) An acceptance used
+to outlive a later rejection. A study takes the judgement made last at its horizon, of those that
+ended before its judged days, then asks what it said. A replay uses the tries counted then. A new
+judgement counts every try so far on overlapping days; repeating a test on a newer download is a
+new try. Formulas from searches that did not record what they started from are exploratory.
+
+**D15. The searched-alpha strategy test has a known limit.** (2026-12) Its hurdle grows with the
+spread of the compared books. Making ten rivals better turned an unchanged net Sharpe of +3.25
+from accepted into rejected. On 538 sessions and 22 books a true 0.55 passes about 0.1% of the
+time, and passing half the time takes about 2.6 to 3.6, depending on the rivals. The hurdle stays
+as it is for now. This has to be settled before RS-06. It never decides the fixed study (D12).
+
+**D16. One discovery is one idea.** (2026-12, owner approved, for searched alphas only)
+`library validate` links formulas at absolute rank correlation ≥ 0.8 on search days, and groups the
+best in training with its direct matches. Indirect matches join only if the connected group has at
+least four formulas and one matches all others. Repeat. Only each leader is judged; the others are
+neither tries nor finds. An earlier find by another formula, run or horizon is a miss. To settle
+before RS-06: noisy copies hide real ideas (6 of 20 found, 11 without); 1,000 formulas: 153 min, estimated.
+
+**D17. The 1e-12 rule of EV-18 covers float64.** (2026-12, owner) Every command passes float64
+weights to `project_constraints`. Its old rounding of float32, up to 3.6e-9 away, is not copied.
+
+**D18. What cannot be compared fails.** (2026-12, owner) D16 needs 10 shared names on a search day,
+as admission does. Without them the formula weaker in training is not judged: a try that failed.
+All search days count. 1,000 formulas: about 35 min, in place of the 153 in D16, estimated.
+
 ## Tried and rejected
 
 At most three lines each: what was tried, what happened, what would reopen it. TESTED has a
@@ -66,16 +92,14 @@ signals real, where 5% is right; Newey-West with 20 lags gives 5.5 to 6%. Again 
 stays near 5% on the same slow signals.
 
 **Shifting dates, for slow signals.** TESTED (D8). It found 23 to 66% of the real slow edges,
-where Newey-West with 20 lags found 94 to 96%. Again if: the signal is fast, and then only as
-a second opinion.
+where Newey-West with 20 lags found 94 to 96%. Again if: the signal is fast, as a second opinion.
 
 **A noise bar made from random formulas.** TESTED (EV-06). The stored bar was the training score
 of `williams_r`, a known effect. It let in 56% of real signals; the test that replaced it, 80%.
 Again if: only to describe the search space, never to accept.
 
 **Scoring a model on its own training rows.** TESTED (EV-04). Twenty noise alphas were accepted
-at a net Sharpe of +3.34. On forecasts made beforehand, 9 of 9 noise pools are refused. Again
-if: never. That score measures the fit.
+at a net Sharpe of +3.34. On forecasts made beforehand, 9 of 9 noise pools are refused. Again if: never.
 
 **PCA to combine signals.** JUDGEMENT. Never measured here, so there is no number. It keeps what
 varies most, not what predicts. Again if: it runs as a challenger that must beat the
@@ -90,9 +114,7 @@ sets of 300 worthless signals let something in; with Student's t, none. Again if
 trial passes on longer samples.
 
 **Judging an alpha again without counting earlier tries.** TESTED (EV-06). A p-value of 0.03,
-refused among twenty, was accepted when the same alpha was judged alone. Again if: never. Every
-try on the same days counts.
+refused among twenty, was accepted when the same alpha was judged alone. Again if: never.
 
 **Judging a book on the days that picked its signals.** TESTED (EV-08). With equal weight, the
 best 20 of 800 worthless alphas passed 5 times in 6; on later days, 0 in 6. Again if: never.
-D10 sets the periods.

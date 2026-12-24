@@ -7,6 +7,7 @@ on synthetic prices whose answer is known. Only the database queries are replace
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import recorded
 from scipy.signal import lfilter
 from scipy.stats import rankdata
 
@@ -14,6 +15,7 @@ from backtesting.returns import forward_returns
 from dsl import FEATURES, Context, Type
 from research import strategy
 from search import split_context
+from tests.evidence.test_evidence_chain import SmallRidge
 from validation.strategy import assess_strategy
 
 T, N, SECTORS = 4500, 120, 8
@@ -22,6 +24,18 @@ NAMES = [f"A{i:03d}" for i in range(N)]
 #: Twenty panel features to hold twenty unrelated signals.
 FIELDS = [n for n, kind in FEATURES.items() if kind is Type.PANEL and n not in ("close", "volume")]
 FIELDS = FIELDS[:20]
+MODELS = ("trees", "ridge")
+
+
+def quick_and_slow(quick, seeds):
+    """Every seed with both models. Only the first with the command's own runs by default."""
+    return [
+        pytest.param(
+            seed, model, marks=[] if (seed, model) == (quick, "trees") else pytest.mark.slow
+        )
+        for seed in seeds
+        for model in MODELS
+    ]
 
 
 def pool(seed, edge):
@@ -104,53 +118,51 @@ def ranks_in_sector(values):
     return (ranks - ranks.mean(axis=1, keepdims=True)) / ranks.std(axis=1, keepdims=True)
 
 
-def assess(monkeypatch, ctx, rows):
-    monkeypatch.setattr(strategy, "accepted_alphas", lambda conn: rows)
+def assess(monkeypatch, ctx, rows, model="trees"):
+    """`trees` is the model the command uses. Ridge takes its place, and nothing else changes."""
+    if model == "ridge":
+        monkeypatch.setattr(strategy, "default_model", lambda seed: SmallRidge())
+    monkeypatch.setattr(strategy, "recorded_verdicts", lambda conn: recorded(rows))
     monkeypatch.setattr(strategy, "require_unexposed", lambda conn, sessions: None)
     verdict, evidence = strategy.assess(object(), ctx)
-    print(f"model: {verdict.summary()}")
+    print(f"{model}: {verdict.summary()}")
     return verdict, evidence
 
 
 def equal_weight_verdict(evidence):
     """The same test on the plain average, which has no model to be wrong (decision D5)."""
     books = evidence["net_returns"]
-    verdict = assess_strategy(
-        books["equal_weight"],
-        configuration_returns=books,
-        n_configurations=books.shape[1],
-        trial_sr_std=float((books.mean() / books.std()).std()),
-    )
+    # The last two signals are paid after the segment.
+    verdict = assess_strategy(books, "equal_weight", books.columns, books.index[:-2])
     print(f"equal weight: {verdict.summary()}")
     return verdict
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("model", MODELS)
 @pytest.mark.parametrize("seed", range(9))
-def test_twenty_noise_alphas_are_rejected(monkeypatch, seed):
-    verdict, _ = assess(monkeypatch, *pool(seed, edge=0.0))
+def test_twenty_noise_alphas_are_rejected(monkeypatch, seed, model):
+    verdict, _ = assess(monkeypatch, *pool(seed, edge=0.0), model)
     assert not verdict.accepted
     assert verdict.net_sharpe < 1.0
 
 
 # Seed 1 runs by default because its equal-weight book is accepted when picking and judging
 # share their days: net Sharpe +3.30. So are 2 to 5; seed 0 stops just short.
-@pytest.mark.parametrize(
-    "seed", [1, *[pytest.param(s, marks=pytest.mark.slow) for s in (0, 2, 3, 4, 5)]]
-)
-def test_the_luckiest_of_many_noise_alphas_are_rejected(monkeypatch, seed):
+@pytest.mark.parametrize(("seed", "model"), quick_and_slow(1, range(6)))
+def test_the_luckiest_of_many_noise_alphas_are_rejected(monkeypatch, seed, model):
     """Picking them is honest only if they are then judged on days that did not pick them."""
-    verdict, evidence = assess(monkeypatch, *best_of_noise(seed))
+    verdict, evidence = assess(monkeypatch, *best_of_noise(seed), model)
     equal = equal_weight_verdict(evidence)
     assert not verdict.accepted
     assert not equal.accepted
     assert max(verdict.net_sharpe, equal.net_sharpe) < 1.0
 
 
-@pytest.mark.parametrize("seed", [100, pytest.param(101, marks=pytest.mark.slow)])
-def test_a_planted_edge_is_accepted(monkeypatch, seed):
+@pytest.mark.parametrize(("seed", "model"), quick_and_slow(100, (100, 101)))
+def test_a_planted_edge_is_accepted(monkeypatch, seed, model):
     """The strength `test_evidence_chain.py` plants."""
-    verdict, evidence = assess(monkeypatch, *pool(seed, edge=0.02))
+    verdict, evidence = assess(monkeypatch, *pool(seed, edge=0.02), model)
     assert verdict.accepted, verdict.summary()
     assert verdict.n_configurations == evidence["net_returns"].shape[1] == len(FIELDS) + 2
 

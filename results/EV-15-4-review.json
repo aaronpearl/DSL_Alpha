@@ -1,0 +1,21 @@
+{
+  "task": "EV-15",
+  "tested": "Noisy copies, historical finds, v13 migration and Option C grouping cost",
+  "date": "2026-12-23",
+  "commit": "820a9c6, with the noisy-copy run and grouping benchmark at 20af87d",
+  "data": "synthetic",
+  "dates_covered": "1,100 generated sessions for the paired study, 250 sampled sessions for timings",
+  "trials": "20 paired seeds, three 20-seed controls, 13 PostgreSQL regressions, 3 older judgements and 8 timing cases",
+  "numbers": {
+    "noisy copies first": "80 to 41 ideas on every seed, 9 to 0 sets admitting noise and 11 to 0 worthless admissions",
+    "planted idea": "11 of 20 without copies or original first, 6 of 20 after grouping with a noisy leader",
+    "predictor controls": "37 of 40 and 40 of 40 retained in the distinct-predictor controls, 60 to 20 representatives in the shared-predictor control",
+    "earlier finds": "two low p-values to one with an unselected common-match family, unreadable earlier formula counted as a miss",
+    "older records": "migration 014 applied twice through the migration runner, all pre-existing rows preserved and 7 decisions across 3 judgements replayed identically",
+    "64 unrelated formulas, limit 20, 857 names": "190 to 2,016 comparisons, 3.55 to 37.16 s, peak process RSS 166 to 256 MiB",
+    "64 exact copies, same size and limit": "63 to 2,016 comparisons, 1.25 to 39.99 s",
+    "scale estimate, grouping alone": "1,000 formulas take about 153 minutes and 1.6 GiB of sampled values at this panel size, and the old rule takes about 14 minutes when it can stop at 300 ideas"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q --no-skip-postgres tests/evidence/test_ideas_not_copies.py. The scripts of the paired reproduction, the v13 replay and the timings were not kept in the repository. EV-15-5 is a similar test, with copies made differently."
+}

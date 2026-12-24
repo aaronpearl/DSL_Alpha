@@ -11,9 +11,10 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import make_context, scoring_for
+from conftest import make_context, published, scoring_for
 
-from data.panels_io import DEVELOPMENT_END, PRICE_FIELDS, latest_snapshot, load_context
+from data.panels_io import PRICE_FIELDS, latest_snapshot, load_context
+from data.publish import publish_development
 from dsl import Context, canonical, parse
 from research import (
     CheckpointError,
@@ -58,26 +59,29 @@ def test_snapshot_round_trips(tmp_path, dsl_context):
     pd.testing.assert_series_equal(restored.market["vix"], dsl_context.market["vix"])
 
 
-def test_saved_snapshot_is_manifested_immutable_and_verified(tmp_path, dsl_context):
-    from data.panels import PanelSet, save_panels
+def test_a_published_snapshot_is_manifested_immutable_and_verified(tmp_path, dsl_context):
     from data.panels_io import SNAPSHOT_MANIFEST, SnapshotIntegrityError, verify_snapshot
 
-    panel_set = PanelSet(
-        panels={name: dsl_context.panels[name] for name in PRICE_FIELDS},
-        market={"vix": dsl_context.market["vix"]},
-        sectors=dsl_context.sectors,
-        as_of=pd.Timestamp("2026-01-01"),
-    )
-    target = save_panels(panel_set, tmp_path)
+    target = published(dsl_context, tmp_path)
     assert (target / SNAPSHOT_MANIFEST).is_file()
     assert verify_snapshot(target, require_manifest=True)["n_dates"] == len(dsl_context.index)
 
     with pytest.raises(FileExistsError, match="immutable"):
-        save_panels(panel_set, tmp_path)
+        publish_development(
+            tmp_path / "full" / target.name,
+            tmp_path / "factors.parquet",
+            tmp_path / "membership.csv",
+            target.parent,
+        )
 
     close_path = target / "close.parquet"
-    close_path.write_bytes(close_path.read_bytes() + b"tampered")
-    with pytest.raises(SnapshotIntegrityError, match="mismatch"):
+    whole = bytearray(close_path.read_bytes())
+    whole[len(whole) // 3] ^= 1
+    close_path.write_bytes(whole)
+    with pytest.raises(SnapshotIntegrityError, match="hash mismatch"):
+        load_context(target)
+    close_path.write_bytes(whole + b"tampered")
+    with pytest.raises(SnapshotIntegrityError, match="does not say which dates it holds"):
         load_context(target)
 
 
@@ -149,74 +153,34 @@ def test_latest_snapshot_picks_the_most_recent(tmp_path, dsl_context):
 
 
 def test_missing_snapshot_says_how_to_build_one(tmp_path):
-    with pytest.raises(FileNotFoundError, match="build_panels"):
+    with pytest.raises(FileNotFoundError, match="python -m data.publish"):
         latest_snapshot(tmp_path)
 
 
 def test_doctor_distinguishes_degraded_and_unsafe_states(tmp_path, dsl_context, monkeypatch):
-    from data.factors import FACTOR_COLUMNS
-    from data.panels import PanelSet, save_panels
     from research.doctor import run_checks
 
-    panel_directory = tmp_path / "panels"
-    save_panels(
-        PanelSet(
-            panels={name: dsl_context.panels[name] for name in PRICE_FIELDS},
-            market={"vix": dsl_context.market["vix"]},
-            sectors=dsl_context.sectors,
-            as_of=pd.Timestamp("2026-01-01"),
-            data_quality_report={"summary": {"release_passed": True}},
-        ),
-        panel_directory,
-    )
-    factors = pd.DataFrame(0.0, index=dsl_context.index, columns=FACTOR_COLUMNS)
-    factor_path = tmp_path / "factors.parquet"
-    factors.to_parquet(factor_path)
+    directory = published(dsl_context, tmp_path).parent
     monkeypatch.setattr("research.doctor._available_memory_bytes", lambda: 8 * 1024**3)
-
-    checks = run_checks(
-        panel_directory=panel_directory,
-        factor_path=factor_path,
-        require_database=False,
-    )
+    checks = run_checks(panel_directory=directory, require_database=False)
     assert doctor_exit_code(checks) == Readiness.DEGRADED
     assert "research readiness: degraded" in format_report(checks)
 
-    unsafe = run_checks(
-        panel_directory=tmp_path / "missing",
-        factor_path=tmp_path / "missing.parquet",
-        require_database=False,
-    )
+    unsafe = run_checks(panel_directory=tmp_path / "missing", require_database=False)
     assert doctor_exit_code(unsafe) == Readiness.UNSAFE
+    assert "python -m data.publish" in unsafe[0].detail
 
 
-def test_doctor_does_not_count_factor_rows_from_the_closed_years(tmp_path):
-    """The snapshot on disk runs past the development period; what is loaded does not."""
+def test_doctor_says_when_no_factor_row_covers_the_prices(tmp_path, dsl_context):
     from data.factors import FACTOR_COLUMNS
-    from data.panels import PanelSet, save_panels
     from research.doctor import run_checks
 
-    ctx = make_context(seed=1, n_dates=4800)
-    assert ctx.index[-1] > DEVELOPMENT_END
-    save_panels(
-        PanelSet(
-            panels={name: ctx.panels[name] for name in PRICE_FIELDS},
-            market={"vix": ctx.market["vix"]},
-            sectors=ctx.sectors,
-            as_of=pd.Timestamp("2026-01-01"),
-            data_quality_report={"summary": {"release_passed": True}},
-        ),
-        tmp_path / "panels",
-    )
-    late = pd.DataFrame(0.0, index=ctx.index[ctx.index > DEVELOPMENT_END], columns=FACTOR_COLUMNS)
-    late.to_parquet(tmp_path / "factors.parquet")
-    checks = run_checks(
-        panel_directory=tmp_path / "panels",
-        factor_path=tmp_path / "factors.parquet",
-        require_database=False,
-    )
-    (factors,) = [check for check in checks if check.name == "factors"]
-    assert (factors.status, factors.detail) == (Readiness.UNSAFE, "0 overlapping rows")
+    before = pd.bdate_range(end=dsl_context.index[0] - pd.Timedelta(days=1), periods=5)
+    factors = pd.DataFrame(0.0, index=before, columns=FACTOR_COLUMNS)
+    directory = published(dsl_context, tmp_path, factors).parent
+    checks = run_checks(panel_directory=directory, require_database=False)
+    (found,) = [check for check in checks if check.name == "factors"]
+    assert (found.status, found.detail) == (Readiness.UNSAFE, "0 overlapping rows")
 
 
 def test_doctor_exit_code_uses_worst_check():
@@ -402,7 +366,7 @@ def test_seeding_is_optional(dsl_context):
 def test_library_seed_is_empty_without_a_connection():
     from research import library_seed
 
-    assert library_seed(None, pd.Timestamp("2021-12-31"), 10) == []
+    assert library_seed(None, make_context(), pd.Timestamp("2021-12-31"), 10) == []
 
 
 # --- parallel scoring --------------------------------------------------------
@@ -488,7 +452,7 @@ def test_factor_orthogonal_run_fails_closed_when_factors_are_missing(
 
     monkeypatch.setattr(runner, "load_context", lambda _: dsl_context)
     monkeypatch.setattr(
-        "data.factors.fetch_factors",
+        "data.panels_io.load_factors",
         lambda *a, **k: (_ for _ in ()).throw(OSError("no network")),
     )
     monkeypatch.setattr(runner, "connect", None, raising=False)
@@ -500,16 +464,18 @@ def test_factor_orthogonal_run_fails_closed_when_factors_are_missing(
         )
 
 
-def test_factor_scoring_is_the_default_and_has_a_row_per_training_date(monkeypatch, dsl_context):
+def test_factor_scoring_is_the_default_and_has_a_row_per_training_date(
+    monkeypatch, tmp_path, dsl_context
+):
     from data.factors import FACTOR_COLUMNS
     from research.runner import campaign_scoring
 
     train, *_ = split_context(dsl_context)
     factors = pd.DataFrame(0.01, index=dsl_context.index, columns=FACTOR_COLUMNS)
-    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    monkeypatch.setattr("data.panels_io.load_factors", lambda *a, **k: factors)
     # 72 training dates is under the scoring minimum; the shape is what is checked here.
     monkeypatch.setattr("search.scoring.MIN_SCORED_DATES", 10)
-    scoring = campaign_scoring(train, 5, LoopConfig().factor_orthogonal)
+    scoring = campaign_scoring(train, 5, LoopConfig().factor_orthogonal, tmp_path)
     assert scoring.factors.shape == (len(train.index), len(FACTOR_COLUMNS))
 
 

@@ -1,0 +1,17 @@
+{
+  "task": "EV-18",
+  "tested": "project_constraints before and after, on every strategy test",
+  "date": "2026-12-23",
+  "commit": "61a52b0",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "19 strategy tests, 63 single cases",
+  "numbers": {
+    "daily returns, Sharpe ratios and decisions that differ": "0 of 19 tests",
+    "largest difference in the single cases": "under 1e-12",
+    "trading one test's 22 books": "49 to 72 s before, 5 to 7 s after",
+    "one panel of 3,300 by 500": "6.5 s before, 0.57 s after"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q tests/test_constraints.py; the comparison script was not kept in the repository"
+}

@@ -16,8 +16,11 @@ ROOT = Path(__file__).parent
 #: Immutable inputs. Built once, verified by manifest at load, never written during a run.
 #: Gitignored, never a source of truth.
 CACHE_DIR = ROOT / "cache"
-#: Pinned panel snapshots, one directory per as-of date.
+#: Full releases, one directory per as-of date. They hold closed dates: only `data.release`
+#: writes them and only `data.publish` opens them.
 PANEL_DIR = CACHE_DIR / "panels"
+#: The same releases up to the end of the development period. What research reads.
+DEVELOPMENT_DIR = CACHE_DIR / "development"
 #: Raw vendor history, one parquet per symbol.
 TIINGO_DIR = CACHE_DIR / "tiingo"
 

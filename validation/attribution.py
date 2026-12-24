@@ -83,7 +83,8 @@ def segment_factors(
     if covered < minimum and covered < sessions:
         raise FactorError(
             f"factor data covers {covered} of {sessions} sessions and {minimum} are needed; "
-            "download it again with `python -m data.factors`"
+            "download it again with `python -m data.factors` and run `python -m data.publish` "
+            "for a new release"
         )
     return aligned, sessions - covered, sessions
 

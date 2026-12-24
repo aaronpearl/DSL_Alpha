@@ -38,7 +38,7 @@ jobs:
       # 90 remains the target. Raise this only when tests that assert invariants move it;
       # closing a gap with line-touching tests buys the percentage and no confidence.
       - run: >-
-          pytest -m "not slow and not postgres"
+          pytest -m "not slow and not postgres and not real_data"
           --cov=dsl --cov=data --cov=backtesting --cov=search
           --cov=validation --cov=ensemble --cov=library --cov=research
           --cov=benchmarks

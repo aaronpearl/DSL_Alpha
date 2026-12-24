@@ -1,0 +1,17 @@
+{
+  "task": "EV-15",
+  "tested": "Forty noisy copies of one real signal beside 40 worthless signals, copies first",
+  "date": "2026-12-23",
+  "commit": "f203070",
+  "data": "synthetic",
+  "dates_covered": "1,100 generated sessions",
+  "trials": "20 seeds, 73700 to 73719, 81 formulas each",
+  "numbers": {
+    "as one idea": "noise in 0 of 20 sets, 0 signals in all",
+    "counted as separate finds": "noise in 11 of 20 sets, 16 signals in all",
+    "the real idea": "found on 6 of 20 sets",
+    "the other slow admission tests": "1.2% of the signals let in worthless, 80% of the real ones found, 2.5% of sets without a real signal let something in, 5.0% of sets of known-factor copies"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s -m slow tests/evidence/test_admission.py"
+}

@@ -122,5 +122,5 @@ def test_truncation_keeps_the_best_not_the_first():
 
 
 def test_distinct_threshold_matches_the_stated_gate():
-    """0.9 is the number the plan and `library/prune.py` both state."""
+    """0.9 is the number the plan states."""
     assert DISTINCT_RHO == 0.9

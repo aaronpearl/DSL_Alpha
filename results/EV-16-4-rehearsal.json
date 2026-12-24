@@ -1,0 +1,17 @@
+{
+  "task": "EV-16",
+  "tested": "Second rehearsal of the gate command, on 3220a2a. Not GATE-A",
+  "date": "2026-12-24",
+  "commit": "3220a2a",
+  "data": "synthetic",
+  "dates_covered": "generated panels and fixtures in the synthetic test lanes",
+  "trials": "one rehearsal",
+  "numbers": {
+    "tests": "1,725 passed, 57 of them slow, 0 skipped, 59 JUnit reports, 23 minutes",
+    "checklist": "all 15 lines pass",
+    "its full check": "1,506 fast and 162 PostgreSQL tests, 81.55% branch coverage",
+    "reports": "data/state/gate-a/3220a2a-20261224-005253/summary.json and batch logs"
+  },
+  "result": "pass",
+  "command": "bash scripts/check.sh gate-a"
+}

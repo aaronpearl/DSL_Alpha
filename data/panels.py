@@ -126,6 +126,17 @@ def load_membership(path: Path = MEMBERSHIP_TABLE) -> pd.DataFrame:
     return df
 
 
+def known_membership(membership: pd.DataFrame, last: pd.Timestamp) -> pd.DataFrame:
+    """The table as it stood on `last`: later joins absent, later removals not yet made.
+
+    The panel ends with the development period and the table does not. Without this, every
+    name removed afterwards has no session after its removal and reads as a delisting.
+    """
+    known = membership[membership["start_date"] <= last].copy()
+    known.loc[known["end_date"] > last, "end_date"] = pd.NaT
+    return known
+
+
 def load_quarantines(path: Path = QUARANTINE_TABLE) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame(columns=["ticker", "start_date", "end_date", "reason", "source"])
@@ -514,7 +525,7 @@ def build_panels(
     )
 
 
-def _code_version() -> str:
+def code_version() -> str:
     """The commit that built a snapshot, marked `-dirty` when the tree was not clean.
 
     A dirty tree means the commit does not describe what ran, so the marker is part of the
@@ -548,23 +559,72 @@ def _code_version() -> str:
 
 
 def save_panels(panel_set: PanelSet, directory: Path = PANEL_DIR) -> Path:
-    """Atomically publish an immutable, content-verified panel snapshot."""
-    from .panels_io import SNAPSHOT_MANIFEST, SNAPSHOT_SCHEMA_VERSION, _sha256
+    """Publish a full release. It holds closed dates, so research reads `data.publish`'s cut."""
+    from .panels_io import SNAPSHOT_SCHEMA_VERSION
 
+    close = panel_set.panels["close"]
+    report = panel_set.data_quality_report
+    manifest = {
+        "schema_version": SNAPSHOT_SCHEMA_VERSION,
+        # Which code produced this panel, and whether the tree was clean when it did. A
+        # snapshot that cannot say what built it cannot be trusted or reproduced, and file
+        # times are no substitute: they once put a snapshot 87 minutes before the fix it
+        # needed.
+        "code_version": code_version(),
+        "as_of": panel_set.as_of.date().isoformat(),
+        "start_date": close.index.min().date().isoformat(),
+        "end_date": close.index.max().date().isoformat(),
+        "n_dates": len(close.index),
+        "n_tickers": len(close.columns),
+        "fields": sorted(panel_set.panels),
+        "dtypes": {
+            name: sorted({str(dtype) for dtype in frame.dtypes})
+            for name, frame in panel_set.panels.items()
+        },
+        "sources": {
+            "prices": "tiingo_raw",
+            "universe": "point_in_time_sp500",
+            "sectors": "committed_reference_tables",
+            "quarantines": "committed_dated_intervals",
+        },
+        "quarantined_intervals": len(panel_set.quarantined),
+        "data_quality": (
+            report.get("summary")
+            if report is not None
+            else {"release_passed": False, "reason": "cross-source report missing"}
+        ),
+        "data_quality_report": "cross_source_report.json" if report is not None else None,
+    }
+    frames = {
+        **panel_set.panels,
+        "sectors": panel_set.sectors,
+        "market": pd.DataFrame(panel_set.market),
+    }
     target = directory / panel_set.as_of.strftime("%Y-%m-%d")
+    return write_snapshot(target, frames, manifest, report)
+
+
+def write_snapshot(
+    target: Path,
+    frames: dict[str, pd.DataFrame],
+    manifest: dict[str, Any],
+    report: dict[str, Any] | None = None,
+) -> Path:
+    """Atomically publish an immutable directory whose manifest has a hash of every file."""
+    from .panels_io import SNAPSHOT_MANIFEST, _sha256
+
+    directory = target.parent
     directory.mkdir(parents=True, exist_ok=True)
     if target.exists():
         raise FileExistsError(f"snapshot already exists and is immutable: {target}")
 
     staging = Path(tempfile.mkdtemp(prefix=f".{target.name}-", dir=directory))
     try:
-        for name, frame in panel_set.panels.items():
+        for name, frame in frames.items():
             frame.to_parquet(staging / f"{name}.parquet", compression="zstd")
-        panel_set.sectors.to_parquet(staging / "sectors.parquet", compression="zstd")
-        pd.DataFrame(panel_set.market).to_parquet(staging / "market.parquet", compression="zstd")
-        if panel_set.data_quality_report is not None:
+        if report is not None:
             (staging / "cross_source_report.json").write_text(
-                json.dumps(panel_set.data_quality_report, indent=2, sort_keys=True) + "\n"
+                json.dumps(report, indent=2, sort_keys=True) + "\n"
             )
         for path in staging.iterdir():
             if path.is_file():
@@ -575,47 +635,10 @@ def save_panels(panel_set: PanelSet, directory: Path = PANEL_DIR) -> Path:
             for path in sorted(staging.iterdir())
             if path.is_file()
         }
-        close = panel_set.panels["close"]
-        manifest = {
-            "schema_version": SNAPSHOT_SCHEMA_VERSION,
-            # Which code produced this panel, and whether the tree was clean when it did.
-            #
-            # Its absence was a real gap. Establishing whether the `2026-08-15` snapshot
-            # predated the outlier-mask lookahead fix required comparing file mtimes
-            # against commit timestamps — forensics, not provenance — and the answer was
-            # that it predated it by 87 minutes, so every scientific result resting on it
-            # was void. A snapshot that cannot say what built it cannot be trusted or
-            # reproduced, which is the whole premise of pinning one.
-            "code_version": _code_version(),
-            "as_of": panel_set.as_of.date().isoformat(),
-            "start_date": close.index.min().date().isoformat(),
-            "end_date": close.index.max().date().isoformat(),
-            "n_dates": len(close.index),
-            "n_tickers": len(close.columns),
-            "fields": sorted(panel_set.panels),
-            "dtypes": {
-                name: sorted({str(dtype) for dtype in frame.dtypes})
-                for name, frame in panel_set.panels.items()
-            },
-            "sources": {
-                "prices": "tiingo_raw",
-                "universe": "point_in_time_sp500",
-                "sectors": "committed_reference_tables",
-                "quarantines": "committed_dated_intervals",
-            },
-            "quarantined_intervals": len(panel_set.quarantined),
-            "data_quality": (
-                panel_set.data_quality_report.get("summary")
-                if panel_set.data_quality_report is not None
-                else {"release_passed": False, "reason": "cross-source report missing"}
-            ),
-            "data_quality_report": (
-                "cross_source_report.json" if panel_set.data_quality_report is not None else None
-            ),
-            "files": files,
-        }
         manifest_path = staging / SNAPSHOT_MANIFEST
-        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        manifest_path.write_text(
+            json.dumps({**manifest, "files": files}, indent=2, sort_keys=True) + "\n"
+        )
         with manifest_path.open("rb") as handle:
             os.fsync(handle.fileno())
         # `tempfile.mkdtemp` creates 0700 by design — it is built for private scratch, not

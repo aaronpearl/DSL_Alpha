@@ -10,11 +10,12 @@ import pytest
 from scipy.signal import lfilter
 
 from data.factors import FACTOR_COLUMNS
-from dsl import FEATURES, Context, Type, parse
+from dsl import FEATURES, Context, Type, canonical, parse
+from library.validate import pick_ideas
 from validation.attribution import Attribution
 from validation.gates import measure_attribution
 from validation.pipeline import Thresholds, Verdict, build_library, decide
-from validation.significance import Significance
+from validation.significance import Significance, discoveries
 
 T, N, SECTORS = 1100, 200, 10
 DATES = pd.DatetimeIndex(list(pd.bdate_range("2004-01-01", periods=T)))
@@ -182,10 +183,10 @@ def test_at_most_a_tenth_of_the_signals_let_in_are_worthless():
     """Averaged over sets, half real and half not, and over sets with nothing real in them."""
     false_share, found, any_let_in = [], [], []
     for seed in range(40):
-        mixed = build(world(seed, real=10))
+        mixed, _ = build(world, seed, real=10)
         false_share.append(sum(mixed[10:]) / max(sum(mixed), 1))
         found.append(sum(mixed[:10]) / 10)
-        any_let_in.append(any(build(world(1000 + seed, real=0))))
+        any_let_in.append(any(build(world, 1000 + seed, real=0)[0]))
     print(
         f"\nof the signals let in {np.mean(false_share):.1%} were worthless; "
         f"{np.mean(found):.0%} of the real ones were found; "
@@ -202,7 +203,7 @@ def test_copies_of_a_known_factor_do_not_let_worthless_signals_in(monkeypatch):
     monkeypatch.setattr("validation.gates.MEASUREMENTS", (measure_attribution,))
     noise_let_in, any_let_in = [], []
     for seed in range(40):
-        accepted = np.array(build(priced_factor_world(seed), TWICE))
+        accepted, _ = build(priced_factor_world, seed, TWICE)
         noise_let_in.append(accepted[~np.array(COPIES * 2)].any())
         any_let_in.append(accepted.any())
     print(
@@ -212,7 +213,93 @@ def test_copies_of_a_known_factor_do_not_let_worthless_signals_in(monkeypatch):
     assert np.mean(any_let_in) <= 0.10
 
 
-def build(panel, formulas=SIGNALS):
-    signs = [0.01] * len(formulas)
-    verdicts = build_library(formulas, *panel, n_trials=1, in_sample_ic=signs).verdicts
-    return [v.accepted for v in verdicts]
+def build(make, seed, formulas=SIGNALS, **details):
+    """What `library validate` does with these formulas: which of them it lets in.
+
+    The best of each idea is picked on search days, here another draw of the same market, and
+    judged on the admission days. A copy gets the answer of its idea.
+    """
+    stored = pd.DataFrame(
+        {"alpha_hash": range(len(formulas)), "expression": [canonical(f) for f in formulas]}
+    )
+    ideas, _ = pick_ideas(stored, make(seed + 10**6, **details)[0], len(stored), show=False)
+    picked = [formulas[idea.row.alpha_hash] for idea in ideas]
+    signs = [0.01] * len(picked)
+    pool = build_library(picked, *make(seed, **details), n_trials=1, in_sample_ic=signs)
+    let_in = np.zeros(len(formulas), dtype=bool)
+    for idea, verdict in zip(ideas, pool.verdicts, strict=True):
+        let_in[[idea.row.alpha_hash, *(copy.alpha_hash for copy in idea.copies)]] = verdict.accepted
+    return let_in, pool.verdicts
+
+
+@pytest.mark.parametrize("single_bridge", [True, False], ids=["one-blend", "chain"])
+def test_weaker_blends_do_not_join_two_distinct_predictors(single_bridge):
+    """One common blend in a trio, or a chain without a common match, must keep both leaders."""
+    x, y = FIELDS[:2]
+
+    def blend(a, b, weight):
+        return parse(f"cs_rank(add({a}, mul({b}, {weight})))")
+
+    if single_bridge:
+        leaders = [blend(x, y, 0.3), blend(y, x, 0.3)]
+        blends = [blend(x, y, 1.0)]
+    else:
+        leaders = SIGNALS[:2]
+        blends = [blend(x, y, 0.58), blend(y, x, 0.58)]
+    _, verdicts = build(world, 73700, [*leaders, *blends], real=2)
+    assert [v.expression for v in verdicts] == [canonical(f) for f in leaders]
+
+
+#: Nothing in here predicts in a world with one real signal, the first field.
+FORTY_WORTHLESS = [
+    *SIGNALS[1:],
+    *TWICE[21:],
+    *(parse(f"cs_rank(ts_delay({name}, 160))") for name in FIELDS[1:3]),
+]
+
+
+@pytest.mark.slow
+def test_noisy_copies_of_a_real_signal_do_not_help_worthless_ones_in(monkeypatch):
+    """Forty blends that resemble the signal, not each other, and were all stronger in training."""
+    monkeypatch.setattr("validation.gates.MEASUREMENTS", (measure_attribution,))
+    blends = [(name, lag) for lag in (240, 320, 400) for name in FIELDS[1:]][:40]
+    copies = [
+        parse(f"cs_rank(add({FIELDS[0]}, mul(ts_delay({name}, {lag}), 0.6)))")
+        for name, lag in blends
+    ]
+    sets = {"as one idea": [], "as finds": []}
+    found = 0
+    for seed in range(73700, 73720):
+        formulas = [*copies, SIGNALS[0], *FORTY_WORTHLESS]
+        grouped, verdicts = build(world, seed, formulas, real=1)
+        assert len(verdicts) == 41, "the family is one idea and the others are forty"
+        found += grouped[0]
+        sets["as one idea"].append(grouped[41:].sum())
+        # The rule before: every blend that is as sure as this one is a find.
+        everything = [verdicts[0].decision_p] * 41 + [v.decision_p for v in verdicts[1:]]
+        sets["as finds"].append(discoveries(everything)[0][41:].sum())
+    for name, let_in in sets.items():
+        print(f"{name}: noise in {np.count_nonzero(let_in)} of 20 sets, {sum(let_in)} in all")
+    print(f"the real idea was found on {found} of 20 sets")
+    assert np.count_nonzero(sets["as one idea"]) <= 2
+
+
+@pytest.mark.slow
+def test_copies_of_a_real_signal_do_not_help_worthless_ones_in(monkeypatch):
+    """One real signal and 40 worthless ones, without and with 40 copies of the real one."""
+    monkeypatch.setattr("validation.gates.MEASUREMENTS", (measure_attribution,))
+    noise = FORTY_WORTHLESS
+    copies = [parse(f"cs_rank(mul({FIELDS[0]}, {factor}))") for factor in range(2, 42)]
+    sets = {"without copies": [], "copies as one idea": [], "copies as finds": []}
+    for seed in range(73700, 73720):
+        alone, verdicts = build(world, seed, [SIGNALS[0], *noise], real=1)
+        beside, judged_with = build(world, seed, [SIGNALS[0], *copies, *noise], real=1)
+        assert len(noise) == 40 and len(verdicts) == len(judged_with) == 41
+        sets["without copies"].append(alone[1:].sum())
+        sets["copies as one idea"].append(beside[41:].sum())
+        # The rule before: every copy is a find, as sure as the signal it copies.
+        everything = [verdicts[0].decision_p] * 41 + [v.decision_p for v in verdicts[1:]]
+        sets["copies as finds"].append(discoveries(everything)[0][41:].sum())
+        np.testing.assert_array_equal(alone, beside[[0, *range(41, 81)]])
+    for name, let_in in sets.items():
+        print(f"{name}: noise in {np.count_nonzero(let_in)} of 20 sets, {sum(let_in)} in all")

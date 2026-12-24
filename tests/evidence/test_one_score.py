@@ -105,9 +105,9 @@ def test_every_route_gives_the_same_score(
     world, only_these_formulas, monkeypatch, tmp_path, horizon
 ):
     snapshot, ctx, factors = world
-    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    monkeypatch.setattr("data.panels_io.load_factors", lambda *a, **k: factors)
     train, *_ = split_context(ctx, purge=horizon)
-    scoring = runner.campaign_scoring(train, horizon, factor_orthogonal=True)
+    scoring = runner.campaign_scoring(train, horizon, True, snapshot)
 
     direct = {k: evaluate_fitness(e, train, scoring) for k, e in zip(KEYS, FORMULAS, strict=True)}
     assert direct["cs_zscore(close)"].rejected == "redundant root"
@@ -171,19 +171,19 @@ def test_a_resumed_campaign_scores_like_a_direct_call(
     world, only_these_formulas, monkeypatch, tmp_path, horizon
 ):
     snapshot, ctx, factors = world
-    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    monkeypatch.setattr("data.panels_io.load_factors", lambda *a, **k: factors)
     before = interrupted_campaign(monkeypatch, snapshot, tmp_path, horizon)
     after = campaign(snapshot, tmp_path, "genetic", horizon, cycles=2)
     print(f"scored before the interruption {len(before)}, after resuming {len(after)}")
     assert set(KEYS) <= set(before) < set(after)
 
     train, *_ = split_context(ctx, purge=horizon)
-    scoring = runner.campaign_scoring(train, horizon, factor_orthogonal=True)
+    scoring = runner.campaign_scoring(train, horizon, True, snapshot)
     for key, fitness in after.items():
         assert reading(fitness) == reading(evaluate_fitness(parse(key), train, scoring)), key
 
     # The same campaign cannot be continued against different factor data.
-    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors * 1.01)
+    monkeypatch.setattr("data.panels_io.load_factors", lambda *a, **k: factors * 1.01)
     with pytest.raises(runner.CheckpointError, match="does not match"):
         campaign(snapshot, tmp_path, "genetic", horizon, cycles=2)
 
@@ -192,7 +192,7 @@ def test_a_resumed_campaign_scores_like_a_direct_call(
 def test_a_campaign_cannot_resume_after_its_prices_changed(world, monkeypatch, tmp_path):
     """The snapshot keeps its name; only the numbers in it move."""
     _, ctx, factors = world
-    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    monkeypatch.setattr("data.panels_io.load_factors", lambda *a, **k: factors)
     snapshot = write_snapshot(tmp_path / "2026-01-01", ctx)
     assert interrupted_campaign(monkeypatch, snapshot, tmp_path / "run", 5)
     close = pd.read_parquet(snapshot / "close.parquet")
@@ -207,7 +207,7 @@ def test_a_campaign_cannot_resume_after_its_prices_changed(world, monkeypatch, t
 def test_missing_labels_stop_the_run_before_the_first_trial(world, monkeypatch, objective):
     """No session is 300 days from the end of its segment, so there is nothing to predict."""
     snapshot, _, factors = world
-    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors)
+    monkeypatch.setattr("data.panels_io.load_factors", lambda *a, **k: factors)
     scored = []
     for name in ("evolve", "random_search"):
         monkeypatch.setattr(bakeoff, name, lambda *a, **k: scored.append(a))
@@ -223,7 +223,7 @@ def test_a_missing_factor_column_stops_the_run_before_the_first_trial(
     world, monkeypatch, tmp_path, engine
 ):
     snapshot, _, factors = world
-    monkeypatch.setattr("data.factors.fetch_factors", lambda *a, **k: factors.drop(columns="HML"))
+    monkeypatch.setattr("data.panels_io.load_factors", lambda *a, **k: factors.drop(columns="HML"))
     scored = []
     monkeypatch.setattr("search.parallel.ParallelEvaluator.score", lambda *a: scored.append(a))
     with pytest.raises(runner.FactorModeError, match="HML"):

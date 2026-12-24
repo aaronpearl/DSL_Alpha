@@ -108,6 +108,21 @@ def test_planted_edge_is_found(model):
     assert t > 3
 
 
+@pytest.mark.parametrize("model", [SmallRidge, pytest.param(gbt, marks=pytest.mark.slow)])
+def test_the_forecast_is_no_worse_than_the_best_signal_in_it(model):
+    """On days the model had not seen. Ten signals of equal worth should beat any one of them."""
+    ctx, sig = world(99, edge=0.02)
+    _, _, forecast, _ = oos(ctx, sig, model)
+    paid = forward_returns(ctx.panels["close"], 5)
+
+    def ic(panel):
+        return rank_ic_within_sector(panel.where(forecast.notna()), paid, SEC).mean()
+
+    best = max(ic(panel) for panel in sig.values())
+    print(f"IC of the forecast {ic(forecast):.4f}, of the best signal {best:.4f}")
+    assert ic(forecast) >= 0.9 * best
+
+
 def test_latest_date_has_a_forecast_and_labels_were_known():
     ctx, sig = world(1)
     f, log, seen, _ = recorded(sig, ctx)

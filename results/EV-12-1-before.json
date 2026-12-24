@@ -1,0 +1,15 @@
+{
+  "task": "EV-12",
+  "tested": "Old code: which closed rows do the commands read?",
+  "date": "2026-12-23",
+  "commit": "d3948df",
+  "data": "synthetic",
+  "dates_covered": "not recorded",
+  "trials": "every route, 60 closed rows per file",
+  "numbers": {
+    "closed rows read and hashed, per file": "60 of 60",
+    "use of 2026-08-18 or 2041-05-01": "allowed"
+  },
+  "result": "fail",
+  "command": "python -m pytest -q tests/evidence/test_reserve_unread.py"
+}

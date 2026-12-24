@@ -5,6 +5,7 @@
     python -m library.show --rejections    which gate is stopping candidates
     python -m library.show --runs          search runs and their trial counts
     python -m library.show --alpha <hash>  everything known about one alpha
+    python -m library.show --judgement <n> decide one old judgement again from its own tries
 
 A search that ran overnight is worth little if its results are only readable by writing
 SQL, so this exists to make the library browsable at the point of use.
@@ -17,7 +18,7 @@ from typing import Any
 
 import pandas as pd
 
-from .store import Connection, connect
+from .store import LATEST_VERDICTS, Connection, connect, replay_judgement
 
 pd.set_option("display.width", 200)
 pd.set_option("display.max_colwidth", 70)
@@ -45,7 +46,7 @@ def top_alphas(conn: Connection, limit: int = 20) -> pd.DataFrame:
             ), latest_validation AS (
                 SELECT DISTINCT ON (alpha_hash) alpha_hash, monotonicity
                 FROM verdict
-                WHERE segment = 'validation'
+                WHERE segment = 'validation' AND restates IS NULL
                 ORDER BY alpha_hash, created_at DESC, verdict_id DESC
             )
             SELECT a.expression, a.complexity AS nodes, a.lookback,
@@ -56,7 +57,6 @@ def top_alphas(conn: Connection, limit: int = 20) -> pd.DataFrame:
             JOIN alpha a USING (alpha_hash)
             JOIN run_counts c USING (alpha_hash)
             LEFT JOIN latest_validation v USING (alpha_hash)
-            WHERE a.superseded_by IS NULL
             ORDER BY w.fitness DESC NULLS LAST
             LIMIT %s
             """,
@@ -66,14 +66,14 @@ def top_alphas(conn: Connection, limit: int = 20) -> pd.DataFrame:
 
 
 def accepted(conn: Connection, limit: int = 50) -> pd.DataFrame:
-    """Alphas that validation accepted."""
+    """Alphas whose latest verdict accepted them."""
     return pd.DataFrame(
         conn.execute(
-            """
-            SELECT a.expression, v.oos_icir, v.ic_tstat, v.p_value, v.strict_discovery,
-                   v.alpha_tstat, v.factor_r2, v.dominant_factor, v.max_correlation,
-                   v.created_at::date AS accepted_on
-            FROM verdict v JOIN alpha a USING (alpha_hash)
+            f"""
+            SELECT a.expression, v.horizon, v.oos_icir, v.ic_tstat, v.p_value,
+                   v.strict_discovery, v.alpha_tstat, v.factor_r2, v.dominant_factor,
+                   v.max_correlation, v.judgement_id, v.created_at::date AS accepted_on
+            FROM ({LATEST_VERDICTS}) v JOIN alpha a USING (alpha_hash)
             WHERE v.accepted
             ORDER BY v.oos_icir DESC NULLS LAST
             LIMIT %s
@@ -87,10 +87,10 @@ def rejections(conn: Connection) -> pd.DataFrame:
     """Which gate is doing the work — kept precisely so this question is answerable."""
     return pd.DataFrame(
         conn.execute(
-            """
+            f"""
             SELECT rejected_by, count(*) AS n,
                    round(avg(oos_icir)::numeric, 4) AS mean_oos_icir
-            FROM verdict WHERE NOT accepted
+            FROM ({LATEST_VERDICTS}) v WHERE NOT accepted
             GROUP BY rejected_by ORDER BY n DESC
             """
         ).fetchall()
@@ -129,11 +129,13 @@ def one_alpha(conn: Connection, prefix: str) -> dict[str, Any]:
         ),
         "verdicts": pd.DataFrame(
             conn.execute(
-                "SELECT accepted, rejected_by, oos_icir, ic_tstat, p_value, ic_intervals, "
-                "decision_p, p_bar, judged_with, judged_through, "
+                "SELECT v.judgement_id, j.horizon, accepted, rejected_by, restates, "
+                "oos_icir, ic_tstat, "
+                "p_value, ic_intervals, decision_p, p_bar, judged_with, judged_through, "
                 "strict_discovery, alpha_tstat, attributed_sessions, factor_days_lost, "
                 "max_correlation, monotonicity, window_retention, walk_forward_agreement "
-                "FROM verdict WHERE alpha_hash = %s",
+                "FROM verdict v LEFT JOIN judgement j USING (judgement_id) "
+                "WHERE alpha_hash = %s ORDER BY v.verdict_id",
                 (alpha_hash,),
             ).fetchall()
         ),
@@ -152,6 +154,9 @@ def main() -> None:
     parser.add_argument("--rejections", action="store_true", help="rejection reasons")
     parser.add_argument("--runs", action="store_true", help="search run history")
     parser.add_argument("--alpha", help="hash prefix of one alpha")
+    parser.add_argument(
+        "--judgement", type=int, help="replay one judgement from the tries it counted"
+    )
     parser.add_argument("--limit", type=int, default=20)
     args = parser.parse_args()
 
@@ -171,7 +176,12 @@ def main() -> None:
         _show("Verdicts", found["verdicts"])
         return
 
-    if args.accepted:
+    if args.judgement is not None:
+        replayed = replay_judgement(conn, args.judgement)
+        _show(f"Judgement {args.judgement}, replayed from the tries it counted then", replayed)
+        same = (replayed["replayed"] == replayed["accepted"]).all()
+        print(f"\n  {'the same decisions' if same else 'NOT the decisions that were stored'}")
+    elif args.accepted:
         _show("Accepted alphas", accepted(conn, args.limit))
     elif args.rejections:
         _show("Why candidates were rejected", rejections(conn))
@@ -179,16 +189,14 @@ def main() -> None:
         _show("Search runs", runs(conn, args.limit))
     else:
         counts = conn.execute(
-            "SELECT (SELECT count(*) FROM alpha WHERE superseded_by IS NULL) AS alphas, "
-            "(SELECT count(*) FROM alpha WHERE superseded_by IS NOT NULL) AS superseded, "
-            "(SELECT count(*) FROM verdict WHERE accepted) AS accepted, "
+            "SELECT (SELECT count(*) FROM alpha) AS alphas, "
+            f"(SELECT count(*) FROM ({LATEST_VERDICTS}) v WHERE accepted) AS accepted, "
             "(SELECT count(*) FROM search_run) AS runs"
         ).fetchone()
         if counts is None:
             raise RuntimeError("library counts query returned no row")
         print(
-            f"\nlibrary: {counts['alphas']} live alphas "
-            f"({counts['superseded']} superseded as duplicates), "
+            f"\nlibrary: {counts['alphas']} alphas, "
             f"{counts['accepted']} accepted, {counts['runs']} search runs"
         )
         _show(f"Top {args.limit} by search fitness", top_alphas(conn, args.limit))

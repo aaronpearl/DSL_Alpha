@@ -22,6 +22,7 @@ import pandas as pd
 import pytest
 from conftest import make_context
 
+from backtesting import engine
 from backtesting.engine import PortfolioConfig, target_weights
 from backtesting.risk import (
     capacity_cap,
@@ -33,6 +34,35 @@ from backtesting.risk import (
 from dsl.evaluate import normalize_sector_neutral
 
 TOLERANCE = 1e-9
+
+
+def reference(weights, sectors, gross_exposure=1.0, max_weight=None, passes=20):
+    """`project_constraints` one sector at a time in pandas: slow, and easy to check by eye."""
+    out = weights.fillna(0.0)
+    labels = [
+        label
+        for label in pd.unique(sectors.to_numpy().ravel())
+        if label is not None and not (isinstance(label, float) and pd.isna(label))
+    ]
+    masks = [sectors.eq(label) for label in labels]
+
+    for _ in range(passes):
+        if max_weight is not None:
+            out = out.clip(-max_weight, max_weight)
+
+        for mask in masks:
+            members = mask.sum(axis=1)
+            inside = out.where(mask)
+            mean = inside.sum(axis=1) / members.replace(0, np.nan)
+            out = out.mask(mask, inside.sub(mean, axis=0))
+        out = out.fillna(0.0)
+
+        gross = out.abs().sum(axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out = out.mul((gross_exposure / gross.replace(0.0, np.nan)), axis=0)
+        out = out.fillna(0.0)
+
+    return out.replace([np.inf, -np.inf], 0.0).fillna(0.0)
 
 
 @pytest.fixture(scope="module")
@@ -142,3 +172,116 @@ def test_missing_data_does_not_break_the_contract(book):
     net, worst = exposures(weights, ctx.sectors)
     assert net < TOLERANCE and worst < TOLERANCE
     assert np.isfinite(weights.to_numpy()).all(), "projection must not emit NaN or inf"
+
+
+# --- the same numbers as the reference ----------------------------------------
+
+
+def blank(frame, share, value, seed=1):
+    """`frame` with `value` in a random share of its cells."""
+    chosen = np.random.default_rng(seed).random(frame.shape) < share
+    return frame.mask(chosen, value)
+
+
+def days(frame, value):
+    frame = frame.copy()
+    frame.iloc[[0, 57, -1]] = value
+    return frame
+
+
+def moving(sectors):
+    """Every name changes its sector once, on its own date."""
+    out = sectors.astype(object).copy()
+    for i in range(out.shape[1]):
+        out.iloc[(7 * i) % len(out) :, i] = out.iloc[0, (i + 11) % out.shape[1]]
+    return out
+
+
+def both_infinite(weights):
+    return blank(blank(weights, 0.002, np.inf), 0.002, -np.inf, seed=2)
+
+
+CASES = {
+    "as in a backtest": lambda w, s: (w, s),
+    "missing weights": lambda w, s: (blank(w, 0.3, np.nan), s),
+    "missing sectors": lambda w, s: (w, blank(s, 0.3, np.nan)),
+    "sectors that are None": lambda w, s: (w, blank(s.astype(object), 0.3, None)),
+    "no sector at all": lambda w, s: (w, blank(s, 2.0, np.nan)),
+    "days without a sector": lambda w, s: (w, days(s, np.nan)),
+    "changing sectors": lambda w, s: (w, moving(s)),
+    "a sector of one": lambda w, s: (w, s.assign(**{s.columns[0]: "alone"})),
+    "zero days": lambda w, s: (days(w, 0.0), s),
+    "empty days": lambda w, s: (days(w, np.nan), s),
+    "nothing held": lambda w, s: (w * 0.0, s),
+    "infinite weights": lambda w, s: (both_infinite(w), s),
+    "one infinite weight": lambda w, s: (w.mask(w == w.max().max(), np.inf), s),
+    "columns in another order": lambda w, s: (w, s[s.columns[::-1]]),
+    "shuffled columns": lambda w, s: (w.sample(frac=1, axis=1, random_state=3), s),
+    "names without a sector column": lambda w, s: (w, s.iloc[:, 5:]),
+    "sector columns without a weight": lambda w, s: (w.iloc[:, 5:], s),
+    "dates in another order": lambda w, s: (w, s.iloc[::-1]),
+    "dates without a sector row": lambda w, s: (w, s.iloc[9:]),
+    "sector rows without a date": lambda w, s: (w.iloc[9:], s),
+    "everything at once": lambda w, s: (
+        days(both_infinite(blank(w, 0.2, np.nan)), 0.0),
+        blank(moving(s), 0.2, np.nan)[s.columns[::-1]].iloc[3:],
+    ),
+}
+
+
+@pytest.mark.parametrize(("cap", "gross"), [(0.02, 1.0), (0.005, 1.7), (None, 1.0)])
+@pytest.mark.parametrize("case", CASES)
+def test_it_gives_the_numbers_of_the_reference(book, case, cap, gross):
+    ctx, signal, _ = book
+    held = target_weights(signal, PortfolioConfig()).iloc[:120]
+    weights, sectors = CASES[case](held, ctx.sectors.iloc[:120])
+    before = weights.copy(), sectors.copy()
+    got = project_constraints(weights, sectors, gross, cap)
+    want = reference(weights, sectors, gross, cap)
+    pd.testing.assert_index_equal(got.index, want.index)
+    pd.testing.assert_index_equal(got.columns, want.columns)
+    assert (got.dtypes == want.dtypes).all()
+    np.testing.assert_allclose(got.to_numpy(), want.to_numpy(), rtol=0, atol=1e-12)
+    pd.testing.assert_frame_equal(weights, before[0])
+    pd.testing.assert_frame_equal(sectors, before[1])
+
+
+@pytest.mark.parametrize("passes", [0, 1, 2])
+def test_it_agrees_after_every_pass(book, passes):
+    ctx, signal, _ = book
+    weights = both_infinite(blank(target_weights(signal, PortfolioConfig()), 0.1, np.nan))
+    sectors = ctx.sectors.iloc[:, 5:]
+    got = project_constraints(weights, sectors, 1.0, 0.02, passes)
+    want = reference(weights, sectors, 1.0, 0.02, passes)
+    np.testing.assert_allclose(got.to_numpy(), want.to_numpy(), rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_a_backtest_projects_in_float64(book, monkeypatch, dtype):
+    """The match to 1e-12 is a promise about float64 (D17), so that is all a backtest may pass.
+
+    Both commands that trade a book scale by volatility first, and that is float64.
+    """
+    ctx, signal, close = book
+    real, passed = engine.project_constraints, []
+
+    def watched(weights, sectors, gross, cap):
+        got = real(weights, sectors, gross, cap)
+        want = reference(weights, sectors, gross, cap)
+        np.testing.assert_allclose(got.to_numpy(), want.to_numpy(), rtol=0, atol=1e-12)
+        passed.extend(set(weights.dtypes.astype(str)))
+        return got
+
+    monkeypatch.setattr(engine, "project_constraints", watched)
+    # Research loads every panel but the close as float32.
+    volume = ctx.panels["volume"].astype(dtype)
+    engine.run_backtest(signal.astype(dtype), close, volume, sectors=ctx.sectors)
+    assert set(passed) == {"float64"} and len(passed) == 3, "one after each step that moves weights"
+
+
+def test_a_cap_that_is_not_a_number_is_refused(book):
+    """Clipping to it would turn every weight into nothing, without a word."""
+    ctx, signal, _ = book
+    held = target_weights(signal, PortfolioConfig())
+    with pytest.raises(ValueError, match="max_weight is not a number"):
+        project_constraints(held, ctx.sectors, 1.0, float("nan"))

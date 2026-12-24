@@ -39,7 +39,7 @@ import pandas as pd
 
 from backtesting.metrics import rank_ic_within_sector
 from backtesting.returns import forward_returns
-from data.panels import START_FLOOR, load_membership
+from data.panels import START_FLOOR, known_membership
 from dsl import Context, evaluate_alpha, parse
 
 #: Sessions between a name's removal from the index and its last price. Inside this, the
@@ -111,23 +111,11 @@ class SurvivorshipReport:
         return "\n".join(lines)
 
 
-def membership_provenance(membership: pd.DataFrame | None = None) -> tuple[int, int, int]:
+def membership_provenance(membership: pd.DataFrame) -> tuple[int, int, int]:
     """`(intervals, floored starts, leavers)` from the reconstructed membership table."""
-    membership = load_membership() if membership is None else membership
     floored = int((membership["start_date"] == pd.Timestamp(START_FLOOR)).sum())
     leavers = int(membership["end_date"].notna().sum())
     return len(membership), floored, leavers
-
-
-def known_membership(membership: pd.DataFrame, last: pd.Timestamp) -> pd.DataFrame:
-    """The table as it stood on `last`: later joins absent, later removals not yet made.
-
-    The panel ends with the development period and the table does not. Without this, every
-    name removed afterwards has no session after its removal and reads as a delisting.
-    """
-    known = membership[membership["start_date"] <= last].copy()
-    known.loc[known["end_date"] > last, "end_date"] = pd.NaT
-    return known
 
 
 def leaver_last_bars(close: pd.DataFrame, membership: pd.DataFrame) -> pd.DataFrame:
@@ -241,9 +229,8 @@ def ic_bound(
     return pd.DataFrame(rows)
 
 
-def analyse(ctx: Context, membership: pd.DataFrame | None = None) -> SurvivorshipReport:
+def analyse(ctx: Context, membership: pd.DataFrame) -> SurvivorshipReport:
     """The whole report, as of the last session of `ctx`."""
-    membership = load_membership() if membership is None else membership
     membership = known_membership(membership, ctx.index[-1])
     n_intervals, n_floored, n_leavers = membership_provenance(membership)
 
@@ -268,11 +255,11 @@ def analyse(ctx: Context, membership: pd.DataFrame | None = None) -> Survivorshi
 
 
 def main() -> None:
-    from data.panels_io import latest_snapshot, load_context
+    from data.panels_io import latest_snapshot, load_context, load_known_membership
 
     path = latest_snapshot()
     print(f"snapshot {path.name}\n")
-    report = analyse(load_context(path))
+    report = analyse(load_context(path), load_known_membership(path))
     print(report.summary())
     print("\nby year:")
     print(report.by_year.to_string())
