@@ -1,0 +1,17 @@
+{
+  "task": "EV-16",
+  "tested": "Rehearsal of the gate command on b11e5ca. Not GATE-A",
+  "date": "2026-12-24",
+  "commit": "b11e5ca",
+  "data": "synthetic",
+  "dates_covered": "generated panels and fixtures in the synthetic test lanes",
+  "trials": "one rehearsal",
+  "numbers": {
+    "tests": "1,725 passed, 57 of them slow, 0 skipped",
+    "checklist": "all 15 lines pass",
+    "why it failed": "four cases whose own name holds '::' were looked for under a wrong name and counted as missing",
+    "reports": "data/state/gate-a/b11e5ca-20261224-002745/summary.json and batch logs"
+  },
+  "result": "fail",
+  "command": "bash scripts/check.sh gate-a"
+}

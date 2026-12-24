@@ -80,7 +80,7 @@ weights to `project_constraints`. Its old rounding of float32, up to 3.6e-9 away
 
 **D18. What cannot be compared fails.** (2026-12, owner) D16 needs 10 shared names on a search day,
 as admission does. Without them the formula weaker in training is not judged: a try that failed.
-All search days count now, and 1,000 formulas take an estimated 35 minutes.
+All search days count. 1,000 formulas: about 35 min, in place of the 153 in D16, estimated.
 
 ## Tried and rejected
 
@@ -88,7 +88,8 @@ At most three lines each: what was tried, what happened, what would reopen it. T
 number behind it, from simulated signals. JUDGEMENT has only a reason.
 
 **Shuffling each day for significance.** TESTED (EV-06). It called 24 to 40% of slow worthless
-signals real, where 5% is right; Newey-West with 20 lags gives 5.5 to 6%. Again if: one stays near 5%.
+signals real, where 5% is right; Newey-West with 20 lags gives 5.5 to 6%. Again if: a version
+stays near 5% on the same slow signals.
 
 **Shifting dates, for slow signals.** TESTED (D8). It found 23 to 66% of the real slow edges,
 where Newey-West with 20 lags found 94 to 96%. Again if: the signal is fast, as a second opinion.
@@ -98,8 +99,7 @@ of `williams_r`, a known effect. It let in 56% of real signals; the test that re
 Again if: only to describe the search space, never to accept.
 
 **Scoring a model on its own training rows.** TESTED (EV-04). Twenty noise alphas were accepted
-at a net Sharpe of +3.34. On forecasts made beforehand, 9 of 9 noise pools are refused. Again
-if: never. That score measures the fit.
+at a net Sharpe of +3.34. On forecasts made beforehand, 9 of 9 noise pools are refused. Again if: never.
 
 **PCA to combine signals.** JUDGEMENT. Never measured here, so there is no number. It keeps what
 varies most, not what predicts. Again if: it runs as a challenger that must beat the

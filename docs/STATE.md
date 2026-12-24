@@ -3,9 +3,9 @@
 Overwrite this file. Never append to it. Change it only when a decision, a blocker or the
 next step changes.
 
-**Phase** - 1. EV-01 to EV-18 are done and reviewed. The full check ran on `c9d5573`; only records
-changed after it. The last gate-a rehearsal is of `820a9c6`, before the last fixes to EV-10 and
-EV-12 to EV-16. The owner controls the merges and GATE-A.
+**Phase** - 1. EV-01 to EV-18 are done and reviewed. The full check passed on `c9d5573`. The
+gate-a rehearsal of `b11e5ca` failed on a fault in the gate command itself, repaired in
+`02c102a`; every test passed. The owner controls the merges and GATE-A.
 
 **What we know**
 - No strategy is validated. Every verdict recorded before the tag `pre-overhaul` is void in
