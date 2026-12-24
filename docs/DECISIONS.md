@@ -71,9 +71,9 @@ as it is for now. This has to be settled before RS-06. It never decides the fixe
 **D16. One discovery is one idea.** (2026-12, owner approved, for searched alphas only)
 `library validate` links formulas at absolute rank correlation ≥ 0.8 on search days, and groups the
 best in training with its direct matches. Indirect matches join only if the connected group has at
-least four formulas and one matches all others. Repeat. Judge each training leader; the others are
-neither tries nor finds, and an earlier find of the same idea is a miss. To settle before RS-06:
-noisy copies hide real ideas (6 of 20 found, 11 without), and 1,000 formulas take about 153 minutes.
+least four formulas and one matches all others. Repeat. Only each leader is judged; the others are
+neither tries nor finds. An earlier find by another formula, run or horizon is a miss. To settle
+before RS-06: noisy copies hide real ideas (6 of 20 found, 11 without); 1,000 formulas take 153 min.
 
 **D17. The 1e-12 rule of EV-18 covers float64.** (2026-12, owner) Every command passes float64
 weights to `project_constraints`. Its old rounding of float32, up to 3.6e-9 away, is not copied.

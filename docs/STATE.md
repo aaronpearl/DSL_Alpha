@@ -3,8 +3,9 @@
 Overwrite this file. Never append to it. Change it only when a decision, a blocker or the
 next step changes.
 
-**Phase** - 1. EV-01 to EV-18 are done and reviewed. The full check and tool rehearsal ran on
-clean commit `820a9c6`. The owner controls the merges and GATE-A decision. No strategy is validated.
+**Phase** - 1. EV-01 to EV-18 are done and reviewed. The full check ran on `7c4673d`; only records
+changed after it. The gate-a rehearsal was not run on this commit: the last one is of `820a9c6`,
+before the last fixes to EV-10 and EV-12 to EV-16. The owner controls the merges and GATE-A.
 
 **What we know**
 - No strategy is validated. Every verdict recorded before the tag `pre-overhaul` is void in
@@ -19,8 +20,9 @@ clean commit `820a9c6`. The owner controls the merges and GATE-A decision. No st
 - The reserved segment was looked at in the past. It can never support a final claim.
 
 **Next**
-1. The owner merges #38, #39, #40, #41, #42, #43, in that order, each with "Create a merge
-   commit". Delete the merged branch each time, so that GitHub points the next one at `main`.
+1. Codex reviews #43. Then the owner merges #38, #39, #40, #41, #42, #43, in that order, each
+   with "Create a merge commit". Delete the merged branch each time, so that GitHub points the
+   next one at `main`.
    #37 is contained in #38.
 2. The owner says "start GATE-A". It has not been run. That session runs
    `bash scripts/check.sh gate-a`, adds its own file to `results/` and runs `scripts/results.py`.
