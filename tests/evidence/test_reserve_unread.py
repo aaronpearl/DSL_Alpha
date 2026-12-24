@@ -239,6 +239,31 @@ def test_one_later_row_is_refused_before_anything_is_read(tmp_path, monkeypatch,
             data.panels_io.load_factors(snapshot)
 
 
+@pytest.mark.parametrize("name", ["open", "market"])
+def test_a_file_is_checked_by_the_name_it_is_opened_by(tmp_path, monkeypatch, name):
+    """Where capitals make no difference, `open.parquet` opens `open.PARQUET`, and a search for
+    *.parquet does not list it. A file system that tells them apart is made to do the same."""
+    snapshot = published(crossing(), tmp_path)
+    (snapshot / "manifest.json").unlink()
+    whole = pd.read_parquet(tmp_path / "full" / snapshot.name / f"{name}.parquet")
+    (snapshot / f"{name}.parquet").unlink()
+    whole.to_parquet(snapshot / f"{name}.PARQUET")
+    if not (snapshot / f"{name}.parquet").exists():
+        (snapshot / f"{name}.parquet").symlink_to(snapshot / f"{name}.PARQUET")
+        listed = Path.glob
+        monkeypatch.setattr(
+            Path, "glob", lambda self, what: (p for p in listed(self, what) if not p.is_symlink())
+        )
+
+    def read(*args, **kwargs):
+        raise AssertionError("a file with a closed row was read")
+
+    monkeypatch.setattr(data.panels_io, "_sha256", read)
+    monkeypatch.setattr(pq, "read_table", read)
+    with pytest.raises(SnapshotIntegrityError, match=f"{name}.parquet holds closed dates"):
+        load_context(snapshot)
+
+
 def test_a_full_release_cannot_be_named_as_the_snapshot(tmp_path, monkeypatch):
     from benchmarks import bakeoff, benchmark_pipeline
     from research import search_space

@@ -111,10 +111,13 @@ def verify_snapshot(snapshot: Path, *, require_manifest: bool = False) -> dict[s
 
     Legacy snapshots remain readable so existing research can be migrated, but callers
     deciding whether a snapshot is admissible evidence can require a manifest. A file with
-    closed dates is refused before it is hashed, because hashing reads all of it.
+    closed dates is refused before it is hashed, because hashing reads all of it. Each file is
+    asked by the name it is opened by: a disk that ignores capitals opens more than a search lists.
     """
-    for path in sorted(snapshot.glob("*.parquet")):
-        require_development(path)
+    for name in DEVELOPMENT_FILES:
+        path = snapshot / f"{name}.parquet"
+        if path.exists():
+            require_development(path)
     manifest = snapshot_manifest(snapshot)
     if manifest is None:
         if require_manifest:
