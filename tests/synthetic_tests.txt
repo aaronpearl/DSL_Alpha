@@ -391,6 +391,7 @@ tests/test_constraints.py::test_missing_data_does_not_break_the_contract
 tests/test_constraints.py::test_neutrality_holds_at_every_cap_including_binding_ones[0.01]
 tests/test_constraints.py::test_neutrality_holds_at_every_cap_including_binding_ones[0.02]
 tests/test_constraints.py::test_neutrality_holds_at_every_cap_including_binding_ones[0.05]
+tests/test_constraints.py::test_the_engine_sizes_by_risk_within_and_between_sectors
 tests/test_constraints.py::test_the_root_contract_starts_neutral
 tests/test_data.py::test_unknown_liquidity_fails_closed
 tests/test_data_crosscheck.py::test_a_constant_scale_factor_is_not_a_disagreement

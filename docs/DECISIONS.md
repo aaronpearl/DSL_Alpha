@@ -34,9 +34,9 @@ for fast signals only; it misses most real edges in slow ones.
 
 **D10. Search 76%, admission 12%, judgement 12% of the development period.** (2026-12, chosen at the
 owner's request) Judged on the days that picked them, the best 20 of 800 worthless alphas passed 5
-times in 6. At a weak planted edge 12/12 lets in 78% of the signals and accepts the model's book in
-83% of trials; 8/16 gives 49% and 92%, 16/8 gives 88% and 33%. The search keeps 76% because stored
-alphas were fitted there. Revisit once those are gone.
+times in 6, on later days never, so never again. At a weak planted edge 12/12 lets in 78% of the
+signals and accepts the model's book in 83% of trials; 8/16 gives 49% and 92%, 16/8 gives 88% and
+33%. The search keeps 76% because stored alphas were fitted there. Revisit once those are gone.
 
 **D11. Later days never steer a search.** (2026-12, approved with the plan for EV-08) Seeds, the
 formulas a search is steered away from, and the one that stands for its near-copies are chosen by
@@ -79,9 +79,9 @@ search days count. 1,000 formulas: about 35 min, estimated, fast enough. Likewis
 signal that cannot be read stops a strategy run, and one that is silent on a judged day rejects it.
 
 **D19. "Measured but not proven" is an edge of 0.005.** (2026-12, owner, fixed before any run) The
-slower book of EX-02 keeps enough of an edge of 0.01 to be accepted. At 0.005, on seeds 100 and 101,
-the strategy must be refused, with a net Sharpe above zero (the agent's reading of "measured"). It
-is run once. If either is accepted, work stops and no other edge is tried. 0.01 is only reported.
+slower book of EX-02 accepts 0.01, which is now only reported. At 0.005, on seeds 100 and 101, the
+multiple-testing check must refuse, at a net Sharpe above zero (the agent's reading of "measured").
+One run, no other edge. If accepted, work stops. After any other miss the owner decides.
 
 **D20. Five sessions without a price is a stop.** (2026-12, owner) The holding then earns the
 assumed last return and becomes cash. GATE-B lists every real case by name.

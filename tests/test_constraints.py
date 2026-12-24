@@ -38,6 +38,33 @@ def targets(ctx, signal, cap=0.02):
     return out
 
 
+def test_the_engine_sizes_by_risk_within_and_between_sectors():
+    """Names that move twice as much get half the weight, and so do whole sectors of them."""
+    days = pd.DatetimeIndex(list(pd.bdate_range("2020-01-01", periods=80)))
+    names = [f"{sector}{side}{i}" for sector in "XY" for side in "ls" for i in range(4)]
+    wild = np.array([(2.0 if n[2] in "01" else 1.0) * (2.0 if n[0] == "Y" else 1.0) for n in names])
+    steps = np.where(np.arange(80) % 2 == 0, 0.01, -0.01)[:, None] * wild
+    close = pd.DataFrame(100 * np.cumprod(1 + steps, axis=0), days, names)
+    signal = pd.DataFrame([[1.0 if n[1] == "l" else -1.0 for n in names]] * 80, days, names)
+    sectors = pd.DataFrame([[n[0] for n in names]] * 80, days, names)
+
+    def held(**settings):
+        config = PortfolioConfig(max_weight=1.0, enforce_capacity=False, **settings)
+        book = run_backtest(signal, close, close * 1e9, config=config, sectors=sectors)
+        return book.targets.iloc[60].abs()
+
+    plain = held(risk_scaling=False, sector_risk_parity=False)
+    np.testing.assert_allclose(plain, 1 / 16)
+    names_only = held(sector_risk_parity=False)
+    assert names_only["Xl0"] / names_only["Xl2"] == pytest.approx(0.5, rel=0.02)
+    sectors_only = held(risk_scaling=False)
+    assert sectors_only["Yl0"] / sectors_only["Xl0"] == pytest.approx(0.5, rel=0.02)
+    # The settings of the command do both.
+    both = held()
+    assert both["Xl0"] / both["Xl2"] == pytest.approx(0.5, rel=0.02)
+    assert both["Yl0"] / both["Xl0"] == pytest.approx(0.25, rel=0.02)
+
+
 def test_the_root_contract_starts_neutral(book):
     """If this fails nothing downstream is meaningful."""
     ctx, signal, _ = book
