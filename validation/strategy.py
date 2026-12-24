@@ -28,6 +28,7 @@ keeps 2.0 for pool admission; this is a different claim about a different object
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import combinations
@@ -217,6 +218,14 @@ def _purged_partition_rows(
     return np.flatnonzero(allowed)
 
 
+def _has_a_sharpe(book: pd.Series) -> bool:
+    """Returns can be finite and change, and still square to zero or to infinity."""
+    mean, deviation = float(book.mean()), float(book.std())
+    return bool(
+        np.isfinite([mean, deviation]).all() and deviation > 0 and np.isfinite(mean / deviation)
+    )
+
+
 def missing_comparisons(
     returns: pd.DataFrame, declared: Sequence[str], sessions: pd.DatetimeIndex
 ) -> list[str]:
@@ -227,9 +236,12 @@ def missing_comparisons(
     overfitting statistic without a trace.
     """
     problems = [f"{name} was not declared" for name in returns if name not in set(declared)]
-    for name in declared:
-        if name not in returns:
-            problems.append(f"{name} is missing")
+    there, wanted = Counter(returns.columns), Counter(declared)
+    problems += [f"{name} is declared {n} times" for name, n in wanted.items() if n > 1]
+    for name in wanted:
+        if there[name] != 1:
+            many = f"there {there[name]} times" if there[name] else "missing"
+            problems.append(f"{name} is {many}")
             continue
         book = returns[name].replace([np.inf, -np.inf], np.nan).dropna()
         inside = book.index.isin(sessions).sum()
@@ -238,6 +250,8 @@ def missing_comparisons(
             problems.append(f"{name} covers {inside} of {len(sessions)} judged sessions{others}")
         elif book.nunique() < 2:
             problems.append(f"{name} never changes")
+        elif not _has_a_sharpe(book):
+            problems.append(f"{name} has no finite Sharpe ratio")
     return problems
 
 

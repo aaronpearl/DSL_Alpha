@@ -179,6 +179,38 @@ def test_one_damaged_comparison_rejects_by_name(books, monkeypatch, damage, said
     assert verdict.rejected_by == "missing comparison" and said in verdict.notes
 
 
+OTHER = "rival 6"
+UP_AND_DOWN = np.where(np.arange(len(PAID)) % 2, 1.0, -1.0)
+
+
+@pytest.mark.parametrize(
+    ("damage", "declared", "said"),
+    [
+        # One column would answer for both declarations, and hide that a book is not there.
+        (
+            lambda b: b.drop(columns=RIVAL),
+            lambda names: [OTHER if name == RIVAL else name for name in names],
+            f"{OTHER} is declared 2 times",
+        ),
+        (
+            lambda b: pd.concat([b, b[[OTHER]]], axis=1),
+            lambda names: names,
+            f"{OTHER} is there 2 times",
+        ),
+        # Finite and changing, and still without a Sharpe ratio: the squares are too small or
+        # too large for a number.
+        (lambda b: b.assign(**{RIVAL: UP_AND_DOWN * 1e-200}), lambda names: names, RIVAL),
+        (lambda b: b.assign(**{RIVAL: UP_AND_DOWN * 1e200}), lambda names: names, RIVAL),
+        (lambda b: b.assign(**{RIVAL: 1.5e308 + UP_AND_DOWN * 1e300}), lambda names: names, RIVAL),
+    ],
+    ids=["declared twice", "there twice", "no deviation", "infinite deviation", "infinite mean"],
+)
+def test_a_comparison_without_a_sharpe_ratio_of_its_own_rejects(books, damage, declared, said):
+    verdict = _judge(damage(books), declared(list(books.columns)))
+    assert not verdict.accepted
+    assert verdict.rejected_by == "missing comparison" and said in verdict.notes
+
+
 def test_every_judged_day_has_to_be_there_even_if_all_miss_the_same_one(books):
     verdict = _judge(books.drop(PAID[100]), books.columns)
     assert verdict.rejected_by == "missing comparison"
@@ -286,6 +318,29 @@ def test_overfit_selection_is_rejected_even_when_the_sharpe_looks_good():
     # The 'chosen' stream is strong, and the field it was chosen from is pure noise.
     verdict = _assess(_strong(rng), _configs(rng, n=30), thresholds=Tier2Thresholds(max_pbo=-1.0))
     assert verdict.deflated_sharpe > 0.95, "nothing else may be the reason"
+    assert verdict.rejected_by == "probability of backtest overfitting"
+
+
+REALISTIC = Tier2Thresholds(max_pbo=0.3)
+
+
+def test_a_strong_book_among_noise_passes_a_realistic_overfitting_limit():
+    rng = np.random.default_rng(3)
+    rivals = _configs(rng, n=30)
+    verdict = _assess(_strong(rng, 0.0009), rivals, thresholds=REALISTIC)
+    assert verdict.pbo < 0.3 and verdict.accepted
+
+
+def test_a_field_whose_winners_do_not_last_fails_a_realistic_overfitting_limit():
+    """Each rival shines in half of the sixteen blocks and loses it in the other half, so the
+    best of them in training is among the worst afterwards. The book itself is strong."""
+    rng = np.random.default_rng(3)
+    good = np.array([rng.permutation([1.0, -1.0] * 8) for _ in range(30)])
+    block = np.arange(len(INDEX)) * 16 // len(INDEX)
+    rivals = _configs(rng, n=30) * 0.8 + 0.008 * good[:, block].T
+    verdict = _assess(_strong(rng, 0.0015), rivals, thresholds=REALISTIC)
+    assert verdict.deflated_sharpe > 0.95, "nothing else may be the reason"
+    assert verdict.pbo > 0.3
     assert verdict.rejected_by == "probability of backtest overfitting"
 
 
