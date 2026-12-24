@@ -34,7 +34,7 @@ bash scripts/check.sh full
 
 | Goal | Command |
 |---|---|
-| Refresh membership and sectors | `python -m data.universe` |
+| Rebuild membership and sectors, losing corrections made by hand | `python -m data.universe` |
 | Download prices | `python -m data.ingest` |
 | Build a full release | `python -m data.release` |
 | Cut the files research may read | `python -m data.publish` |

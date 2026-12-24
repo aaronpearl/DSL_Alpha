@@ -9,8 +9,9 @@ machine and the inputs. It says nothing about whether a result is believable.
 
 ## Refresh the data
 
-1. `python -m data.universe`, then read the diff of `data/reference/` before committing it.
-2. `python -m data.ingest`
+1. Not `python -m data.universe`: it rebuilds the membership table and loses the corrections made by
+   hand, such as today's AT&T. Change the table by hand and read the diff before committing it.
+2. `python -m data.ingest`. A name without prices is left out of a release without a word.
 3. `python -m data.release` builds a new snapshot. It never changes an old one.
 4. `python -m data.factors` downloads Ken French's daily factor files again.
 5. `python -m data.publish` cuts the new release and the factors at 2021-12-31. Research reads

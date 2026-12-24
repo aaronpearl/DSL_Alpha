@@ -44,8 +44,8 @@ can be valued and closed and long windows stay complete.
 
 ## Membership and sectors
 
-- Membership is rebuilt backwards from the Wikipedia change table: 501-512 names a day since
-  2004. 501 of 879 intervals start at the 2004 floor, not at a real join date.
+- Membership is rebuilt backwards from the Wikipedia change table: 501-511 names a day from
+  2004 to 2021. 502 of 880 intervals start at the 2004 floor, not at a real join date.
 - Sectors change over time. In September 2018 Communication Services was created; the 26
   moves are in `gics_2018_restructure.csv`.
 - 354 of 857 sector labels are `suggested_unverified`. SEC codes are suggestions only. A wrong

@@ -35,8 +35,8 @@ is accepted, 0.005 is measured and refused (D19), worthless signals are refused.
 **Blocked** - accepting Phase 2 until GATE-A passes. Everything in Phase 4 until gates A and B pass.
 
 **On the laptop with the real data** - before GATE-B: a backup, `python -m library migrate --check`,
-which only reads, then, with the owner present, a new release (`python -m data.release`) and
-`python -m data.publish`, which cuts the files research may open. After GATE-B: the real
+which only reads, then with the owner present `data.ingest`, `data.release` and `data.publish`. Not
+`data.universe`, which would undo the AT&T correction. After GATE-B: the real
 `python -m library migrate` and `python -m library validate`.
 
 **Waiting on the owner** - the merges, GATE-A, and the companies missing from the membership table
