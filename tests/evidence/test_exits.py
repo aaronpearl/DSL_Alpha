@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from backtesting import PortfolioConfig
+from backtesting import PortfolioConfig, run_backtest
 from backtesting.costs import CostModel
 from data.adjust import adjust_symbol, stale_mask
 from dsl import Context
@@ -19,6 +19,8 @@ NAMES = list("ABCDEF")
 #: The day of the event, and A, which it happens to.
 H = 50
 WIDE = 1e12
+#: Sessions without a price after which a stock counts as stopped.
+GONE = 5
 
 
 def world(price, eligible):
@@ -89,19 +91,36 @@ def test_the_daily_limit_on_trades_does_not_keep_a_name_that_left():
 
 @pytest.mark.parametrize("terminal", [0.0, -0.3])
 @pytest.mark.parametrize("last_move", [0.20, -0.60], ids=["takeover", "bankruptcy"])
-def test_a_stock_that_stops_trading_ends_at_the_value_that_was_assumed(last_move, terminal):
+@pytest.mark.parametrize("later", [None, 0.999, 3.0], ids=["silence", "odd-lot", "new-owner"])
+def test_a_stock_that_stops_trading_ends_at_the_value_that_was_assumed(last_move, terminal, later):
+    """Nobody knows on that day what trades later under its name, so that changes nothing."""
     price, eligible = always()
     price[H], price[H + 1 :] = 100 * (1 + last_move), np.nan
+    if later is not None:
+        price[H + 1 + GONE :] = price[H] * later
+        eligible[H + 1 :] = False
     book = trade(world(price, eligible), terminal)
     weights = book.weights["A"]
-    # The last real move, and then the day that has no price.
+    # The last real move, and then the last of the days without a price that are waited for.
     assert book.gross_returns.iloc[H - 2] == pytest.approx(last_move * weights.iloc[H - 2])
-    assert book.gross_returns.iloc[H - 1] == pytest.approx(
-        terminal * weights.iloc[H - 1], abs=1e-15
-    )
-    assert weights.iloc[H - 1] != 0 and (weights.iloc[H:] == 0).all()
+    stop = H + GONE - 2
+    assert (weights.iloc[H - 1 : stop + 1] > 0.01).all() and (weights.iloc[stop + 1 :] == 0).all()
+    assert book.gross_returns.iloc[H - 1 : stop].abs().max() < 1e-15
+    assert book.gross_returns.iloc[stop] == pytest.approx(terminal * weights.iloc[stop], abs=1e-15)
+    assert book.gross_returns.iloc[stop + 1 : -2].abs().max() < 1e-15
     (row,) = book.unresolved.to_dict("records")
+    after = row.pop("later")
+    assert np.isnan(after) if later is None else after == pytest.approx(later - 1)
     assert row == {"date": DAYS[H + 1], "name": "A", "weight": weights.iloc[H - 1], "ended": True}
+
+
+def test_a_known_and_an_assumed_last_return_do_not_add_up():
+    signal = pd.DataFrame([[1.0, 1, 1, -1, -1, -1]] * len(DAYS), DAYS, NAMES)
+    ctx = world(*always())
+    panels = ctx.panels["close"], ctx.panels["dollar_volume"]
+    known = {"delisting_returns": signal * 0, "delisting_provenance": "known"}
+    with pytest.raises(ValueError, match="a known last return and an assumed one"):
+        run_backtest(signal, *panels, **known, terminal_return=-0.3)
 
 
 def test_a_holding_that_is_halted_for_a_day_is_kept_and_pays_what_the_halt_cost():
@@ -118,17 +137,18 @@ def test_a_holding_that_is_halted_for_a_day_is_kept_and_pays_what_the_halt_cost(
     # On day H nobody could rank it, so it is sold at the first price there is.
     assert weights.iloc[H] == 0
     (row,) = book.unresolved.to_dict("records")
+    assert row.pop("later") == pytest.approx(-0.10)
     assert row == {"date": DAYS[H], "name": "A", "weight": weights.iloc[H - 2], "ended": False}
 
 
-def test_the_sale_after_a_long_halt_pays_for_its_size():
-    """Its dollars and its volatility are trailing averages, and the last ones known are used."""
+def test_the_sale_after_a_halt_pays_for_its_size():
+    """Twenty days are needed for the average of its dollars, and the last one known is used."""
     price, eligible = always()
-    price[H : H + 25] = np.nan
+    price[H : H + GONE - 1] = np.nan
     ctx = world(price, eligible)
     ctx.panels["dollar_volume"].loc[ctx.panels["close"]["A"].isna(), "A"] = np.nan
     book = trade(ctx)
-    sold = H + 24
+    sold = H + GONE - 2
     # The others are weighed again on day H, when A can no longer be ranked.
     assert book.turnover.iloc[H + 1 : sold].max() < 1e-3, "nothing can be sold before"
     trades = book.weights.iloc[sold] - book.weights.iloc[sold - 1] / (

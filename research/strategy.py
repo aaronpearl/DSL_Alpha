@@ -271,6 +271,9 @@ def main() -> None:
     for name, value in (net.mean() / net.std() * TRADING_DAYS**0.5).items():
         print(f"    {name:<22} {value:+.2f}")
     print("\n" + evidence["backtest"].report())
+    if len(evidence["backtest"].unresolved):
+        print("  holdings whose price went missing")
+        print(evidence["backtest"].unresolved.to_string(index=False))
     for ending, judged in evidence["endings"].items():
         print(f"\n  if a stock that stopped trading was worth {ending}: {judged.summary()}", end="")
     print(f"\nTier 2: {verdict.summary()}")

@@ -8,6 +8,7 @@ stored direction, and counted. Whether the verdict is right is in
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -258,7 +259,9 @@ def test_an_alpha_without_a_signal_on_judged_days_rejects(stubbed, monkeypatch, 
     )
 
 
-def test_a_stock_that_stopped_trading_is_judged_at_both_values(stubbed, long_history, capsys):
+def test_a_stock_that_stopped_trading_is_judged_at_both_values(
+    stubbed, long_history, capsys, monkeypatch
+):
     """Held or not, the same name disappears in the middle of the judged days."""
     judged = split_context(long_history, purge=5)[2].score_index
     name, last = long_history.columns[0], judged[len(judged) // 2]
@@ -277,7 +280,18 @@ def test_a_stock_that_stopped_trading_is_judged_at_both_values(stubbed, long_his
     assert verdict.deflated_sharpe == min(v.deflated_sharpe for v in evidence["endings"].values())
     book = evidence["backtest"]
     assert book.unresolved["name"].tolist() == [name] and book.unresolved["ended"].all()
-    assert "1 never traded again" in book.report()
+    assert "1 had stopped" in book.report()
+
+    monkeypatch.setattr(strategy, "assess", lambda *args, **kwargs: (verdict, evidence))
+    monkeypatch.setattr(strategy, "connect", FakeConn)
+    monkeypatch.setattr(strategy, "require_current_schema", lambda conn: None)
+    monkeypatch.setattr("data.panels_io.latest_snapshot", lambda: Path("made-up"))
+    monkeypatch.setattr("data.panels_io.load_context", lambda path: ctx)
+    monkeypatch.setattr("sys.argv", ["strategy"])
+    strategy.main()
+    said = capsys.readouterr().out
+    assert "was worth its last price" in said and "was worth a 30% loss" in said
+    assert f"{book.unresolved['date'].iloc[0]:%Y-%m-%d}" in said and f" {name} " in said
 
 
 @pytest.mark.parametrize("answers", [(True, False), (False, True), (True, True), (False, False)])
