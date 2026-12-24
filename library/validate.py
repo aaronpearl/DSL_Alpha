@@ -173,17 +173,20 @@ def one_find_per_idea(
         for trial in elsewhere
     ]
     answered: dict[str, str] = {}
-    placed, unplaced = place_finds(rows, ideas, searched)
-    for i, found in placed:
+    for i, found in place_finds(rows, ideas, searched):
         for find in found if i in counted else found[1:]:
             find.trial["p"] = 1.0
         counted.add(i)
         if i < n_judged:
             leader = str(ideas[i].row.alpha_hash)
             answered |= {str(find.alpha_hash): leader for find in found}
-    for idea in unplaced:
+    # Finds that are one idea among themselves stay one, with and without those answered now:
+    # neither an answer nor a stored formula that nobody judged may split a find in two.
+    unanswered = [find for find in rows if str(find.alpha_hash) not in answered]
+    for group in [*admission_ideas(rows, searched), *admission_ideas(unanswered, searched)]:
+        low = [f for f in [group.row, *group.copies] if f.trial["p"] <= FALSE_DISCOVERY_RATE]
         # Of an unreadable formula nobody can say any more which idea it was.
-        for find in [idea.row, *idea.copies] if idea.signal is None else idea.copies:
+        for find in low if group.signal is None else low[1:]:
             find.trial["p"] = 1.0
     return answered
 

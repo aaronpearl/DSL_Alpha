@@ -106,35 +106,31 @@ def _matches(formulas: list[Idea]) -> list[set[int]]:
     return matches
 
 
-def _grouped(formulas: list[Idea], matches: list[set[int]], remaining: set[int]) -> Iterator[Idea]:
-    """The ideas among the `remaining` formulas, each led by the first of them."""
-    for i in sorted(remaining):
-        if i in remaining:
-            family = _family(i, remaining, matches)
-            formulas[i].copies.extend(formulas[j].row for j in sorted(family - {i}))
-            remaining.difference_update(family)
-            yield formulas[i]
-
-
 def admission_ideas(rows: Iterable[Any], searched: Context) -> Iterator[Idea]:
     """Group before limiting: even the weakest formula can match every member of a family."""
     formulas = [idea for idea, _ in _signals(rows, searched)]
-    yield from _grouped(formulas, _matches(formulas), set(range(len(formulas))))
+    matches = _matches(formulas)
+    remaining = set(range(len(formulas)))
+    for i, leader in enumerate(formulas):
+        if i in remaining:
+            family = _family(i, remaining, matches)
+            leader.copies.extend(formulas[j].row for j in sorted(family - {i}))
+            remaining.difference_update(family)
+            yield leader
 
 
 def place_finds(
     rows: Iterable[Any], ideas: list[Idea], searched: Context
-) -> tuple[list[tuple[int, list[Any]]], list[Idea]]:
-    """Which of `ideas` earlier finds state, and the ideas among the finds that state none.
+) -> Iterator[tuple[int, list[Any]]]:
+    """Which of `ideas` earlier finds state: the position of each such idea, and its finds.
 
     The finds are formulas that `ideas` does not contain, and cannot regroup it. A find belongs to
     an idea if D16 puts it with the leader, beside that idea's formulas and either alone or with
-    the other finds: one find can link another to the idea, and cannot cut it off.
+    the other finds.
     """
     finds = [find for find, _ in _signals(rows, searched)]
     between = _matches(finds)
     left = set(range(len(finds)))
-    placed = []
     for i, idea in enumerate(ideas):
         if idea.signal is None or not left:
             continue
@@ -156,6 +152,5 @@ def place_finds(
             j for j in left if n + j in together or n + j in _family(0, mine | {n + j}, matches)
         }
         if joined:
-            placed.append((i, [finds[j].row for j in sorted(joined)]))
+            yield i, [finds[j].row for j in sorted(joined)]
             left -= joined
-    return placed, list(_grouped(finds, between, left))

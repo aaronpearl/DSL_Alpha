@@ -195,8 +195,8 @@ def noisy(name):
 def two_histories(conn, monkeypatch):
     """`find(formula, score)` lets it in on a shorter history, and today may not offer it.
 
-    `judge(formulas)` is today's run with a limit of one idea. U alone has a p-value of 0.06,
-    which passes only if enough earlier finds loosen the bar.
+    `judge(formulas)` is today's run with a limit of one idea. UNRELATED has a p-value of
+    0.08, which passes only if one idea too many counts as a find.
     """
     today, factors = world(seed=73708, real=2)
 
@@ -213,7 +213,7 @@ def two_histories(conn, monkeypatch):
     def measure(expr, *args, **kwargs):
         verdict = certain(expr, *args, **kwargs)
         if canonical(expr) == UNRELATED:
-            verdict.significance = Significance(tstat=1.9, p_value=0.06)
+            verdict.significance = Significance(tstat=1.75, p_value=0.08)
         return verdict
 
     monkeypatch.setattr("validation.pipeline.measure", measure)
@@ -243,7 +243,7 @@ def test_earlier_finds_of_one_idea_stay_together_when_one_of_them_states_another
     find(f"cs_rank({FIELDS[0]})", 0.9)
     report = judge([(UNRELATED, 0.9), (noisy(FIELDS[3]), 0.4)])
     assert report.expression.tolist() == [UNRELATED]
-    assert tries(conn) == [1e-6, 0.06, 1.0, 1.0]
+    assert tries(conn) == [1e-6, 0.08, 1.0, 1.0]
     assert report.accepted.tolist() == [False]
 
 
@@ -257,7 +257,17 @@ def test_an_earlier_find_is_compared_with_every_wording_of_an_idea(conn, two_his
     assert report.formulas.tolist() == [4]
     if not judged:
         assert judge([(UNRELATED, 0.95)]).expression.tolist() == [UNRELATED]
-    assert tries(conn) == ([1e-6, 1.0] if judged else [1e-6, 0.06, 1.0])
+    assert tries(conn) == ([1e-6, 1.0] if judged else [1e-6, 0.08, 1.0])
+
+
+def test_a_formula_nobody_judged_does_not_split_an_earlier_find(conn, two_histories):
+    """The stored blend would take the original for its own idea, and leave the other blend."""
+    find, judge = two_histories
+    find(noisy(FIELDS[1]), 0.3)
+    find(f"cs_rank({FIELDS[0]})", 0.9)
+    report = judge([(UNRELATED, 0.9), (noisy(FIELDS[3]), 0.4)])
+    assert tries(conn) == [1e-6, 0.08, 1.0]
+    assert report.expression.tolist() == [UNRELATED] and report.accepted.tolist() == [False]
 
 
 def test_an_earlier_find_of_another_idea_is_not_withdrawn(conn, two_histories):
