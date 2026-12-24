@@ -51,9 +51,13 @@ def total_return_index(raw: pd.DataFrame) -> pd.Series:
 
 
 def adjust_symbol(raw: pd.DataFrame) -> pd.DataFrame:
-    """Return point-in-time adjusted OHLCV for one symbol."""
+    """Return point-in-time adjusted OHLCV for one symbol, and the dollars really traded.
+
+    Adjusted close times adjusted volume is not those dollars: every dividend since the first
+    session is still in the adjusted price.
+    """
     if raw.empty:
-        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+        return pd.DataFrame(columns=["open", "high", "low", "close", "volume", "dollar_volume"])
 
     close = pd.to_numeric(raw["close"], errors="coerce")
     tri = total_return_index(raw)
@@ -67,7 +71,9 @@ def adjust_symbol(raw: pd.DataFrame) -> pd.DataFrame:
     for field in ("open", "high", "low"):
         out[field] = pd.to_numeric(raw[field], errors="coerce") * factor
     out["close"] = tri
-    out["volume"] = pd.to_numeric(raw["volume"], errors="coerce") / cumulative_split
+    volume = pd.to_numeric(raw["volume"], errors="coerce")
+    out["volume"] = volume / cumulative_split
+    out["dollar_volume"] = close * volume
     return out
 
 

@@ -54,8 +54,9 @@ def breadth(close: pd.DataFrame) -> pd.Series:
     return (up / total.replace(0, np.nan)).rename("breadth")
 
 
-def market_context(close: pd.DataFrame) -> dict[str, pd.Series]:
-    """Every market series, from the close panel alone."""
+def market_context(close: pd.DataFrame, eligible: pd.DataFrame) -> dict[str, pd.Series]:
+    """Every market series, from the names that were eligible on both days of a return."""
+    close = close.where(eligible)
     return {
         "dispersion": cross_sectional_dispersion(close),
         "market_return": market_return(close),

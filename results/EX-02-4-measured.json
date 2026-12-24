@@ -1,0 +1,15 @@
+{
+  "task": "EX-02",
+  "tested": "Draft. Measured but not proven: an edge of 0.005, fixed before its one run (D19)",
+  "date": "2026-12-24",
+  "commit": "5f7459a",
+  "data": "synthetic",
+  "dates_covered": "4500 synthetic sessions",
+  "trials": "seeds 100 and 101, one run",
+  "numbers": {
+    "edge 0.005": "refused on both, net Sharpe +1.10 and +0.65, deflated Sharpe 0.361 and 0.114",
+    "edge 0.01, only reported": "accepted on both, +3.96 and +4.26, deflated Sharpe 0.987 and 0.986"
+  },
+  "result": "pass",
+  "command": "python -m pytest -q -s -m slow tests/evidence/test_final_strategy.py"
+}

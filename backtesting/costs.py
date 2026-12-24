@@ -47,9 +47,9 @@ class CostModel:
     #: Trailing window for the average daily dollar volume estimate.
     adv_window: int = 20
 
-    def dollar_volume(self, close: pd.DataFrame, volume: pd.DataFrame) -> pd.DataFrame:
+    def average_dollars(self, dollar_volume: pd.DataFrame) -> pd.DataFrame:
         """Trailing average daily dollar volume, using only past sessions."""
-        return (close * volume).rolling(self.adv_window, min_periods=self.adv_window).mean()
+        return dollar_volume.rolling(self.adv_window, min_periods=self.adv_window).mean()
 
     def impact_multiplier(self, volatility: pd.DataFrame | None) -> pd.DataFrame | float:
         """Scale the impact coefficient by each name's volatility."""

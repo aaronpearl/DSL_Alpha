@@ -22,7 +22,8 @@ T, N, SECTORS = 4500, 120, 8
 DATES = pd.DatetimeIndex(list(pd.bdate_range("2004-01-01", periods=T)))
 NAMES = [f"A{i:03d}" for i in range(N)]
 #: Twenty panel features to hold twenty unrelated signals.
-FIELDS = [n for n, kind in FEATURES.items() if kind is Type.PANEL and n not in ("close", "volume")]
+STORED = ("close", "volume", "dollar_volume")
+FIELDS = [n for n, kind in FEATURES.items() if kind is Type.PANEL and n not in STORED]
 FIELDS = FIELDS[:20]
 MODELS = ("trees", "ridge")
 
@@ -65,6 +66,7 @@ def market(close, panels):
         panels={
             "close": close,
             "volume": pd.DataFrame(1e8, index=DATES, columns=NAMES),
+            "dollar_volume": 1e8 * close,
             **panels,
         },
         market={"vix": pd.Series(20.0, index=DATES)},
@@ -169,12 +171,16 @@ def test_a_planted_edge_is_accepted(monkeypatch, seed, model):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("seed", [100, 101])
-def test_half_that_edge_is_measured_but_not_proven(monkeypatch, seed):
-    """Near the limit: these two seeds are refused, and ten of twelve others were accepted.
-
-    The edge also widens the measured spread, which raises the hurdle it has to clear.
-    """
+def test_half_that_edge_is_measured_and_its_verdict_only_reported(monkeypatch, seed):
+    """Near the limit, where a cheaper book already turns a refusal into an acceptance (D19)."""
     verdict, _ = assess(monkeypatch, *pool(seed, edge=0.01))
     assert verdict.net_sharpe > 3.0
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", [100, 101])
+def test_a_quarter_of_that_edge_is_measured_but_not_proven(monkeypatch, seed):
+    """The owner fixed this edge and these seeds before any run (D19). No other edge is tried."""
+    verdict, _ = assess(monkeypatch, *pool(seed, edge=0.005))
+    assert verdict.net_sharpe > 0.0
     assert verdict.rejected_by == "fails multiple-testing correction"
-    assert 0.8 < verdict.deflated_sharpe < 0.95

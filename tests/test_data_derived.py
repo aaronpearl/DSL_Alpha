@@ -24,6 +24,7 @@ def _panels(n=200, seed=0, **override):
         "low": close * (1 - spread),
         "volume": pd.DataFrame(rng.lognormal(13, 0.4, close.shape), index=idx, columns=cols),
     }
+    panels["dollar_volume"] = close * panels["volume"]
     panels.update(override)
     return panels
 
@@ -98,6 +99,7 @@ def test_rogers_satchell_is_drift_independent():
             "high": frame(110.0),
             "close": frame(110.0),
             "volume": frame(1e6),
+            "dollar_volume": frame(1.1e8),
         }
     )
     assert out["rs_var"].abs().max().max() < 1e-12
@@ -118,6 +120,7 @@ def test_yang_zhang_sees_an_overnight_gap_that_the_range_estimators_miss():
             "high": close,
             "low": close,
             "volume": close * 1e4,
+            "dollar_volume": close * close * 1e4,
         }
     )
     gap_day = out["yz_var"].iloc[1, 0]
@@ -163,7 +166,7 @@ def test_a_derived_feature_never_moves_when_the_future_changes(feature):
 def test_no_derived_feature_carries_an_infinity(feature):
     """A zero price or a zero-volume day must give NaN, not an infinity that propagates."""
     p = _panels()
-    p["volume"].iloc[10] = 0.0
+    p["volume"].iloc[10] = p["dollar_volume"].iloc[10] = 0.0
     p["close"].iloc[20] = 0.0
     values = derive(p)[feature].to_numpy()
     assert not np.isinf(values).any()

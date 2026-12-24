@@ -27,14 +27,18 @@ from .metrics import TRADING_DAYS, max_drawdown, sharpe
 from .returns import EXECUTION_GAP
 from .risk import (
     BETA_ALARM,
+    balanced,
     book_beta,
-    capacity_cap,
     concentration,
+    feasible_weights,
     inverse_vol_scale,
-    project_constraints,
     sector_risk_parity,
     trailing_volatility,
 )
+
+#: Sessions in a row without a price after which a stock counts as stopped. `data.adjust` uses the
+#: same number for a price that only repeats itself.
+STOPPED_AFTER = 5
 
 
 def _cagr(returns: pd.Series) -> float:
@@ -59,6 +63,9 @@ class PortfolioConfig:
     max_weight: float = 0.02
     #: Cap on one-way turnover per day, as a fraction of capital. None disables it.
     max_turnover: float | None = 0.20
+    #: Share of the way to the target that is traded in a day. `research strategy` sets one over
+    #: the horizon: a five-day forecast does not need a new book every day. Not a setting to tune.
+    trade_fraction: float = 1.0
     capital: float = 100_000_000.0
     #: Divide the signal by each name's trailing volatility before sizing, so a unit of
     #: signal means a unit of risk rather than a unit of conviction.
@@ -70,14 +77,24 @@ class PortfolioConfig:
     enforce_capacity: bool = True
     max_participation: float = 0.05
 
+    def __post_init__(self) -> None:
+        if np.isnan(self.max_weight):
+            raise ValueError("max_weight is not a number")
+
 
 @dataclass
 class BacktestResult:
     returns: pd.Series = field(default_factory=pd.Series)
     gross_returns: pd.Series = field(default_factory=pd.Series)
     costs: pd.Series = field(default_factory=pd.Series)
+    #: The same costs as `spread`, `impact` and `borrow`.
+    costs_by_type: pd.DataFrame = field(default_factory=pd.DataFrame)
     turnover: pd.Series = field(default_factory=pd.Series)
+    #: What was held after the day's trades. `targets` is what the signal asked for inside the
+    #: limits, and `end_weights` is what the holdings had become when the return was in.
     weights: pd.DataFrame = field(default_factory=pd.DataFrame)
+    targets: pd.DataFrame = field(default_factory=pd.DataFrame)
+    end_weights: pd.DataFrame = field(default_factory=pd.DataFrame)
     capacity: pd.Series = field(default_factory=pd.Series)
     #: Realised beta against the equal-weighted universe. Sector-neutral is not
     #: beta-neutral and nothing in the engine constrains it, so it is at least reported.
@@ -88,6 +105,14 @@ class BacktestResult:
     concentration: dict[str, float] = field(default_factory=dict)
     delisting_adjustment: pd.Series = field(default_factory=pd.Series)
     delisting_provenance: str = "not modelled"
+    #: Every holding whose price went missing: the first day without one, the name, its weight,
+    #: whether the stock counted as stopped (`ended`), and how far from the last price the next
+    #: one was, if there was one. For a stock that had stopped, that move is not in the returns.
+    unresolved: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=["date", "name", "weight", "ended", "later"])
+    )
+    #: What a stock earned on the day it had stopped trading. An assumption, not a price.
+    terminal_return: float = 0.0
     #: How the universe was established, supplied by whoever assembled the panels.
     #:
     #: Deliberately a plain string with a blunt default rather than an import from
@@ -97,10 +122,11 @@ class BacktestResult:
     #: threads it through. `report()` always prints the line, so an unthreaded caller
     #: shows "unspecified" rather than silently showing nothing.
     universe_provenance: str = "unspecified"
-    #: Net asset value in units of starting capital, one point per scored day. Exists so
-    #: the accounting identity — ending NAV equals starting NAV compounded by the net
-    #: returns — is checkable rather than assumed.
-    nav: pd.Series = field(default_factory=pd.Series)
+
+    @property
+    def nav(self) -> pd.Series:
+        """Value in units of starting capital after each reported day, and of no other day."""
+        return (1.0 + self.returns.dropna()).cumprod().rename("nav")
 
     def summary(self) -> dict[str, float]:
         """Headline numbers, with the arithmetic and geometric returns kept apart.
@@ -112,6 +138,9 @@ class BacktestResult:
         the geometric one is spelled `cagr` so it cannot be mistaken for the other.
         """
         net, gross = self.returns.dropna(), self.gross_returns.dropna()
+        # The same trades. What a higher cost would do to later weights is far smaller.
+        dear = (self.gross_returns - 2.0 * self.costs).dropna()
+        by_type = self.costs_by_type.mean() * TRADING_DAYS
         return {
             "net_sharpe": sharpe(net),
             "gross_sharpe": sharpe(gross),
@@ -120,6 +149,9 @@ class BacktestResult:
             "net_arithmetic_annual_return": float(net.mean() * TRADING_DAYS),
             "gross_arithmetic_annual_return": float(gross.mean() * TRADING_DAYS),
             "annual_cost_drag": float(self.costs.dropna().mean() * TRADING_DAYS),
+            **{f"annual_{kind}": float(cost) for kind, cost in by_type.items()},
+            "net_sharpe_at_twice_the_costs": sharpe(dear),
+            "net_cagr_at_twice_the_costs": _cagr(dear),
             "max_drawdown": max_drawdown(net),
             "daily_turnover": float(self.turnover.dropna().mean()),
             "n_days": float(len(net)),
@@ -133,6 +165,8 @@ class BacktestResult:
             )
             if len(self.delisting_adjustment.dropna())
             else 0.0,
+            "unresolved_exits": float(len(self.unresolved)),
+            "unresolved_weight": float(self.unresolved["weight"].abs().sum()),
             **self.concentration,
         }
 
@@ -143,12 +177,20 @@ class BacktestResult:
         return (
             f"  net Sharpe {s['net_sharpe']:+.2f}   gross {s['gross_sharpe']:+.2f}"
             f"   (cost drag {s['annual_cost_drag']:.2%}/yr)\n"
+            f"  costs:      spread {s.get('annual_spread', float('nan')):.2%}"
+            f"   impact {s.get('annual_impact', float('nan')):.2%}"
+            f"   borrow {s.get('annual_borrow', float('nan')):.2%}\n"
+            f"  at twice the costs: net Sharpe {s['net_sharpe_at_twice_the_costs']:+.2f}"
+            f"   net CAGR {s['net_cagr_at_twice_the_costs']:+.2%}/yr\n"
             f"  net CAGR {s['net_cagr']:+.2%}/yr   maxDD {s['max_drawdown']:.1%}"
             f"   turnover {s['daily_turnover']:.1%}/day\n"
             f"  capacity ~${s['median_capacity'] / 1e6:,.0f}m   over {s['n_days']:.0f} days\n"
             f"  beta {s['beta']:+.2f}{alarm}"
             f"   effective names {s.get('effective_names', float('nan')):.0f}"
             f"   turnover cap bound {s['turnover_cap_binding']:.0%} of days\n"
+            f"  no price:   {s['unresolved_exits']:.0f} holdings, {s['unresolved_weight']:.1%} of "
+            f"capital in all; {int(self.unresolved['ended'].sum())} had stopped and ended "
+            f"at {self.terminal_return:+.0%}\n"
             f"  delistings: {self.delisting_provenance}\n"
             f"  universe:   {self.universe_provenance}"
         )
@@ -188,22 +230,49 @@ def target_weights(
     return weights.clip(-cap, cap)
 
 
-def _apply_turnover_cap(
-    current: np.ndarray, target: np.ndarray, cap: float | None
-) -> tuple[np.ndarray, float]:
-    """Move partway toward the target when the full trade would breach the cap."""
-    desired = target - current
-    one_way = np.abs(desired).sum() / 2.0
-    if cap is None or one_way <= cap or one_way == 0:
-        return target, one_way
+def _rebalance(
+    held: np.ndarray,
+    target: np.ndarray,
+    limit: np.ndarray,
+    room: np.ndarray,
+    sector: np.ndarray,
+    n_sectors: int,
+    cap: float | None,
+    fraction: float,
+) -> tuple[np.ndarray, bool]:
+    """The weights after today's trades, and whether the turnover cap held them back.
+
+    No name trades more than `room`. Within that, a holding above its `limit` comes down and every
+    sector is brought back to zero, whatever the cap says. From there it goes `fraction` of the way
+    to the target, or as far as the cap allows. Both ends obey the limits and net to zero, so every
+    point between them does.
+    """
+    low, high = np.maximum(held - room, -limit), np.minimum(held + room, limit)
+    # A holding too large to come down to its limit in one day comes down as far as it can.
+    stuck = low > high
+    low, high = np.where(stuck & (held < 0), high, low), np.where(stuck & (held > 0), low, high)
+    least = balanced(held, low, high, sector, n_sectors)
+    wanted = balanced(target, low, high, sector, n_sectors)
+    # A holding that cannot be sold needs its other side, also when the target has none.
+    net = np.bincount(sector, wanted, n_sectors)[sector]
+    keep = (np.abs(net) > 1e-15) & (least * net < 0)
+    wanted = balanced(np.where(keep, least, wanted), low, high, sector, n_sectors)
+    # And when only the target has another side, that much of the way is not a choice.
+    alone, matched = (np.abs(np.bincount(sector, w, n_sectors)) for w in (least, wanted))
+    least = np.where((alone > matched + 1e-15)[sector], wanted, least)
+
+    forced, chosen = (float(np.abs(trade).sum()) / 2.0 for trade in (least - held, wanted - least))
     # Scale the whole trade rather than dropping names, which would distort the book.
-    return current + desired * (cap / one_way), cap
+    bound = cap is not None and forced + fraction * chosen > cap
+    if cap is not None and bound:
+        fraction = max(cap - forced, 0.0) / chosen if chosen else 0.0
+    return least + (wanted - least) * fraction, bound
 
 
 def run_backtest(
     signal: pd.DataFrame,
     close: pd.DataFrame,
-    volume: pd.DataFrame,
+    dollar_volume: pd.DataFrame,
     config: PortfolioConfig | None = None,
     costs: CostModel | None = None,
     gap: int = EXECUTION_GAP,
@@ -211,6 +280,7 @@ def run_backtest(
     variance: pd.DataFrame | None = None,
     delisting_returns: pd.DataFrame | None = None,
     delisting_provenance: str | None = None,
+    terminal_return: float = 0.0,
     universe_provenance: str = "unspecified",
 ) -> BacktestResult:
     """Simulate trading a forecast, with costs.
@@ -220,6 +290,17 @@ def run_backtest(
 
     The prices may start before the signal does. Those sessions feed the trailing
     windows; the book starts empty on the first signal date and is judged from there.
+    `close` is adjusted and gives the returns. `dollar_volume` is raw and limits the trades.
+
+    Position cap, liquidity and sector neutrality hold together after every day's trades, and no
+    trade is larger than the name's volume can carry. When they cannot all be met the book is
+    smaller.
+
+    A name that may no longer be ranked is sold at the next close, whatever the turnover cap says,
+    and over several days when it is too large for its volume. Without a price it
+    cannot be traded: it is kept at its last price, and the first price that comes back pays
+    for the whole gap. After `STOPPED_AFTER` sessions the stock counts as stopped: the holding
+    earns `terminal_return` on that day and is cash from then on, whatever trades later.
     """
     config = config or PortfolioConfig()
     costs = costs or CostModel()
@@ -232,24 +313,29 @@ def run_backtest(
         sectors = sectors.loc[dates]
     sized = inverse_vol_scale(signal, volatility) if config.risk_scaling else signal
 
-    # One constraint projection after every transformation. Each of these scales names
-    # differently and none of them puts the neutrality contract back on its own —
-    # measured, the chain drifted to 5.6% net-of-gross with `target_weights` alone
-    # accounting for 3.1pp of it.
-    def _project(weights: pd.DataFrame) -> pd.DataFrame:
-        if sectors is None:
-            return weights
-        return project_constraints(weights, sectors, config.gross_exposure, config.max_weight)
-
-    targets = _project(target_weights(sized, config))
+    # These steps shape the target. What may be held is decided after them, by `feasible_weights`
+    # and on each day by `_rebalance`.
+    targets = target_weights(sized, config)
     if config.sector_risk_parity and sectors is not None:
-        targets = _project(sector_risk_parity(targets, sectors, volatility))
+        targets = sector_risk_parity(targets, sectors, volatility)
     # Earned from t+gap to t+gap+1.
-    daily_return = close.pct_change().shift(-(gap + 1)).loc[dates]
-    market = daily_return.mean(axis=1)
+    seen = close.pct_change().shift(-(gap + 1)).loc[dates]
+    eligible = seen if sectors is None else seen.where(sectors.notna())
+    market = eligible.mean(axis=1)
+    # A holding without a price is worth its last one, so a gap pays when it closes.
+    priced = close.notna()
+    daily_return = close.ffill().pct_change().shift(-(gap + 1)).loc[dates]
+    can_trade = priced.shift(-gap, fill_value=True).loc[dates].to_numpy()
+    paid = priced.shift(-(gap + 1), fill_value=True).loc[dates].to_numpy()
+    so_far = (~priced).cumsum()
+    lasts = (so_far - so_far.where(priced).ffill().fillna(0.0)).eq(STOPPED_AFTER)
+    stopped = lasts.shift(-(gap + 1), fill_value=False).loc[dates].to_numpy()
+    daily_return = daily_return.mask(stopped, terminal_return)
     if delisting_returns is not None:
         if not delisting_provenance:
             raise ValueError("delisting_returns require a non-empty provenance description")
+        if terminal_return:
+            raise ValueError("a known last return and an assumed one would both be paid")
         if not delisting_returns.index.equals(signal.index) or not delisting_returns.columns.equals(
             signal.columns
         ):
@@ -258,9 +344,26 @@ def run_backtest(
         daily_return = daily_return.add(delisting, fill_value=0.0)
     else:
         delisting = pd.DataFrame(0.0, index=signal.index, columns=signal.columns)
-    adv = costs.dollar_volume(close, volume).loc[dates]
+    adv = costs.average_dollars(dollar_volume).loc[dates]
+
+    # What a name may hold, and what it may trade in a day. No sector or no known volume: nothing.
+    everyone = pd.DataFrame("all", index=signal.index, columns=signal.columns)
+    today = everyone if sectors is None else sectors.reindex_like(signal)
+    capital_share = config.max_participation / config.capital
     if config.enforce_capacity:
-        targets = _project(capacity_cap(targets, adv, config.capital, config.max_participation))
+        limit = (adv * capital_share).clip(upper=config.max_weight).fillna(0.0)
+        room = (adv.ffill() * capital_share).fillna(0.0).to_numpy()
+    else:
+        limit = pd.DataFrame(config.max_weight, index=signal.index, columns=signal.columns)
+        room = np.full(signal.shape, np.inf)
+    limit = limit.where(today.notna(), 0.0)
+    targets = feasible_weights(
+        targets, today, limit.where(signal.notna(), 0.0), config.gross_exposure
+    )
+    # A holding that waits to be sold still belongs to the last sector it had.
+    codes, labels = pd.factorize(today.ffill().to_numpy().ravel())
+    n_sectors = len(labels) + 1
+    sector_values = np.where(codes < 0, len(labels), codes).reshape(signal.shape)
 
     raw_impact_scale = costs.impact_multiplier(volatility)
     impact_scale = (
@@ -270,20 +373,33 @@ def run_backtest(
     )
     impact_values = impact_scale.to_numpy() if isinstance(impact_scale, pd.DataFrame) else None
 
+    room = np.where(can_trade, room, 0.0)
+    limit_values = limit.to_numpy()
+
     names = signal.columns
     held = np.zeros(len(names))
 
     gross_rows, cost_rows, turnover_rows, weight_rows, delisting_rows = [], [], [], [], []
-    # NAV in units of starting capital, so the accounting identity is checkable.
-    nav, nav_rows = 1.0, []
+    end_rows, bound_rows = [], []
     target_values = targets.to_numpy()
     return_values = daily_return.to_numpy()
-    adv_values = adv.to_numpy()
+    # After a halt the trailing window is empty, and a sale still costs what its size costs.
+    adv_values = adv.ffill().to_numpy()
     delisting_values = delisting.to_numpy()
 
     for i in range(len(dates)):
-        target = np.nan_to_num(target_values[i])
-        traded, one_way = _apply_turnover_cap(held, target, config.max_turnover)
+        traded, bound = _rebalance(
+            held,
+            np.nan_to_num(target_values[i]),
+            limit_values[i],
+            room[i],
+            sector_values[i],
+            n_sectors,
+            config.max_turnover,
+            config.trade_fraction,
+        )
+        one_way = np.abs(traded - held).sum() / 2.0
+        bound_rows.append(bound)
 
         trade_size = np.abs(traded - held)
         day_adv = adv_values[i]
@@ -307,14 +423,19 @@ def run_backtest(
             * (costs.borrow_bps_per_year / 1e4)
             / 252.0
         )
-        cost_fraction = (spread_cost + impact_cost).sum() / config.capital + borrow_fraction
+        day_costs = (
+            spread_cost.sum() / config.capital,
+            impact_cost.sum() / config.capital,
+            borrow_fraction,
+        )
+        cost_fraction = sum(day_costs)
 
         realised = np.nan_to_num(return_values[i])
         day_gross = float(traded @ realised)
         day_delisting = float(traded @ delisting_values[i])
         gross_rows.append(day_gross)
         delisting_rows.append(day_delisting)
-        cost_rows.append(float(cost_fraction))
+        cost_rows.append(day_costs)
         turnover_rows.append(float(one_way))
         weight_rows.append(traded.copy())
 
@@ -330,26 +451,34 @@ def run_backtest(
         # addition to it. Including it here double-counted the adjustment and broke the
         # identity against `net = gross - cost`.
         day_net = day_gross - float(cost_fraction)
-        nav *= 1.0 + day_net
-        nav_rows.append(nav)
         held = traded * (1.0 + realised) / (1.0 + day_net) if day_net != -1.0 else traded * 0.0
+        held[stopped[i]] = 0.0
+        end_rows.append(held.copy())
 
     gross = pd.Series(gross_rows, index=dates, name="gross")
-    nav_series = pd.Series(nav_rows, index=dates, name="nav")
     weights = pd.DataFrame(weight_rows, index=dates, columns=names)
     # Borrow is already in `cost_rows`, charged per day inside the loop against the
     # positions actually held.
-    cost = pd.Series(cost_rows, index=dates, name="cost")
-    # The final `gap + 1` rows have no realised return yet.
-    valid = daily_return.notna().any(axis=1)
+    by_type = pd.DataFrame(cost_rows, index=dates, columns=["spread", "impact", "borrow"])
+    cost = by_type.sum(axis=1).rename("cost")
+    lost_day, lost_name = np.nonzero((weights.to_numpy() != 0.0) & can_trade & ~paid)
+    first = close.index.get_indexer(dates)[lost_day] + gap + 1
+    unresolved = pd.DataFrame(
+        {
+            "date": close.index[first],
+            "name": names[lost_name],
+            "weight": weights.to_numpy()[lost_day, lost_name],
+            "ended": lasts.shift(1 - STOPPED_AFTER, fill_value=False).to_numpy()[first, lost_name],
+            "later": (close.bfill() / close.ffill() - 1.0).to_numpy()[first, lost_name],
+        }
+    )
+    # The final `gap + 1` rows have no realised return yet. A day on which no name has a signal is
+    # missing, not a zero: no series below reports it, and the final test refuses the gap.
+    valid = daily_return.notna().any(axis=1) & signal.notna().any(axis=1)
 
     turnover_series = pd.Series(turnover_rows, index=dates, name="turnover").where(valid)
     net = (gross - cost).where(valid).rename("net")
-    binding = (
-        float((turnover_series.dropna() >= (config.max_turnover or np.inf) - 1e-9).mean())
-        if config.max_turnover
-        else 0.0
-    )
+    binding = float(np.mean(np.array(bound_rows)[valid.to_numpy()])) if valid.any() else 0.0
 
     return BacktestResult(
         returns=net,
@@ -358,13 +487,17 @@ def run_backtest(
         concentration=concentration(weights, sectors),
         gross_returns=gross.where(valid),
         costs=cost.where(valid),
+        costs_by_type=by_type.where(valid),
         turnover=turnover_series,
         weights=weights,
+        targets=targets,
+        end_weights=pd.DataFrame(end_rows, index=dates, columns=names),
         capacity=capacity_estimate(adv, weights),
         delisting_adjustment=pd.Series(
             delisting_rows, index=dates, name="delisting_adjustment"
         ).where(valid),
         delisting_provenance=delisting_provenance or "not modelled",
+        unresolved=unresolved,
+        terminal_return=terminal_return,
         universe_provenance=universe_provenance,
-        nav=nav_series.where(valid),
     )

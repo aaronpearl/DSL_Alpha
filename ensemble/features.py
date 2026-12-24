@@ -31,7 +31,7 @@ def context_frame(ctx: Context, index: pd.DatetimeIndex) -> pd.DataFrame:
     # The market series come from `data/market.py`, the same code the DSL reads them
     # from. Computing "cross-sectional dispersion" here as well would be two definitions
     # that can drift apart — the `correlation_matrix` duplication in a new place.
-    shared = market_context(ctx.panels["close"])
+    shared = market_context(ctx.panels["close"], ctx.sectors.notna())
     return pd.DataFrame(
         {
             "vix": vix,

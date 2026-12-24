@@ -238,7 +238,7 @@ def analyse(ctx: Context, membership: pd.DataFrame) -> SurvivorshipReport:
     leavers = leaver_last_bars(close, membership)
     hard = int(leavers["hard_delisting"].sum()) if not leavers.empty else 0
 
-    present = close.notna()
+    present = close.notna() & ctx.sectors.notna()
     total_cells = int(present.to_numpy().sum())
     leaver_cols = [t for t in leavers["ticker"].tolist() if t in close.columns]
     leaver_cells = int(present[leaver_cols].to_numpy().sum()) if leaver_cols else 0

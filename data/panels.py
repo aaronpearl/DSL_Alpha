@@ -2,8 +2,10 @@
 
 This is the layer where point-in-time discipline is enforced, because it is the only
 place that knows about all of membership, sectors, corporate actions and staleness at
-once. A name contributes a value on a date only when it was an index member, was
-actually trading, and has a sector to be ranked within.
+once. Two questions are kept apart. A price is there when it is **valid**: a real price of
+this company. A sector is there when the name is also **eligible**: in the index, liquid
+enough and classified at that close. Only eligible names are ranked. The others keep their
+prices, so that long windows are complete and a position can be valued after its name left.
 
 The result carries an `as_of` stamp. Tiingo restates history on every corporate action,
 so the same alpha scored in January and June sees different inputs unless the panel it
@@ -28,6 +30,7 @@ import requests
 from dsl import Context
 
 from .adjust import STALE_RUN_DAYS, adjust_symbol, stale_mask
+from .panels_io import PRICE_FIELDS
 from .symbols import resolve_all
 from .tiingo import CACHE_DIR, read_stored
 
@@ -40,7 +43,6 @@ QUARANTINE_TABLE = REFERENCE_DIR / "quarantined_intervals.csv"
 VIX_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
 VIX_CACHE = Path(__file__).parent / "cache" / "vix.csv"
 
-PRICE_FIELDS = ("open", "high", "low", "close", "volume")
 #: Drop dates where hardly anything traded — holidays and vendor artefacts.
 MIN_COVERAGE = 0.5
 #: Membership intervals starting here carry a reconstruction floor, not a real join date.
@@ -96,13 +98,13 @@ class PanelSet:
         This existed as prose in the blueprint and nowhere as code, which meant nobody
         looked at it.
         """
-        close = self.panels["close"]
-        dates = pd.DatetimeIndex(close.index)
-        by_year = close.notna().sum(axis=1).groupby(dates.year)
+        eligible = self.sectors.notna()
+        dates = pd.DatetimeIndex(eligible.index)
+        by_year = eligible.sum(axis=1).groupby(dates.year)
         sectors = self.sectors.nunique(axis=1).groupby(dates.year)
         return pd.DataFrame(
             {
-                "dates": close.notna().any(axis=1).groupby(dates.year).sum(),
+                "dates": eligible.any(axis=1).groupby(dates.year).sum(),
                 "mean_names": by_year.mean().round(1),
                 "min_names": by_year.min(),
                 "max_names": by_year.max(),
@@ -143,9 +145,9 @@ def load_quarantines(path: Path = QUARANTINE_TABLE) -> pd.DataFrame:
     return pd.read_csv(path, parse_dates=["start_date", "end_date"])
 
 
-def apply_quarantines(tradeable: pd.DataFrame, quarantines: pd.DataFrame) -> pd.DataFrame:
+def apply_quarantines(valid: pd.DataFrame, quarantines: pd.DataFrame) -> pd.DataFrame:
     """Blank only the dated interval named by each explicit quarantine row."""
-    out = tradeable.copy()
+    out = valid.copy()
     index = pd.DatetimeIndex(out.index)
     for row in quarantines.itertuples():
         ticker = str(row.ticker)
@@ -298,17 +300,21 @@ def recycled_intervals(
     whose start sits on the reconstruction floor are skipped: those start dates are an
     artefact of not having pre-2004 index changes, so a late-starting file there is an
     ordinary IPO or spin-off (Mastercard 2006, Philip Morris 2008) rather than a reuse.
+    That does not hold for a history that begins after the member had left (BEAM, ADCT, APC).
     """
     floor = pd.Timestamp(START_FLOOR) if floor is None else floor
     suspect: list[dict[str, Any]] = []
     for row in membership.itertuples():
         ticker = str(row.ticker)
         start = pd.Timestamp(cast(Any, row.start_date))
-        if start <= floor or ticker not in first_bar:
+        if ticker not in first_bar:
             continue
         begins = first_bar[ticker]
+        gone = pd.notna(row.end_date) and begins > pd.Timestamp(cast(Any, row.end_date))
+        if start <= floor and not gone:
+            continue
         end = pd.Timestamp(cast(Any, row.end_date)) if pd.notna(row.end_date) else begins
-        if (begins - start).days > max_start_lag_days and begins <= max(end, begins):
+        if gone or ((begins - start).days > max_start_lag_days and begins <= max(end, begins)):
             suspect.append(
                 {
                     "ticker": ticker,
@@ -324,8 +330,7 @@ def recycled_intervals(
 
 
 def liquidity_mask(
-    close: pd.DataFrame,
-    volume: pd.DataFrame,
+    dollar_volume: pd.DataFrame,
     window: int = LIQUIDITY_WINDOW,
     percentile: float = MIN_LIQUIDITY_PCT,
 ) -> pd.DataFrame:
@@ -340,8 +345,8 @@ def liquidity_mask(
     adapts to two decades of secular volume growth instead of drifting into
     meaninglessness the way a fixed dollar floor would.
     """
-    dollar_volume = (close * volume).rolling(window, min_periods=window // 2).median()
-    floor = dollar_volume.quantile(percentile, axis=1)
+    typical = dollar_volume.rolling(window, min_periods=window // 2).median()
+    floor = typical.quantile(percentile, axis=1)
     # Unknown tradability fails closed, like every other such judgement in this project.
     #
     # This used to end `| dollar_volume.isna()`, so a name with no liquidity history
@@ -350,10 +355,10 @@ def liquidity_mask(
     # anything was known about them — and because a cross-sectional alpha puts its capital
     # in the tails of the ranking, those are exactly the names it wants to hold most.
     #
-    # The effect is on the IC rather than on the traded book: `capacity_cap` already
+    # The effect is on the IC rather than on the traded book: the engine already
     # refuses positions with no ADV, so the portfolio layer was rejecting names the
     # evaluation layer had already scored. Two layers disagreeing about who is tradable.
-    return dollar_volume.notna() & dollar_volume.ge(floor, axis=0)
+    return typical.notna() & typical.ge(floor, axis=0)
 
 
 def outlier_mask(
@@ -480,12 +485,11 @@ def build_panels(
     index = index[keep]
     panels = {field: frame.loc[index] for field, frame in panels.items()}
 
-    tradeable = membership_mask(membership, index, columns)
     quarantined = load_quarantines()
-    tradeable = apply_quarantines(tradeable, quarantined)
+    valid = apply_quarantines(pd.DataFrame(True, index=index, columns=columns), quarantined)
 
-    # Exclude intervals whose price history belongs to a company that took the ticker
-    # later. Dropping them loses a little data; keeping them injects foreign returns.
+    # Exclude prices that belong to a company that took the ticker later, until a member of
+    # that name joins. Dropping them loses a little data; keeping them injects foreign returns.
     first_bar: dict[str, pd.Timestamp] = {
         str(t): pd.Timestamp(adjusted[str(t)].index.min())
         for t in columns
@@ -495,19 +499,21 @@ def build_panels(
     for row in recycled.itertuples():
         ticker = str(row.ticker)
         start = pd.Timestamp(cast(Any, row.start_date))
-        end = pd.Timestamp(cast(Any, row.end_date)) if pd.notna(row.end_date) else index[-1]
-        tradeable.loc[(index >= start) & (index <= end), ticker] = False
+        starts = membership.loc[membership["ticker"] == ticker, "start_date"]
+        rejoins = starts[starts > start].min()  # NaT, which no session has reached, when never
+        valid.loc[(index >= start) & ~(index >= rejoins), ticker] = False
     stale_frame = pd.DataFrame(
         {t: stale[t].reindex(index).fillna(True) for t in columns}, index=index, columns=columns
     ).astype(bool)
-    tradeable &= ~stale_frame
-    tradeable &= liquidity_mask(panels["close"], panels["volume"])
-    tradeable &= outlier_mask(panels["close"], panels.get("high"), panels.get("low"))
+    valid &= ~stale_frame
+    valid &= outlier_mask(panels["close"], panels.get("high"), panels.get("low"))
+    eligible = valid & membership_mask(membership, index, columns)
+    eligible &= liquidity_mask(panels["dollar_volume"])
     # Collected, not applied: acting on a reversal at the bar it describes is lookahead.
     suspected_bad_prints = reversal_candidates(panels["close"])
-    panels = {field: frame.where(tradeable) for field, frame in panels.items()}
+    panels = {field: frame.where(valid) for field, frame in panels.items()}
 
-    sectors = sector_frame(index, columns, sector_by_ticker).where(tradeable)
+    sectors = sector_frame(index, columns, sector_by_ticker).where(eligible)
 
     # Cached by default. Reaching for the live CBOE file on every build made the panel
     # depend on a network call that has nothing to do with the pinning it exists for.

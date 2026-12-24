@@ -15,7 +15,7 @@ from conftest import make_context
 
 from backtesting import forward_returns, rank_ic_within_sector
 from data.factors import FACTOR_COLUMNS
-from data.panels_io import load_context
+from data.panels_io import PRICE_FIELDS, load_context
 from dsl import Context, evaluate_alpha, parse
 from research import runner
 from tests.test_research_loop import write_snapshot
@@ -44,7 +44,7 @@ def moved(sectors):
 
 #: What is changed, how, and what the refusal has to name.
 FILES = {
-    **{field: (nudged, field) for field in ("open", "high", "low", "close", "volume")},
+    **{field: (nudged, field) for field in PRICE_FIELDS},
     "market": (nudged, "market vix"),
     "sectors": (moved, "sectors"),
 }
@@ -112,6 +112,18 @@ def test_any_changed_input_refuses_to_resume(search, monkeypatch):
     with pytest.raises(runner.CheckpointError, match="changed since then: .*tournament_k"):
         search(1, tournament_k=4)
     assert search(1).cycle == 1, "nothing is different, so it carries on"
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("search", ["library"], indirect=True)
+def test_a_search_of_another_universe_is_stored_with_another_snapshot(search, conn):
+    """The prices are the same. One name could not be ranked for a while."""
+    fewer = DATA.sectors.copy()
+    fewer.iloc[:DAY, 0] = None
+    fewer.to_parquet(search.snapshot / "sectors.parquet")
+    (search.snapshot.parent / "run_checkpoint.json").unlink()
+    search(1)
+    assert conn.execute("SELECT count(*) AS n FROM data_snapshot").fetchone()["n"] == 2
 
 
 def test_the_volume_alone_moves_scores_that_were_kept(search):

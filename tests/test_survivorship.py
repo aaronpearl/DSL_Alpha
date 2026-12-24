@@ -149,7 +149,7 @@ def test_the_backtest_report_states_both_limitations():
     result = run_backtest(
         signal,
         close,
-        ctx.panels["volume"],
+        ctx.panels["dollar_volume"],
         config=PortfolioConfig(),
         sectors=ctx.sectors,
         universe_provenance=UNIVERSE_PROVENANCE,

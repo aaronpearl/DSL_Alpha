@@ -1,0 +1,19 @@
+{
+  "task": "EX-01",
+  "tested": "Draft. Why the made-up book is small. No setting was changed",
+  "date": "2026-12-24",
+  "commit": "9a6a987",
+  "data": "synthetic",
+  "dates_covered": "260 synthetic sessions",
+  "trials": "20 worlds up to 120 names, 5 above",
+  "numbers": {
+    "mean gross, 40 names": "0.21",
+    "without the 2% position cap": "0.58",
+    "all of the way in a day": "0.32",
+    "without the volume limit": "0.31",
+    "without the turnover cap or halts": "0.21 and 0.22",
+    "80, 120, 200, 500 names": "0.52, 0.71, 0.76, 0.78"
+  },
+  "result": "not recorded",
+  "command": "Script not kept in the repository: run_backtest at one fifth a day on the worlds of tests/evidence/test_held_weights.py with one limit relaxed at a time"
+}

@@ -45,7 +45,7 @@ def synthetic_context(seed: int = 7, dates: int = 320, names: int = 40) -> Conte
     volume = pd.DataFrame(rng.lognormal(14, 0.5, size=(dates, names)), index=index, columns=columns)
     sectors = pd.DataFrame(np.tile(np.arange(names) % 8, (dates, 1)), index=index, columns=columns)
     return Context(
-        panels={"close": close, "volume": volume},
+        panels={"close": close, "volume": volume, "dollar_volume": close * volume},
         market={},
         sectors=sectors,
         min_names_per_sector=4,
@@ -72,7 +72,7 @@ def measure(operation: Callable[[], float], repeats: int = 1) -> Measurement:
 def run(quick: bool = False, snapshot: Path | None = None) -> dict[str, Any]:
     ctx = synthetic_context(dates=220 if quick else 500, names=40 if quick else 80)
     close = ctx.panels["close"]
-    volume = ctx.panels["volume"]
+    dollar_volume = ctx.panels["dollar_volume"]
     fwd = forward_returns(close, 5)
     scoring = build_scoring(ctx, "raw_ic", 5)
     expression = parse("cs_rank(ts_returns(close, 20))")
@@ -100,7 +100,7 @@ def run(quick: bool = False, snapshot: Path | None = None) -> dict[str, Any]:
         result = run_backtest(
             signal,
             close,
-            volume,
+            dollar_volume,
             sectors=ctx.sectors,
             config=PortfolioConfig(capital=1_000_000, max_weight=0.10),
         )

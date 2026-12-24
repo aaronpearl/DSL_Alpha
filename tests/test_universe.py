@@ -32,6 +32,39 @@ def test_committed_membership_has_no_vendor_identity_collisions():
     assert collisions == []
 
 
+def test_todays_att_is_sbc_all_along_and_not_the_company_it_bought(tmp_path):
+    """SBC bought AT&T Corp. on 2005-11-18, took its name, and its ticker T days later.
+
+    Both were in the index until then. The vendor files SBC's whole history under T, so the old
+    company may not be asked for by that symbol.
+    """
+    from data.panels import build_panels, load_membership
+    from data.symbols import resolve, resolve_all
+    from data.tiingo import write_stored
+
+    members = load_membership().set_index("ticker")
+    assert members.loc["T", "start_date"] == START and pd.isna(members.loc["T", "end_date"])
+    old = members.loc["T.OLD"]
+    assert (old["start_date"], old["end_date"]) == (START, pd.Timestamp("2005-11-18"))
+    assert resolve("SBC") == "T"
+    assert [t for t, s in resolve_all(members.index).items() if s == "T"] == ["T"]
+
+    days = pd.bdate_range("2005-06-01", "2006-06-30", name="date")
+    names = ["T", "T.OLD", "VZ", "XOM", "GE", "PG", "KO", "PEP", "WMT", "CVX", "JNJ", "MRK"]
+    for i, name in enumerate(names):
+        if name == "T.OLD":
+            continue
+        price = 50.0 + i + 0.01 * pd.Series(range(len(days)), index=days)
+        bars = {"open": price, "high": price + 1, "low": price - 1, "close": price}
+        bars["volume"] = 1e6 if name == "VZ" else 1e8  # one name has to be the thinnest
+        adjusted = {f"adj{field.capitalize()}": values for field, values in bars.items()}
+        frame = pd.DataFrame({**bars, **adjusted, "divCash": 0.0, "splitFactor": 1.0}, index=days)
+        write_stored(name, frame, tmp_path)
+    panels = build_panels(names, cache_dir=tmp_path, vix=pd.Series(20.0, index=days))
+    assert "T.OLD" not in panels.sectors
+    assert panels.sectors["T"].iloc[30:].notna().all(), "in the index before and after the purchase"
+
+
 START = pd.Timestamp("2004-01-01")
 
 # Explicit empty override, so tests never read the real reference file from disk.

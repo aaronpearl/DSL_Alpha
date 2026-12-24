@@ -56,7 +56,7 @@ def world(seed, edge=0.0, k=10):
     close = pd.DataFrame(100 * np.exp(np.cumsum(r, 0)), index=IDX, columns=COLS)
     vol = pd.DataFrame(1e8, index=IDX, columns=COLS)
     ctx = Context(
-        panels={"close": close, "volume": vol},
+        panels={"close": close, "volume": vol, "dollar_volume": close * vol},
         market={"vix": pd.Series(20.0, index=IDX)},
         sectors=SEC,
     )
@@ -72,7 +72,7 @@ def oos(ctx, sig, model):
     b = run_backtest(
         f,
         ctx.panels["close"],
-        ctx.panels["volume"],
+        ctx.panels["dollar_volume"],
         config=PortfolioConfig(),
         costs=CostModel(),
         sectors=SEC,

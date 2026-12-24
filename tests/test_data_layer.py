@@ -491,7 +491,7 @@ def test_the_thinnest_names_leave_the_tradeable_universe():
 
     close, volume = _price_frame()
     volume["T0"] = 1.0  # essentially untraded
-    mask = liquidity_mask(close, volume)
+    mask = liquidity_mask(close * volume)
     assert not mask["T0"].iloc[40:].any()
     assert mask["T5"].iloc[40:].all()
 

@@ -1,0 +1,19 @@
+{
+  "task": "DA-01",
+  "tested": "Draft. Valid values on days a name may be ranked, old code against new",
+  "date": "2026-12-24",
+  "commit": "75fb4d3",
+  "data": "synthetic",
+  "dates_covered": "2700 synthetic sessions",
+  "trials": "1 made-up store of 150 names, 227,797 stock-days that may be ranked",
+  "numbers": {
+    "ts_returns(close, 5)": "99.0 to 99.8%",
+    "ts_std(close, 20)": "96.8 to 99.4%",
+    "ts_mean(close, 252)": "77.5 to 91.0%",
+    "ts_std(ts_returns(close, 1), 252)": "77.4 to 90.9%",
+    "ts_returns(close, 252)": "82.1 to 90.9%",
+    "5-day labels": "99.27 to 100%"
+  },
+  "result": "pass",
+  "command": "Script not kept in the repository: one store read by the code before and after, valid values counted on eligible stock-days"
+}

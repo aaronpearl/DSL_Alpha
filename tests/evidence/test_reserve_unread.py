@@ -58,7 +58,7 @@ def closed(tmp_path, monkeypatch):
     tables = [tmp_path / "factors.parquet", tmp_path / "membership.csv"]
     full = [*(tmp_path / "full").rglob("*.*"), *tables]
     kept = {path: path.stat().st_mode for path in full if path.is_file()}
-    assert len(kept) == 11, "seven tables, the factors, the membership, a manifest, a report"
+    assert len(kept) == 12, "eight tables, the factors, the membership, a manifest, a report"
     for path in kept:
         path.chmod(0)
         with pytest.raises(PermissionError):

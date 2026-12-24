@@ -316,7 +316,7 @@ def validate_library(
     if stored.empty:
         return pd.DataFrame()
 
-    snapshot = record_snapshot(conn, full.panels, as_of)
+    snapshot = record_snapshot(conn, {**full.panels, "sectors": full.sectors}, as_of)
     # Before the first candidate, so that a bad file stops the run while it is cheap.
     thresholds = thresholds or Thresholds()
     _, lost, sessions = segment_factors(factors, oos, thresholds.min_oos_dates)

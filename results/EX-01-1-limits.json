@@ -1,0 +1,19 @@
+{
+  "task": "EX-01",
+  "tested": "Draft. Limits on the weights really held, old code against new",
+  "date": "2026-12-24",
+  "commit": "8c664cf",
+  "data": "synthetic",
+  "dates_covered": "synthetic sessions",
+  "trials": "20 made-up worlds",
+  "numbers": {
+    "held weights above their limit": "69% to 0",
+    "largest, times its limit": "up to 25, now 1 where the stock can trade",
+    "trades above the volume limit": "19% to 0",
+    "sector-days not at zero": "78% to 0",
+    "mean gross": "0.87 to 0.34",
+    "daily turnover": "19% to 10%"
+  },
+  "result": "pass",
+  "command": "Script not kept in the repository: trade_configurations on the worlds of tests/evidence/test_held_weights.py, seeds 0 to 19"
+}
