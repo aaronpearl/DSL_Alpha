@@ -32,13 +32,21 @@ def result():
 
 
 def test_nav_reconciles_with_the_return_stream(result):
-    """Ending NAV equals starting NAV compounded by the net returns, exactly."""
-    r, _ = result
+    """Ending NAV equals starting NAV compounded by the net returns, exactly.
+
+    The NAV is worked out from the returns, so the holdings have to agree with it as well: by the
+    end of a day each has grown by its own return over the NAV's.
+    """
+    r, ctx = result
     net = r.returns.dropna()
     nav = r.nav.reindex(net.index).dropna()
     assert len(nav) == len(net), "a NAV must be reported for every scored day"
     expected = float((1.0 + net).prod())
     np.testing.assert_allclose(float(nav.iloc[-1]), expected, rtol=1e-10)
+    grown = r.weights * (1 + ctx.panels["close"].pct_change().shift(-2))
+    owned = grown.loc[net.index].mul(nav.shift(1, fill_value=1.0), axis=0).div(nav, axis=0)
+    assert ctx.panels["close"].notna().all().all() and (owned != 0).any().any()
+    np.testing.assert_allclose(r.end_weights.loc[net.index], owned, rtol=0, atol=1e-14)
 
 
 def test_gross_exposure_does_not_wander(result):

@@ -44,9 +44,9 @@ def world(seed, halts=True):
     return ctx, signal
 
 
-def measured(ctx, signal):
+def measured(ctx, signal, horizon=1):
     """The book, and what each name could hold and trade on each day, worked out from the data."""
-    book = trade_configurations({"one": signal}, signal, ctx, 0.0, 1)["ensemble"]
+    book = trade_configurations({"one": signal}, signal, ctx, 0.0, horizon)["ensemble"]
     average = ctx.panels["dollar_volume"].rolling(20).mean()
     share = RULES.max_participation / RULES.capital
     most = (average * share).clip(upper=RULES.max_weight).where(ctx.sectors.notna()).fillna(0.0)
@@ -66,10 +66,18 @@ def nets(weights, sectors):
 
 @pytest.mark.parametrize("seed", range(4))
 def test_final_weights_obey_every_limit_after_drift_and_the_turnover_cap(seed):
+    obeys_every_limit(seed, horizon=1, gross=0.3)
+
+
+def test_the_slow_book_of_the_command_obeys_the_same_limits():
+    obeys_every_limit(0, horizon=5, gross=0.15)
+
+
+def obeys_every_limit(seed, horizon, gross):
     ctx, signal = world(seed)
-    book, most, room, before = measured(ctx, signal)
+    book, most, room, before = measured(ctx, signal, horizon)
     held, trades = book.weights, book.weights - before
-    assert held.abs().sum(axis=1).iloc[60:].mean() > 0.3, "a book, and not an empty one"
+    assert held.abs().sum(axis=1).iloc[60:].mean() > gross, "a book, and not an empty one"
     assert (trades.abs() <= room + TINY).all().all()
     # Above its limit only when it could not be sold faster, and then it is.
     assert (held.abs() <= np.maximum(most, before.abs() - room) + TINY).all().all()
