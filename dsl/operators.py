@@ -399,6 +399,9 @@ def hump(x: pd.DataFrame, ctx: Context, min_move: int, **_: Any) -> pd.DataFrame
         # the loop turns that into holding nothing.
         warnings.simplefilter("ignore", RuntimeWarning)
         moves = np.abs(np.diff(values, axis=0, prepend=np.nan))
+        # The average name is one that may be ranked, today and yesterday.
+        eligible = ctx.sectors.notna().to_numpy()
+        moves[1:][~(eligible[1:] & eligible[:-1])] = np.nan
         scale = np.nanmean(moves, axis=1) * float(min_move)
     out = np.full(values.shape, np.nan)
     previous = np.full(values.shape[1], np.nan)

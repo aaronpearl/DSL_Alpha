@@ -246,7 +246,8 @@ def run_backtest(
         targets = _project(sector_risk_parity(targets, sectors, volatility))
     # Earned from t+gap to t+gap+1.
     daily_return = close.pct_change().shift(-(gap + 1)).loc[dates]
-    market = daily_return.mean(axis=1)
+    eligible = daily_return if sectors is None else daily_return.where(sectors.notna())
+    market = eligible.mean(axis=1)
     if delisting_returns is not None:
         if not delisting_provenance:
             raise ValueError("delisting_returns require a non-empty provenance description")

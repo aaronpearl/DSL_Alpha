@@ -17,7 +17,7 @@
 A release in `data/cache/panels/` and the downloaded factor file run up to the day they were
 made, so they hold closed dates. So does the membership table. `python -m data.publish` cuts all
 three at 2021-12-31 into one new directory in `data/cache/development/`, without the names that
-have no price by then. It is the only code that opens the full files after they
+joined the index later or have no price by then. It is the only code that opens the full files after they
 are built, and it scores nothing. Everything else opens only the development files. It looks in
 the footer of each file for the last date, and refuses a later one before it hashes or reads.
 

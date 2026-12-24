@@ -44,7 +44,8 @@ DEVELOPMENT_END = pd.Timestamp("2021-12-31")
 #: Everything research reads. Each of them ends with the development period.
 DEVELOPMENT_FILES = (*PRICE_FIELDS, "sectors", "market", "factors", "membership")
 SNAPSHOT_MANIFEST = "manifest.json"
-SNAPSHOT_SCHEMA_VERSION = 1
+#: 2: prices outside the index are kept, and `sectors` alone says who may be ranked.
+SNAPSHOT_SCHEMA_VERSION = 2
 
 
 class SnapshotIntegrityError(RuntimeError):
@@ -251,7 +252,7 @@ def load_context(
     # computed from the panels, so a snapshot predating them still gains them.
     stored = read("market")
     market = {name: stored[name] for name in stored.columns}
-    market.update(market_context(panels["close"]))
+    market.update(market_context(panels["close"], sectors.notna()))
     return Context(
         panels=panels,
         market=market,

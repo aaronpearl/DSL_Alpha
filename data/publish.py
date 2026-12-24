@@ -47,7 +47,8 @@ def publish_development(
         raise SnapshotIntegrityError(f"{full} has no manifest; build it with `data.release`")
     check_hashes(full, manifest)
 
-    known = known_membership(load_membership(membership_file), DEVELOPMENT_END)
+    members = load_membership(membership_file)
+    known = known_membership(members, DEVELOPMENT_END)
     frames = {"membership": known.set_index("start_date").sort_index()}
     for name in (*PRICE_FIELDS, "sectors", "market", "factors"):
         path = factor_file if name == "factors" else full / f"{name}.parquet"
@@ -58,11 +59,14 @@ def publish_development(
     if missing:
         raise SnapshotIntegrityError(f"{factor_file} has no {', '.join(missing)}")
 
-    # A name without one price by then joined the index later. Its empty column would say so,
-    # and it shifts whatever samples the cells of a panel.
-    priced = frames["close"].columns[frames["close"].notna().any()]
+    # A name that joins the index later has prices from before. Its column would say so, and it
+    # shifts whatever samples the cells of a panel. So does the empty column of a name without
+    # one price by then.
+    later = set(members["ticker"]) - set(known["ticker"])
+    closes = frames["close"]
+    there = [name for name in closes if name not in later and closes[name].notna().any()]
     for name in (*PRICE_FIELDS, "sectors"):
-        frames[name] = frames[name][priced]
+        frames[name] = frames[name][there]
 
     close = frames["close"]
     # Only whether the release passed, and why not. Its other numbers cover the closed years.
