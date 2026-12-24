@@ -300,17 +300,21 @@ def recycled_intervals(
     whose start sits on the reconstruction floor are skipped: those start dates are an
     artefact of not having pre-2004 index changes, so a late-starting file there is an
     ordinary IPO or spin-off (Mastercard 2006, Philip Morris 2008) rather than a reuse.
+    That does not hold for a history that begins after the member had left (BEAM, ADCT, APC).
     """
     floor = pd.Timestamp(START_FLOOR) if floor is None else floor
     suspect: list[dict[str, Any]] = []
     for row in membership.itertuples():
         ticker = str(row.ticker)
         start = pd.Timestamp(cast(Any, row.start_date))
-        if start <= floor or ticker not in first_bar:
+        if ticker not in first_bar:
             continue
         begins = first_bar[ticker]
+        gone = pd.notna(row.end_date) and begins > pd.Timestamp(cast(Any, row.end_date))
+        if start <= floor and not gone:
+            continue
         end = pd.Timestamp(cast(Any, row.end_date)) if pd.notna(row.end_date) else begins
-        if (begins - start).days > max_start_lag_days and begins <= max(end, begins):
+        if gone or ((begins - start).days > max_start_lag_days and begins <= max(end, begins)):
             suspect.append(
                 {
                     "ticker": ticker,
@@ -485,8 +489,8 @@ def build_panels(
     quarantined = load_quarantines()
     valid = apply_quarantines(pd.DataFrame(True, index=index, columns=columns), quarantined)
 
-    # Exclude intervals whose price history belongs to a company that took the ticker
-    # later. Dropping them loses a little data; keeping them injects foreign returns.
+    # Exclude prices that belong to a company that took the ticker later, until a member of
+    # that name joins. Dropping them loses a little data; keeping them injects foreign returns.
     first_bar: dict[str, pd.Timestamp] = {
         str(t): pd.Timestamp(adjusted[str(t)].index.min())
         for t in columns
@@ -496,8 +500,9 @@ def build_panels(
     for row in recycled.itertuples():
         ticker = str(row.ticker)
         start = pd.Timestamp(cast(Any, row.start_date))
-        end = pd.Timestamp(cast(Any, row.end_date)) if pd.notna(row.end_date) else index[-1]
-        valid.loc[(index >= start) & (index <= end), ticker] = False
+        starts = membership.loc[membership["ticker"] == ticker, "start_date"]
+        rejoins = starts[starts > start].min()  # NaT, which no session has reached, when never
+        valid.loc[(index >= start) & ~(index >= rejoins), ticker] = False
     stale_frame = pd.DataFrame(
         {t: stale[t].reindex(index).fillna(True) for t in columns}, index=index, columns=columns
     ).astype(bool)

@@ -259,7 +259,10 @@ def record_snapshot(
     manifest_hash: str | None = None,
     snapshot_schema_version: int | None = None,
 ) -> SnapshotRef:
-    """Register a panel version, or return the existing row for identical content."""
+    """Register a panel version, or return the existing row for identical content.
+
+    `panels` holds the sectors too: they alone say who could be ranked on which day.
+    """
     close = panels["close"]
     require_unexposed(conn, close.index)
     content_hash = panel_fingerprint(panels)

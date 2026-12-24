@@ -991,7 +991,7 @@ def _persist(
             manifest_hash = hashlib.sha256(encoded).hexdigest()
         ref = record_snapshot(
             conn,
-            ctx.panels,
+            {**ctx.panels, "sectors": ctx.sectors},
             pd.Timestamp(snapshot.name),
             manifest_hash=manifest_hash,
             snapshot_schema_version=(manifest or {}).get("schema_version"),

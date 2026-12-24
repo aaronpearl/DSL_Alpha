@@ -7,6 +7,8 @@ first answer, also when the second was for another horizon.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import psycopg
 import pytest
 from conftest import TEST_DSN, make_context
@@ -97,6 +99,15 @@ def test_a_judgement_says_what_it_was_made_from(conn, judge):
     assert {"thresholds", "false_discovery_rate", "code", "inputs"} <= set(row["settings"])
     assert {"close", "volume", "sectors", "factors", "market vix"} <= set(row["settings"]["inputs"])
     assert len({trial["alpha"] for trial in row["trials"]}) == len(row["trials"]) == 20
+
+
+def test_another_universe_is_another_snapshot(conn, judge):
+    """Same prices, same day, and one name that could not be ranked for a while."""
+    fewer = STUDY.sectors.copy()
+    fewer.iloc[100:200, 0] = None
+    for on in (STUDY, replace(STUDY, sectors=fewer), STUDY):
+        judge(limit=1, on=on)
+    assert conn.execute("SELECT count(DISTINCT snapshot_id) AS n FROM verdict").fetchone()["n"] == 2
 
 
 @pytest.mark.parametrize(

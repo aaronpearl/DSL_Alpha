@@ -114,6 +114,18 @@ def test_any_changed_input_refuses_to_resume(search, monkeypatch):
     assert search(1).cycle == 1, "nothing is different, so it carries on"
 
 
+@pytest.mark.postgres
+@pytest.mark.parametrize("search", ["library"], indirect=True)
+def test_a_search_of_another_universe_is_stored_with_another_snapshot(search, conn):
+    """The prices are the same. One name could not be ranked for a while."""
+    fewer = DATA.sectors.copy()
+    fewer.iloc[:DAY, 0] = None
+    fewer.to_parquet(search.snapshot / "sectors.parquet")
+    (search.snapshot.parent / "run_checkpoint.json").unlink()
+    search(1)
+    assert conn.execute("SELECT count(*) AS n FROM data_snapshot").fetchone()["n"] == 2
+
+
 def test_the_volume_alone_moves_scores_that_were_kept(search):
     """Why the refusal matters: the same formula, on the search days, before and after."""
 

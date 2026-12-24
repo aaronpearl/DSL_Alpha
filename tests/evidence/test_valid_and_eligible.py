@@ -49,13 +49,18 @@ def load(tmp_path, monkeypatch):
     membership.loc[JOINER, "start_date"] = INDEX[JOINS]
     membership.loc[LEAVER, "end_date"] = INDEX[LEAVES]
     membership.loc[LATER, "start_date"] = pd.Timestamp("2022-06-01")
-    membership = membership.reset_index()
+    usual = membership.reset_index()
     sectors = pd.Series({name: "AB"[i % 2] for i, name in enumerate([*NAMES, LATER])})
-    monkeypatch.setattr(builder, "load_membership", lambda *a, **k: membership)
     monkeypatch.setattr(builder, "load_sectors", lambda *a, **k: sectors)
     monkeypatch.setattr(builder, "resolve_all", lambda names: {name: name for name in names})
 
-    def run(change=lambda raw: None, quarantines=None):
+    def run(change=lambda raw: None, quarantines=None, spells=None):
+        """`spells` are the first and last days in the index of the name that joins."""
+        membership = usual
+        if spells is not None:
+            own = pd.DataFrame(spells, columns=["start_date", "end_date"]).assign(ticker=JOINER)
+            membership = pd.concat([usual[usual["ticker"] != JOINER], own], ignore_index=True)
+        monkeypatch.setattr(builder, "load_membership", lambda *a, **k: membership)
         raw = {name: raw_bars(seed) for seed, name in enumerate([*NAMES, LATER])}
         # Thin on one day in the middle of every window that is looked at below.
         raw[THIN].loc[INDEX[380:400], "volume"] = 1.0
@@ -117,6 +122,36 @@ def test_a_price_that_is_not_real_stays_blank_also_outside_the_index(load):
     assert set(np.flatnonzero(close.isna())) == blank
 
 
+FLOOR = pd.Timestamp("2004-01-01")
+
+
+@pytest.mark.parametrize(
+    ("spells", "blank"),
+    [
+        # The member left before the file begins, so the file is about another company. The
+        # table knows no first day for BEAM, ADCT and APC, and it does for others.
+        ([(FLOOR, INDEX[100])], range(N)),
+        ([(INDEX[20], INDEX[100])], range(N)),
+        # The file begins more than a year after the day the member joined.
+        ([(pd.Timestamp("2010-01-04"), INDEX[300])], range(N)),
+        # A later member of that name has its history from the day it joins.
+        ([(FLOOR, INDEX[100]), (INDEX[400], pd.NaT)], range(400)),
+        ([(pd.Timestamp("2010-01-04"), INDEX[300]), (INDEX[400], pd.NaT)], range(400)),
+        # An ordinary member that listed late and has left keeps its prices.
+        ([(FLOOR, INDEX[300])], range(200)),
+    ],
+    ids=["gone-floor", "gone", "late-file", "gone-rejoins", "late-file-rejoins", "ordinary"],
+)
+def test_the_next_holder_of_a_ticker_does_not_lend_its_prices(load, spells, blank):
+    """The vendor files every price of a ticker under the company that has it now."""
+    late = lambda raw: raw.update({JOINER: raw[JOINER].iloc[200:]})  # noqa: E731
+    close = load(late, spells=spells).panels["close"]
+    if len(blank) == N:
+        assert JOINER not in close
+    else:
+        assert set(np.flatnonzero(close[JOINER].isna())) == set(blank)
+
+
 def scale(bars, factor):
     """Other prices and the same dollars, because the liquidity floor looks at every name."""
     for field in ("open", "high", "low", "close"):
@@ -133,7 +168,8 @@ def test_market_series_are_about_the_eligible_names(load):
         scale(raw[JOINER], wild)
 
     calm, wild = load(), load(jump)
-    assert calm.panels["close"][JOINER].iloc[100] != wild.panels["close"][JOINER].iloc[101]
+    before, after = (ctx.panels["close"][JOINER].iloc[101] for ctx in (calm, wild))
+    assert after == pytest.approx(1.5 * before)
     for name, series in calm.market.items():
         pd.testing.assert_series_equal(series, wild.market[name])
     pd.testing.assert_frame_equal(context_frame(calm, calm.index), context_frame(wild, wild.index))
