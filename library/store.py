@@ -683,7 +683,8 @@ def tried_on(
         """
         SELECT v.alpha_hash AS alpha, j.horizon, j.settings -> 'inputs' AS inputs,
                s.content_hash,
-               CASE WHEN v.judged_through < %s THEN coalesce(v.decision_p, 1) ELSE 1 END AS p
+               CASE WHEN coalesce(j.last_session, v.judged_through) < %s
+                    THEN coalesce(v.decision_p, 1) ELSE 1 END AS p
         FROM verdict v JOIN data_snapshot s USING (snapshot_id)
                        LEFT JOIN judgement j USING (judgement_id)
         WHERE v.segment = 'validation' AND v.restates IS NULL
@@ -724,7 +725,8 @@ def recorded_verdicts(conn: Connection) -> list[dict[str, Any]]:
     return conn.execute(
         """
         SELECT a.alpha_hash, a.expression, v.accepted, v.orientation, v.segment,
-               v.judged_through, v.judgement_id, j.horizon, j.first_session, s.offered_before
+               v.judged_through, v.judgement_id, j.horizon, j.first_session, j.last_session,
+               s.offered_before
         FROM verdict v JOIN alpha a USING (alpha_hash)
                        LEFT JOIN judgement j USING (judgement_id)
                        LEFT JOIN search_run s ON s.run_id = v.run_id

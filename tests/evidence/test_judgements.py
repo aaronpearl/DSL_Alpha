@@ -230,6 +230,69 @@ def test_a_refused_verdict_is_not_passed_over_for_an_older_one(conn, judge):
     assert traded(conn) == 0
 
 
+@pytest.fixture
+def move(conn):
+    """Move one of the two dates, as nothing can while the database has its rules."""
+
+    def by(table, column, days, judgement_id):
+        conn.execute("ALTER TABLE verdict DROP CONSTRAINT verdict_ends_with_its_judgement")
+        conn.execute(f"ALTER TABLE {table} DISABLE TRIGGER only_added")
+        conn.execute(
+            f"UPDATE {table} SET {column} = {column} + %s WHERE judgement_id = %s",
+            (days, judgement_id),
+        )
+
+    yield by
+    conn.rollback()  # and the rules are back
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_the_dates_of_the_judgement_decide_who_may_use_it(conn, judge, capsys, move, accepted):
+    """The verdict says it ended before the judged days, and its judgement says it did not."""
+    judge(limit=1)
+    if not accepted:
+        judge(limit=1, first=0.9)
+        assert traded(conn) == 0
+    newest = recorded_verdicts(conn)[0]
+    late = (FIRST_JUDGED.date() - newest["judged_through"]).days
+    move("judgement", "last_session", late, newest["judgement_id"])
+    capsys.readouterr()
+    # A rejection that read the judged days may not displace the acceptance before it either.
+    assert traded(conn) == (0 if accepted else 1)
+    if accepted:
+        assert "judged on days about to be judged" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("table", "column"), [("verdict", "judged_through"), ("judgement", "last_session")]
+)
+def test_a_verdict_that_disagrees_with_its_judgement_is_refused(
+    conn, judge, capsys, move, table, column
+):
+    """And not passed over for the older acceptance, which has its dates in order."""
+    judge(limit=1)
+    judge(limit=1)
+    move(table, column, -1, judgement_id=2)
+    assert traded(conn) == 0
+    assert "leaving out 1, its dates are not those of its judgement" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("what", ["a verdict", "a copy"])
+def test_the_database_refuses_a_verdict_with_other_dates_than_its_judgement(conn, judge, what):
+    judge(limit=1)
+    (row,) = recorded_verdicts(conn)
+    copied = "INSERT INTO verdict (alpha_hash, snapshot_id, segment, accepted, n_trials, "
+    copied += "decision_p, p_bar, judged_through, judgement_id, restates) "
+    copied += "SELECT %s, snapshot_id, segment, false, 0, decision_p, p_bar, "
+    copied += "judged_through - 1, judgement_id, %s FROM verdict"
+    other = conn.execute(
+        "SELECT alpha_hash FROM alpha WHERE alpha_hash <> %s LIMIT 1", (row["alpha_hash"],)
+    ).fetchone()["alpha_hash"]
+    with pytest.raises(psycopg.errors.ForeignKeyViolation, match="ends_with_its_judgement"):
+        conn.execute(copied, (other, row["alpha_hash"] if what == "a copy" else None))
+    conn.rollback()
+
+
 def test_a_verdict_without_an_end_date_or_a_direction_does_not_count(conn, judge):
     judge(limit=1)
     with pytest.raises(psycopg.errors.CheckViolation, match="verdict_is_complete"):

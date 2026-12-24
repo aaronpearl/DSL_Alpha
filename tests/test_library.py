@@ -207,12 +207,14 @@ def test_accepted_and_rejected_alphas_are_retrievable(conn):
 
     snapshot = record_snapshot(conn, _panels(0), pd.Timestamp("2026-01-01"))
     good, bad = "cs_rank(ts_returns(close, 5))", "cs_rank(close)"
-    _record_verdict(conn, snapshot, expression=good, accepted=True, orientation=-1.0)
-    _record_verdict(conn, snapshot, expression=bad, rejected_by="not significant")
+    _record_verdict(conn, snapshot, 1200, expression=good, accepted=True, orientation=-1.0)
+    _record_verdict(conn, snapshot, 1200, expression=bad, rejected_by="not significant")
     newest, oldest = recorded_verdicts(conn)
     assert (newest["expression"], newest["accepted"]) == (bad, False)
     assert (oldest["expression"], oldest["accepted"]) == (good, True)
     assert oldest["orientation"] == -1.0, "the strategy test has to know which way to trade"
+    stored = conn.execute("SELECT n_trials FROM verdict").fetchall()
+    assert [row["n_trials"] for row in stored] == [1200, 1200]
 
 
 def test_nan_metrics_are_stored_as_null(conn):
@@ -693,9 +695,11 @@ def test_judging_again_adds_a_verdict_and_refreshes_the_dates_of_the_scores(conn
 
 def by_hand(conn, statement, params=()):
     """Change verdicts as nothing in the program can, for rows an old version left behind."""
-    conn.execute("ALTER TABLE verdict DISABLE TRIGGER only_added")
+    for table in ("verdict", "judgement"):
+        conn.execute(f"ALTER TABLE {table} DISABLE TRIGGER only_added")
     conn.execute(statement, params)
-    conn.execute("ALTER TABLE verdict ENABLE TRIGGER only_added")
+    for table in ("verdict", "judgement"):
+        conn.execute(f"ALTER TABLE {table} ENABLE TRIGGER only_added")
     conn.commit()
 
 
@@ -800,8 +804,11 @@ def test_a_verdict_counts_only_if_it_was_reached_before_the_judged_days(conn, ju
     first_judged = split_context(ctx, purge=5)[2].warmup
     through = None if sessions is None else ctx.index[first_judged + sessions].date()
     judge_top(limit=20, rest=1e-6)
-    dated = "UPDATE verdict SET" if through else OLD + ","
-    by_hand(conn, dated + " judged_through = %s", (through,))
+    if through is None:
+        by_hand(conn, OLD + ", judged_through = NULL")
+    else:
+        ended = "WITH both_say AS (UPDATE judgement SET last_session = %s) "
+        by_hand(conn, ended + "UPDATE verdict SET judged_through = %s", (through, through))
     judge_top(limit=1)
     first = _verdicts(conn)[TWENTY[0]]
     if sessions == -1:

@@ -51,7 +51,7 @@ def _not_for_this_study(row: dict[str, Any], horizon: int, first_judged: pd.Time
         return "accepted before judgements were recorded"
     if row["horizon"] != horizon:
         return f"not judged at the {horizon}-session horizon"
-    if row["judged_through"] is None or pd.Timestamp(row["judged_through"]) >= first_judged:
+    if row["last_session"] is None or pd.Timestamp(row["last_session"]) >= first_judged:
         return "judged on days about to be judged, or on days nobody recorded"
     return ""
 
@@ -60,6 +60,8 @@ def _unsupported(row: dict[str, Any]) -> str:
     """Why this acceptance cannot support a claim, or ""."""
     if row["segment"] != "validation":
         return "accepted on the wrong segment"
+    if row["judged_through"] != row["last_session"]:
+        return "its dates are not those of its judgement"
     if row["offered_before"] is None:
         return "found by no recorded search, or by one whose starting formulas nobody recorded"
     if row["offered_before"] > row["first_session"]:

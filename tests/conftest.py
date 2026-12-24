@@ -105,7 +105,8 @@ def recorded(rows: pd.DataFrame) -> list[dict]:
         "first_session": datetime.date(2000, 1, 4),
         "offered_before": datetime.date(2000, 1, 4),
     }
-    return [{**usable, **row} for row in rows.to_dict("records")]
+    found = [{**usable, **row} for row in rows.to_dict("records")]
+    return [{"last_session": row["judged_through"], **row} for row in found]
 
 
 def released(ctx: Context, directory: Path, as_of: str = "2026-01-01") -> Path:
