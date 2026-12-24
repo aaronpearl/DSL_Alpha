@@ -79,17 +79,22 @@ def test_the_names_are_the_ones_pytest_reports(tmp_path):
     file = tmp_path / "tests" / "test_y.py"
     file.write_text(
         "import pytest\n"
-        "@pytest.mark.parametrize('a', ['p-1'])\n"
+        "@pytest.mark.parametrize('a', ['p-1', 'b/c.py::d[2]'])\n"
         "def test_x(a): pass\n"
         "class TestZ:\n    def test_w(self): pytest.skip('no')\n"
     )
     command = [gate_a.sys.executable, "-m", "pytest", "-q", "--junitxml=a.xml", "tests"]
     subprocess.run(command, cwd=tmp_path, check=True, capture_output=True)
     found = gate_a.outcomes([tmp_path / "a.xml"])
-    nodes = ["tests/test_y.py::test_x[p-1]", "tests/test_y.py::TestZ::test_w"]
+    nodes = [
+        "tests/test_y.py::test_x[p-1]",
+        "tests/test_y.py::test_x[b/c.py::d[2]]",
+        "tests/test_y.py::TestZ::test_w",
+    ]
     assert found == {
         gate_a.as_reported(nodes[0]): "passed",
-        gate_a.as_reported(nodes[1]): "skipped",
+        gate_a.as_reported(nodes[1]): "passed",
+        gate_a.as_reported(nodes[2]): "skipped",
     }
 
 

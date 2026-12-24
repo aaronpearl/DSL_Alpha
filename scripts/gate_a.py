@@ -100,9 +100,10 @@ CHECKLIST = {
 
 def as_reported(node: str) -> str:
     """The name a JUnit report gives to a collected test."""
-    path, *names = node.split("::")
+    test, bracket, case = node.partition("[")  # The name of a case may hold anything.
+    path, *names = test.split("::")
     parts = [path.removesuffix(".py").replace("/", "."), *names]
-    return "::".join([".".join(parts[:-1]), parts[-1]])
+    return "::".join([".".join(parts[:-1]), parts[-1]]) + bracket + case
 
 
 def outcomes(reports: Iterable[Path]) -> dict[str, str]:
