@@ -2,7 +2,7 @@
   "task": "EV-16",
   "tested": "Full check and tool rehearsal on one clean commit before the owner starts GATE-A",
   "date": "2026-12-23",
-  "commit": "820a9c6c0b0864e0834fe30546527b1c10ad233e",
+  "commit": "820a9c6",
   "data": "synthetic",
   "dates_covered": "generated panels and fixtures in the synthetic test lanes",
   "trials": "one finished standalone full check and one finished tool rehearsal",
