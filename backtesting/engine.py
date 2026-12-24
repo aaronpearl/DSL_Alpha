@@ -203,7 +203,7 @@ def _apply_turnover_cap(
 def run_backtest(
     signal: pd.DataFrame,
     close: pd.DataFrame,
-    volume: pd.DataFrame,
+    dollar_volume: pd.DataFrame,
     config: PortfolioConfig | None = None,
     costs: CostModel | None = None,
     gap: int = EXECUTION_GAP,
@@ -220,6 +220,7 @@ def run_backtest(
 
     The prices may start before the signal does. Those sessions feed the trailing
     windows; the book starts empty on the first signal date and is judged from there.
+    `close` is adjusted and gives the returns. `dollar_volume` is raw and limits the trades.
     """
     config = config or PortfolioConfig()
     costs = costs or CostModel()
@@ -259,7 +260,7 @@ def run_backtest(
         daily_return = daily_return.add(delisting, fill_value=0.0)
     else:
         delisting = pd.DataFrame(0.0, index=signal.index, columns=signal.columns)
-    adv = costs.dollar_volume(close, volume).loc[dates]
+    adv = costs.average_dollars(dollar_volume).loc[dates]
     if config.enforce_capacity:
         targets = _project(capacity_cap(targets, adv, config.capital, config.max_participation))
 

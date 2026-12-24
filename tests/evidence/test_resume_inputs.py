@@ -15,7 +15,7 @@ from conftest import make_context
 
 from backtesting import forward_returns, rank_ic_within_sector
 from data.factors import FACTOR_COLUMNS
-from data.panels_io import load_context
+from data.panels_io import PRICE_FIELDS, load_context
 from dsl import Context, evaluate_alpha, parse
 from research import runner
 from tests.test_research_loop import write_snapshot
@@ -44,7 +44,7 @@ def moved(sectors):
 
 #: What is changed, how, and what the refusal has to name.
 FILES = {
-    **{field: (nudged, field) for field in ("open", "high", "low", "close", "volume")},
+    **{field: (nudged, field) for field in PRICE_FIELDS},
     "market": (nudged, "market vix"),
     "sectors": (moved, "sectors"),
 }

@@ -70,7 +70,7 @@ def test_the_pipeline_runs_end_to_end(panel):
     backtest = run_backtest(
         predicted,
         validation.panels["close"],
-        validation.panels["volume"],
+        validation.panels["dollar_volume"],
         config=PortfolioConfig(),
         sectors=validation.sectors,
         variance=validation.panels["yz_var"],

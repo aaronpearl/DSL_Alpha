@@ -1,12 +1,13 @@
 """A price stays when its name may not be ranked. Everything here goes from the raw store through
-the release and `data.publish` to the panel that research loads (DA-01)."""
+the release and `data.publish` to the panel that research loads (DA-01). So do the dollars that
+were really traded (DA-03)."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
 import data.panels as builder
-from backtesting import forward_returns, run_backtest
+from backtesting import PortfolioConfig, forward_returns, run_backtest
 from data.factors import FACTOR_COLUMNS
 from data.market import market_context
 from data.panels_io import SnapshotIntegrityError, load_context
@@ -14,12 +15,13 @@ from data.publish import publish_development
 from data.tiingo import write_stored
 from dsl import evaluate_alpha, parse
 from ensemble.features import context_frame
+from research.strategy import trade_configurations
 from validation.survivorship import analyse
 
 N, JOINS, LEAVES = 640, 300, 600
 INDEX = pd.DatetimeIndex(list(pd.bdate_range("2015-01-01", periods=N)))
 NAMES = [f"T{i:02d}" for i in range(24)]
-JOINER, LEAVER, THIN, LATER = NAMES[0], NAMES[1], NAMES[2], "ZZ"
+JOINER, LEAVER, THIN, PAYER, LATER = *NAMES[:4], "ZZ"
 YEAR, WEEK = parse("ts_returns(close, 252)"), parse("ts_returns(close, 5)")
 
 
@@ -198,7 +200,7 @@ def test_beta_and_the_share_of_leavers_are_about_the_eligible_names(load):
         run_backtest(
             signal,
             prices.iloc[: JOINS - 4],
-            calm.panels["volume"].iloc[: JOINS - 4],
+            calm.panels["dollar_volume"].iloc[: JOINS - 4],
             sectors=calm.sectors.iloc[: JOINS - 4],
         ).beta
         for prices in (calm.panels["close"], close)
@@ -250,3 +252,51 @@ def test_a_snapshot_with_blanked_prices_is_refused(load, monkeypatch):
     with pytest.raises(SnapshotIntegrityError, match="unsupported snapshot schema 1"):
         load()
     assert seen
+
+
+def pay(bars, day, dividend):
+    """The raw price falls by the dividend and stays there. The holder lost nothing."""
+    before = bars["close"].iloc[day - 1]
+    fall = (before - dividend) / bars["close"].iloc[day]
+    for field in ("open", "high", "low", "close"):
+        bars.loc[bars.index[day:], field] *= fall
+    bars.loc[bars.index[day], "divCash"] = dividend
+
+
+def test_a_dividend_day_holds_the_dollars_that_were_paid(load):
+    """100 shares at $99 on the day after $100, with $1 paid out: $9,900 changed hands."""
+    kept = {}
+
+    def change(raw):
+        bars = raw[PAYER]
+        scale(bars, 100.0 / bars["close"].iloc[349])
+        pay(bars, 350, 1.0)
+        bars.loc[INDEX[350], "volume"] = 100.0
+        after = INDEX[400:]
+        bars.loc[after, ["open", "high", "low", "close"]] /= 2
+        bars.loc[after, "volume"] *= 2
+        bars.loc[INDEX[400], "splitFactor"] = 2.0
+        kept[PAYER] = bars["close"] * bars["volume"]
+
+    panels = load(change).panels
+    adjusted = panels["close"][PAYER] * panels["volume"][PAYER]
+    assert adjusted.iloc[350] == pytest.approx(10_000)
+    assert panels["dollar_volume"][PAYER].iloc[350] == pytest.approx(9_900)
+    np.testing.assert_allclose(panels["dollar_volume"][PAYER], kept[PAYER], rtol=1e-6)
+
+
+def test_the_liquidity_floor_and_the_book_use_the_dollars_that_were_paid(load):
+    """A payout of 90% leaves a tenth of the dollars. The adjusted price hides that."""
+    ctx = load(lambda raw: pay(raw[PAYER], 100, 0.9 * raw[PAYER]["close"].iloc[99]))
+    assert ctx.sectors[PAYER].iloc[60:100].notna().all()
+    assert ctx.sectors[PAYER].iloc[200:].isna().all()
+
+    ctx.sectors[PAYER] = "B"  # held all the same, to see what the book takes for its dollars
+    signal = evaluate_alpha(WEEK, ctx)
+    book = trade_configurations({"week": signal}, signal, ctx)["ensemble"]
+    raw = raw_bars(NAMES.index(PAYER))
+    raw.loc[INDEX[100:], "close"] *= 0.1 * raw["close"].iloc[99] / raw["close"].iloc[100]
+    real = (raw["close"] * raw["volume"]).rolling(20).mean().iloc[200:]
+    held = book.weights[PAYER].abs().iloc[200:]
+    limit = PortfolioConfig().max_participation * real / held
+    assert held.min() > 0 and (book.capacity.iloc[200:] <= limit * 1.0001).all()

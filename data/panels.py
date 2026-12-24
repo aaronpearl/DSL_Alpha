@@ -30,6 +30,7 @@ import requests
 from dsl import Context
 
 from .adjust import STALE_RUN_DAYS, adjust_symbol, stale_mask
+from .panels_io import PRICE_FIELDS
 from .symbols import resolve_all
 from .tiingo import CACHE_DIR, read_stored
 
@@ -42,7 +43,6 @@ QUARANTINE_TABLE = REFERENCE_DIR / "quarantined_intervals.csv"
 VIX_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
 VIX_CACHE = Path(__file__).parent / "cache" / "vix.csv"
 
-PRICE_FIELDS = ("open", "high", "low", "close", "volume")
 #: Drop dates where hardly anything traded — holidays and vendor artefacts.
 MIN_COVERAGE = 0.5
 #: Membership intervals starting here carry a reconstruction floor, not a real join date.
@@ -330,8 +330,7 @@ def recycled_intervals(
 
 
 def liquidity_mask(
-    close: pd.DataFrame,
-    volume: pd.DataFrame,
+    dollar_volume: pd.DataFrame,
     window: int = LIQUIDITY_WINDOW,
     percentile: float = MIN_LIQUIDITY_PCT,
 ) -> pd.DataFrame:
@@ -346,8 +345,8 @@ def liquidity_mask(
     adapts to two decades of secular volume growth instead of drifting into
     meaninglessness the way a fixed dollar floor would.
     """
-    dollar_volume = (close * volume).rolling(window, min_periods=window // 2).median()
-    floor = dollar_volume.quantile(percentile, axis=1)
+    typical = dollar_volume.rolling(window, min_periods=window // 2).median()
+    floor = typical.quantile(percentile, axis=1)
     # Unknown tradability fails closed, like every other such judgement in this project.
     #
     # This used to end `| dollar_volume.isna()`, so a name with no liquidity history
@@ -359,7 +358,7 @@ def liquidity_mask(
     # The effect is on the IC rather than on the traded book: `capacity_cap` already
     # refuses positions with no ADV, so the portfolio layer was rejecting names the
     # evaluation layer had already scored. Two layers disagreeing about who is tradable.
-    return dollar_volume.notna() & dollar_volume.ge(floor, axis=0)
+    return typical.notna() & typical.ge(floor, axis=0)
 
 
 def outlier_mask(
@@ -509,7 +508,7 @@ def build_panels(
     valid &= ~stale_frame
     valid &= outlier_mask(panels["close"], panels.get("high"), panels.get("low"))
     eligible = valid & membership_mask(membership, index, columns)
-    eligible &= liquidity_mask(panels["close"], panels["volume"])
+    eligible &= liquidity_mask(panels["dollar_volume"])
     # Collected, not applied: acting on a reversal at the bar it describes is lookahead.
     suspected_bad_prints = reversal_candidates(panels["close"])
     panels = {field: frame.where(valid) for field, frame in panels.items()}

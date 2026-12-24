@@ -18,7 +18,7 @@ def test_unknown_liquidity_fails_closed():
     close = pd.DataFrame(100.0, index=dates, columns=names)
     volume = pd.DataFrame({"LIQUID": 1e7, "THIN": 1e3, "UNKNOWN": np.nan}, index=dates)
 
-    mask = liquidity_mask(close, volume)
+    mask = liquidity_mask(close * volume)
 
     assert mask["LIQUID"].iloc[-1], "a genuinely liquid name must pass"
     assert not mask["UNKNOWN"].iloc[-1], "unknown liquidity must fail closed, not pass"

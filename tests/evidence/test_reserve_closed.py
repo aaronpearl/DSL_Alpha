@@ -14,7 +14,7 @@ import pytest
 from conftest import make_context, published
 
 import data.panels_io
-from data.panels_io import load_context, load_factors
+from data.panels_io import PRICE_FIELDS, load_context, load_factors
 from library import LibraryError, require_unexposed
 
 DEVELOPMENT_END = pd.Timestamp("2021-12-31")
@@ -47,7 +47,7 @@ def test_a_loaded_panel_ends_with_the_development_period(tmp_path):
 def test_nothing_that_is_loaded_depends_on_a_later_row(tmp_path):
     ctx = crossing()
     before = load_context(published(ctx, tmp_path / "a"))
-    for name in ("open", "high", "low", "close", "volume"):
+    for name in PRICE_FIELDS:
         ctx.panels[name].iloc[240:] *= 3.0
     ctx.market["vix"].iloc[240:] = 99.0
     after = load_context(published(ctx, tmp_path / "b"))

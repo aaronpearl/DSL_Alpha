@@ -69,12 +69,12 @@ def derive(panels: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     costs one temporary per feature at panel-build time rather than anything per
     evaluation. The caller narrows the result afterwards.
     """
-    required = {"open", "high", "low", "close", "volume"}
+    required = {"open", "high", "low", "close", "dollar_volume"}
     if not required.issubset(panels):
         return {}
 
-    o, h, low, c, v = (
-        panels[k].astype("float64") for k in ("open", "high", "low", "close", "volume")
+    o, h, low, c, dollar_volume = (
+        panels[k].astype("float64") for k in ("open", "high", "low", "close", "dollar_volume")
     )
     out: dict[str, pd.DataFrame] = {}
 
@@ -84,8 +84,8 @@ def derive(panels: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
 
     # Turnover in currency, not shares. Also the stationary version of `volume`: share
     # counts have grown secularly for two decades, so a raw-volume threshold means
-    # something different in 2004 and 2024, while a dollar-volume rank does not.
-    dollar_volume = c * v
+    # something different in 2004 and 2024, while a dollar-volume rank does not. Stored with
+    # the prices, because `c` holds the dividends and the dollars that were traded do not.
     out["dollar_volume"] = dollar_volume
 
     # The overnight/intraday split. Unreachable before: `ts_returns` works within one

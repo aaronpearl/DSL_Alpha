@@ -22,7 +22,8 @@ T, N, SECTORS = 4500, 120, 8
 DATES = pd.DatetimeIndex(list(pd.bdate_range("2004-01-01", periods=T)))
 NAMES = [f"A{i:03d}" for i in range(N)]
 #: Twenty panel features to hold twenty unrelated signals.
-FIELDS = [n for n, kind in FEATURES.items() if kind is Type.PANEL and n not in ("close", "volume")]
+STORED = ("close", "volume", "dollar_volume")
+FIELDS = [n for n, kind in FEATURES.items() if kind is Type.PANEL and n not in STORED]
 FIELDS = FIELDS[:20]
 MODELS = ("trees", "ridge")
 
@@ -65,6 +66,7 @@ def market(close, panels):
         panels={
             "close": close,
             "volume": pd.DataFrame(1e8, index=DATES, columns=NAMES),
+            "dollar_volume": 1e8 * close,
             **panels,
         },
         market={"vix": pd.Series(20.0, index=DATES)},

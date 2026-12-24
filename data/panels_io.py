@@ -36,7 +36,7 @@ from .market import market_context
 #: Fields pinned on disk. Everything else the DSL can name is derived from these at
 #: load time, which keeps the snapshot the raw record and lets a new derived feature
 #: reach existing snapshots without a re-ingest.
-PRICE_FIELDS = ("open", "high", "low", "close", "volume")
+PRICE_FIELDS = ("open", "high", "low", "close", "volume", "dollar_volume")
 #: The last session research may use. The dates after it were read as the reserved
 #: segment, so no result on them can count as unseen. Evidence on new dates has to come
 #: from sessions that had not happened when a study was frozen.

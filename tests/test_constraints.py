@@ -105,7 +105,7 @@ def test_every_transform_preserves_neutrality(book):
     """One projection after each transformation, as the audit prescribes."""
     ctx, signal, close = book
     vol = trailing_volatility(close)
-    adv = (close * ctx.panels["volume"]).rolling(20).mean()
+    adv = ctx.panels["dollar_volume"].rolling(20).mean()
 
     def project(w):
         return project_constraints(w, ctx.sectors, gross_exposure=1.0, max_weight=0.02)
@@ -274,8 +274,8 @@ def test_a_backtest_projects_in_float64(book, monkeypatch, dtype):
 
     monkeypatch.setattr(engine, "project_constraints", watched)
     # Research loads every panel but the close as float32.
-    volume = ctx.panels["volume"].astype(dtype)
-    engine.run_backtest(signal.astype(dtype), close, volume, sectors=ctx.sectors)
+    dollars = ctx.panels["dollar_volume"].astype(dtype)
+    engine.run_backtest(signal.astype(dtype), close, dollars, sectors=ctx.sectors)
     assert set(passed) == {"float64"} and len(passed) == 3, "one after each step that moves weights"
 
 

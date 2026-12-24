@@ -141,7 +141,7 @@ def trade_configurations(
         book = run_backtest(
             signal,
             ctx.panels["close"],
-            ctx.panels["volume"],
+            ctx.panels["dollar_volume"],
             sectors=ctx.sectors,
             universe_provenance=UNIVERSE_PROVENANCE,
         )

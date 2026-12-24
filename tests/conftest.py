@@ -71,6 +71,7 @@ def make_context(seed: int = 0, n_dates: int = N_DATES, min_names: int = 5) -> C
             rng.lognormal(13, 0.5, close.shape).round(), index=dates, columns=tickers
         ),
     }
+    panels["dollar_volume"] = close * panels["volume"]
     # Derived exactly as `load_context` does it, so a test context and a real one offer
     # the DSL the same feature set. Without this every test would be blind to half of it.
     panels = with_derived(panels)
