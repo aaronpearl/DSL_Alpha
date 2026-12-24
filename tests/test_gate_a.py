@@ -42,6 +42,22 @@ def test_a_line_whose_test_was_deleted_fails(tmp_path):
     assert list(lines.values())[0] == "FAIL (missing)"
 
 
+def test_the_noise_line_requires_both_models(tmp_path):
+    prefix = gate_a.STRATEGY + "test_twenty_noise_alphas_are_rejected"
+    missing = prefix + "[0-ridge]"
+    collected = [node for node in NODES if not node.startswith(prefix)]
+    collected.extend(
+        f"{prefix}[{seed}-{model}]"
+        for seed in range(9)
+        for model in ("trees", "ridge")
+        if f"{prefix}[{seed}-{model}]" != missing
+    )
+    found = gate_a.outcomes([report(tmp_path / "trees-only-for-seed-zero.xml", collected)])
+    wrong, lines = gate_a.judge(collected, found)
+    assert wrong == {missing: "missing"}
+    assert lines["noise pools: none accepted, ridge and trees"] == "FAIL (missing)"
+
+
 def test_the_names_are_the_ones_pytest_reports(tmp_path):
     """Otherwise every test would be missing."""
     (tmp_path / "tests").mkdir()
