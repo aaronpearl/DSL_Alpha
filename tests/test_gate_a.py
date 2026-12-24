@@ -99,3 +99,87 @@ def test_it_refuses_uncommitted_work(monkeypatch, tmp_path):
     monkeypatch.setattr(gate_a, "ROOT", tmp_path)
     with pytest.raises(SystemExit, match="clean commit(.|\n)*new.py"):
         gate_a.main()
+
+
+@pytest.fixture
+def project(monkeypatch, tmp_path):
+    """A small clean project: `project(source)` commits its tests, `project.run()` is the gate."""
+
+    def git(*command):
+        subprocess.run(["git", *command], cwd=tmp_path, check=True, capture_output=True)
+
+    class Project:
+        def __call__(self, source):
+            (tmp_path / "tests" / "test_y.py").write_text(source)
+            self.commit()
+
+        def commit(self):
+            git("add", "-A")
+            git(
+                "-c",
+                "user.name=x",
+                "-c",
+                "user.email=x",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            )
+
+        def run(self):
+            gate_a.main()
+
+    def started():
+        raise RuntimeError("the tests started")
+
+    git("init", "-q")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_a(): pass\n")
+    (tmp_path / ".gitignore").write_text("__pycache__\n.pytest_cache\ndata\n")
+    monkeypatch.setattr(gate_a, "ROOT", tmp_path)
+    monkeypatch.setattr(gate_a, "database", started)
+    return Project()
+
+
+THREE_CASES = (
+    "import pytest\n"
+    "@pytest.mark.parametrize('a', [1, 2])\n"
+    "def test_x(a): pass\n"
+    "@pytest.mark.slow\n"
+    "def test_slow(): pass\n"
+    "@pytest.mark.real_data\n"
+    "def test_real(): pass\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (("[1, 2]", "[1]"), "listed, and gone: tests/test_y.py::test_x[2]"),
+        (("def test_slow", "def slow"), "listed, and gone: tests/test_y.py::test_slow"),
+        (("[1, 2]", "[1, 2, 3]"), "not listed: tests/test_y.py::test_x[3]"),
+        (("mark.real_data", "mark.other"), "not listed: tests/test_y.py::test_real"),
+        (("import pytest", "import pytest; pytest.skip(allow_module_level=True)"), "test_x[1]"),
+    ],
+)
+def test_the_gate_starts_only_with_exactly_the_tests_in_the_committed_list(project, change, said):
+    project(THREE_CASES)
+    gate_a.write_list()
+    project.commit()
+    with pytest.raises(RuntimeError, match="the tests started"):
+        project.run()
+    kept = gate_a.listed()
+    names = ("test_a.py::test_a", "test_y.py::test_slow", "test_y.py::test_x[1]")
+    assert kept == [f"tests/{name}" for name in (*names, "test_y.py::test_x[2]")]
+    project(THREE_CASES.replace(*change))
+    with pytest.raises(SystemExit) as stopped:
+        project.run()
+    assert said in str(stopped.value)
+    assert gate_a.listed() == kept, "the gate may not change the list"
+
+
+def test_the_gate_does_not_start_without_a_list(project):
+    project(THREE_CASES)
+    with pytest.raises(FileNotFoundError):
+        project.run()

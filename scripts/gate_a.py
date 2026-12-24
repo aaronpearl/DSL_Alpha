@@ -1,5 +1,8 @@
 """Run everything GATE-A asks for on one clean commit. Started by `scripts/check.sh gate-a`.
 
+A deleted test leaves no trace in what pytest collects, so the gate starts only with exactly the
+tests in the committed list. `scripts/check.sh list-tests` writes that list; the gate never does.
+
 This is only the command. A gate result is recorded by hand, in a session of its own.
 
 A test that was skipped, or that should exist and does not, fails like one that went wrong:
@@ -26,6 +29,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+#: Every test on made-up prices, one case a line.
+TEST_LIST = "tests/synthetic_tests.txt"
 #: Parts run at the same time. Each uses two threads and up to 1.5 GB.
 WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
 
@@ -173,11 +178,33 @@ def collect(marks: str) -> list[str]:
     return [line for line in listed.splitlines() if "::" in line]
 
 
+def listed() -> list[str]:
+    return (ROOT / TEST_LIST).read_text().splitlines()
+
+
+def write_list() -> None:
+    names = sorted(collect("not real_data"))
+    (ROOT / TEST_LIST).write_text("\n".join(names) + "\n")
+    print(f"{TEST_LIST}: {len(names)} tests. Commit it, so that a removed one shows in the diff.")
+
+
+def require_the_listed_tests(collected: Iterable[str]) -> None:
+    wanted, there = set(listed()), set(collected)
+    wrong = [f"listed, and gone: {name}" for name in sorted(wanted - there)]
+    wrong += [f"not listed: {name}" for name in sorted(there - wanted)]
+    if wrong:
+        sys.exit(
+            f"FAIL: {len(wrong)} tests differ from {TEST_LIST}. If that is meant, run "
+            "`bash scripts/check.sh list-tests` and commit the list:\n" + "\n".join(wrong)
+        )
+
+
 def main() -> None:
     commit = clean_commit()
+    collected = collect("not real_data")
+    require_the_listed_tests(collected)
     out = ROOT / "data" / "state" / "gate-a" / f"{commit[:7]}-{time.strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True)
-    collected = collect("not real_data")
     # The longest first, so that no worker is left alone with one of them at the end.
     slow = sorted(collect("slow and not real_data"), key=lambda node: "test_admission" not in node)
     print(f"commit {commit}: {len(collected)} tests, {len(slow)} of them slow. Results: {out}")
@@ -237,4 +264,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    write_list() if sys.argv[1:] == ["list-tests"] else main()

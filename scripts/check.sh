@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # quick: under two minutes, runs on every Stop.   full: before every PR.
 # gate-a: everything GATE-A asks for, on one clean commit.
+# list-tests: write the list of tests that gate-a insists on, after adding or removing one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PY=.venv/bin/python
 if [ "${1:-quick}" = gate-a ]; then
   exec "$PY" scripts/gate_a.py
+elif [ "${1:-quick}" = list-tests ]; then
+  exec "$PY" scripts/gate_a.py list-tests
 fi
 "$PY" -m ruff check .
 "$PY" -m ruff format --check .

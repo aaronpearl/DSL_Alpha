@@ -42,6 +42,7 @@ bash scripts/check.sh full
 | Search for formulas | `python -m research --help` |
 | Test stored alphas | `python -m library validate --help` |
 | Run everything GATE-A asks for, on a clean commit | `bash scripts/check.sh gate-a` |
+| Write the list of tests that `gate-a` insists on, after adding or removing one | `bash scripts/check.sh list-tests` |
 | Judge the combined strategy | `python -m research strategy --help` |
 | Read the evidence | `python -m library show --help` |
 
