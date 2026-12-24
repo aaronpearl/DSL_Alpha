@@ -250,12 +250,45 @@ def test_weaker_blends_do_not_join_two_distinct_predictors(single_bridge):
     assert [v.expression for v in verdicts] == [canonical(f) for f in leaders]
 
 
+#: Nothing in here predicts in a world with one real signal, the first field.
+FORTY_WORTHLESS = [
+    *SIGNALS[1:],
+    *TWICE[21:],
+    *(parse(f"cs_rank(ts_delay({name}, 160))") for name in FIELDS[1:3]),
+]
+
+
+@pytest.mark.slow
+def test_noisy_copies_of_a_real_signal_do_not_help_worthless_ones_in(monkeypatch):
+    """Forty blends that resemble the signal, not each other, and were all stronger in training."""
+    monkeypatch.setattr("validation.gates.MEASUREMENTS", (measure_attribution,))
+    blends = [(name, lag) for lag in (240, 320, 400) for name in FIELDS[1:]][:40]
+    copies = [
+        parse(f"cs_rank(add({FIELDS[0]}, mul(ts_delay({name}, {lag}), 0.6)))")
+        for name, lag in blends
+    ]
+    sets = {"as one idea": [], "as finds": []}
+    found = 0
+    for seed in range(73700, 73720):
+        formulas = [*copies, SIGNALS[0], *FORTY_WORTHLESS]
+        grouped, verdicts = build(world, seed, formulas, real=1)
+        assert len(verdicts) == 41, "the family is one idea and the others are forty"
+        found += grouped[0]
+        sets["as one idea"].append(grouped[41:].sum())
+        # The rule before: every blend that is as sure as this one is a find.
+        everything = [verdicts[0].decision_p] * 41 + [v.decision_p for v in verdicts[1:]]
+        sets["as finds"].append(discoveries(everything)[0][41:].sum())
+    for name, let_in in sets.items():
+        print(f"{name}: noise in {np.count_nonzero(let_in)} of 20 sets, {sum(let_in)} in all")
+    print(f"the real idea was found on {found} of 20 sets")
+    assert np.count_nonzero(sets["as one idea"]) <= 2
+
+
 @pytest.mark.slow
 def test_copies_of_a_real_signal_do_not_help_worthless_ones_in(monkeypatch):
     """One real signal and 40 worthless ones, without and with 40 copies of the real one."""
     monkeypatch.setattr("validation.gates.MEASUREMENTS", (measure_attribution,))
-    noise = [*SIGNALS[1:], *TWICE[21:]]
-    noise += [parse(f"cs_rank(ts_delay({name}, 160))") for name in FIELDS[1:3]]
+    noise = FORTY_WORTHLESS
     copies = [parse(f"cs_rank(mul({FIELDS[0]}, {factor}))") for factor in range(2, 42)]
     sets = {"without copies": [], "copies as one idea": [], "copies as finds": []}
     for seed in range(73700, 73720):

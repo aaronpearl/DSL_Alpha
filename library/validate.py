@@ -139,36 +139,55 @@ def one_find_per_idea(
     One idea is one discovery. A second find of it, by another formula, in an earlier run or at
     another horizon, would loosen the bar for everything judged beside it. It was still tried,
     so it stays in the count. The first `n_judged` of `ideas` get their answer now, so nothing
-    earlier counts as a find of them; any other idea keeps one. Returns each formula that a
-    judged idea answers for.
+    earlier counts as a find of them; any other idea keeps one.
+
+    A find that this study may not offer is in none of `ideas`. Such finds are grouped with each
+    other first, and a group that shares a wording with an idea states that idea as a whole.
+    Taken one by one, the find that links the others could leave them behind as separate ideas.
+
+    Returns each formula of such a group that a judged idea answers for.
     """
-    finds = [trial for trial in others if trial["p"] <= FALSE_DISCOVERY_RATE]
+    idea_of = {
+        str(member.alpha_hash): i
+        for i, idea in enumerate(ideas)
+        for member in [idea.row, *idea.copies]
+    }
+    counted = set(range(n_judged))
+    elsewhere = []
+    for trial in others:
+        if trial["p"] > FALSE_DISCOVERY_RATE:
+            continue
+        i = idea_of.get(str(trial["alpha"]))
+        if i is None:
+            elsewhere.append(trial)
+        elif i in counted or ideas[i].signal is None:
+            trial["p"] = 1.0
+        else:
+            counted.add(i)
     text = {
         row["alpha_hash"]: row["expression"]
         for row in conn.execute(
             "SELECT alpha_hash, expression FROM alpha WHERE alpha_hash = ANY(%s)",
-            ([trial["alpha"] for trial in finds],),
+            ([trial["alpha"] for trial in elsewhere],),
         )
     }
     rows = [
         SimpleNamespace(alpha_hash=trial["alpha"], expression=text[trial["alpha"]], trial=trial)
-        for trial in finds
+        for trial in elsewhere
     ]
-    before = [len(idea.copies) for idea in ideas]
-    for idea in admission_ideas(rows, searched, ideas):  # what none of `ideas` states
-        if idea.signal is None:  # nobody can say any more which idea it was
-            idea.row.trial["p"] = 1.0
-        for copy in idea.copies:
-            copy.trial["p"] = 1.0
     answered: dict[str, str] = {}
-    for i, (idea, known) in enumerate(zip(ideas, before, strict=True)):
-        found = idea.copies[known:]
-        del idea.copies[known:]
-        judged = i < n_judged
-        for copy in found if judged or idea.signal is None else found[1:]:
-            copy.trial["p"] = 1.0
-        if judged:
-            answered |= {str(copy.alpha_hash): str(idea.row.alpha_hash) for copy in found}
+    for group in admission_ideas(rows, searched):
+        members = [group.row, *group.copies]
+        stated = [i for i, idea in enumerate(ideas) if idea.shares_a_wording(group)]
+        # Of an unreadable formula nobody can say any more which idea it was.
+        again = group.signal is None or not counted.isdisjoint(stated)
+        for member in members if again else group.copies:
+            member.trial["p"] = 1.0
+        if not again:
+            counted.update(stated)
+        if stated and stated[0] < n_judged:
+            leader = str(ideas[stated[0]].row.alpha_hash)
+            answered |= {str(member.alpha_hash): leader for member in members}
     return answered
 
 

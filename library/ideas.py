@@ -40,12 +40,21 @@ class Idea:
     signal: pd.DataFrame | None
     #: The rows of the formulas that restate it, strongest first.
     copies: list[Any] = field(default_factory=list)
+    #: What those say on the compared days. Only `admission_ideas` keeps it.
+    copied: list[pd.DataFrame] = field(default_factory=list)
 
     def restated_by(self, signal: pd.DataFrame) -> bool:
         """An inverted formula is the same idea, so the sign of the correlation is dropped."""
         if self.signal is None:
             return False
         return abs(alpha_correlation(signal, self.signal)) >= SAME_IDEA
+
+    def shares_a_wording(self, other: Idea) -> bool:
+        """Whether any formula of one restates any formula of the other."""
+        mine, theirs = (
+            [] if idea.signal is None else [idea.signal, *idea.copied] for idea in (self, other)
+        )
+        return any(abs(alpha_correlation(a, b)) >= SAME_IDEA for a in mine for b in theirs)
 
 
 def _signals(rows: Iterable[Any], searched: Context) -> Iterator[tuple[Idea, pd.DataFrame | None]]:
@@ -94,31 +103,15 @@ def _family(first: int, remaining: set[int], matches: list[set[int]]) -> set[int
     return direct
 
 
-def admission_ideas(
-    rows: Iterable[Any], searched: Context, known: Iterable[Idea] = ()
-) -> Iterator[Idea]:
-    """Group before limiting: even the weakest formula can match every member of a family.
-
-    Earlier finds cannot regroup the candidates being judged now. Match them to the
-    existing families first, then apply the same rule among the remaining finds.
-    """
-    fixed = list(known)
-    members = {r.alpha_hash: idea for idea in fixed for r in [idea.row, *idea.copies]}
+def admission_ideas(rows: Iterable[Any], searched: Context) -> Iterator[Idea]:
+    """Group before limiting: even the weakest formula can match every member of a family."""
     candidates: list[Idea] = []
     matches: list[set[int]] = []
-    for idea, _ in _signals(rows, searched):
-        signal = idea.signal
-        same = members.get(idea.row.alpha_hash) if fixed else None
-        if same is None and signal is not None:
-            same = next((other for other in fixed if other.restated_by(signal)), None)
-        if same is not None:
-            same.copies.append(idea.row)
-            continue
-        i = len(candidates)
+    for i, (idea, _) in enumerate(_signals(rows, searched)):
         matches.append({i})
-        if signal is not None:
+        if idea.signal is not None:
             for j, other in enumerate(candidates):
-                if other.restated_by(signal):
+                if other.restated_by(idea.signal):
                     matches[i].add(j)
                     matches[j].add(i)
         candidates.append(idea)
@@ -127,6 +120,8 @@ def admission_ideas(
     for i, leader in enumerate(candidates):
         if i in remaining:
             family = _family(i, remaining, matches)
-            leader.copies.extend(candidates[j].row for j in sorted(family) if j != i)
+            copies = [candidates[j] for j in sorted(family - {i})]
+            leader.copies = [copy.row for copy in copies]
+            leader.copied = [copy.signal for copy in copies if copy.signal is not None]
             remaining.difference_update(family)
             yield leader

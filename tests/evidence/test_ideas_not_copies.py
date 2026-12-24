@@ -186,6 +186,80 @@ def test_a_find_this_study_may_not_offer_is_still_the_same_idea(conn, judge, mon
     assert tries(conn) == [1e-6, 1e-6, 1.0]
 
 
+def noisy(name):
+    """The first field of `world`, blended with an old value of another one."""
+    return f"cs_rank(add({FIELDS[0]}, mul(ts_delay({name}, 240), 0.6)))"
+
+
+@pytest.fixture
+def two_histories(conn, monkeypatch):
+    """`find(formula, score)` lets it in on a shorter history, and today may not offer it.
+
+    `judge(formulas)` is today's run with a limit of one idea. U alone has a p-value of 0.06,
+    which passes only if enough earlier finds loosen the bar.
+    """
+    today, factors = world(seed=73708, real=1)
+
+    def cut(panel):
+        return panel.iloc[-1080:]
+
+    shorter = replace(
+        today,
+        panels={name: cut(panel) for name, panel in today.panels.items()},
+        market={name: cut(panel) for name, panel in today.market.items()},
+        sectors=cut(today.sectors),
+    )
+
+    def measure(expr, *args, **kwargs):
+        verdict = certain(expr, *args, **kwargs)
+        if canonical(expr) == UNRELATED:
+            verdict.significance = Significance(tstat=1.9, p_value=0.06)
+        return verdict
+
+    monkeypatch.setattr("validation.pipeline.measure", measure)
+
+    def run(on, formulas):
+        _record_run(conn, on, formulas, trials=len(formulas))
+        return validate_library(
+            conn, on, on.index[-1], factors.loc[on.index], limit=1, show_progress=False
+        )
+
+    def find(formula, score):
+        assert run(shorter, [(formula, score)]).accepted.tolist() == [True]
+
+    return find, lambda formulas: run(today, formulas)
+
+
+UNRELATED = f"cs_rank({FIELDS[4]})"
+
+
+def test_earlier_finds_of_one_idea_stay_together_when_one_of_them_states_another(
+    conn, two_histories
+):
+    """The original links two blends of it. A blend that is stored now resembles only it."""
+    find, judge = two_histories
+    for formula, score in [(noisy(FIELDS[1]), 0.3), (noisy(FIELDS[2]), 0.5)]:
+        find(formula, score)
+    find(f"cs_rank({FIELDS[0]})", 0.9)
+    report = judge([(UNRELATED, 0.9), (noisy(FIELDS[3]), 0.4)])
+    assert report.expression.tolist() == [UNRELATED]
+    assert tries(conn) == [1e-6, 0.06, 1.0, 1.0]
+    assert report.accepted.tolist() == [False]
+
+
+@pytest.mark.parametrize("judged", [True, False])
+def test_an_earlier_find_is_compared_with_every_wording_of_an_idea(conn, two_histories, judged):
+    """It copies a formula that is linked to the leader only through the original."""
+    find, judge = two_histories
+    find(f"mul({noisy(FIELDS[2])}, 2)", 0.9)
+    family = [noisy(FIELDS[1]), noisy(FIELDS[2]), noisy(FIELDS[3]), f"cs_rank({FIELDS[0]})"]
+    report = judge([(text, 0.8 - i / 10) for i, text in enumerate(family)])
+    assert report.formulas.tolist() == [4]
+    if not judged:
+        assert judge([(UNRELATED, 0.95)]).expression.tolist() == [UNRELATED]
+    assert tries(conn) == ([1e-6, 1.0] if judged else [1e-6, 0.06, 1.0])
+
+
 def test_replacing_prices_from_admission_does_not_change_groups(conn, monkeypatch):
     ctx, factors = world(seed=73708, real=1)
     _, admission, _ = split_context(ctx, purge=5)
